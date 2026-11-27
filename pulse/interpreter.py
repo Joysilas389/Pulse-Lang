@@ -46,6 +46,17 @@ class Proposal:
         return self.status == "approved"
 
 
+MAX_LOOP_ITERATIONS = 10_000_000
+
+
+class BreakSignal(Exception):
+    pass
+
+
+class ContinueSignal(Exception):
+    pass
+
+
 class ReturnSignal(Exception):
     def __init__(self, value, trace):
         self.value, self.trace = value, trace
@@ -83,6 +94,8 @@ def fmt(v) -> str:
         return str(v)
     if isinstance(v, list):
         return "[" + ", ".join(fmt(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{fmt(k)}: {fmt(x)}" for k, x in v.items()) + "}"
     if isinstance(v, Instance):
         parts = []
         for name, fi in v.cls.fields.items():
@@ -114,7 +127,7 @@ class Interpreter:
 
     # ---- helpers -----------------------------------------------------
     def fail(self, node, kind, msg, hint=None):
-        raise PulseError(kind, msg, node.line, node.col, hint)
+        raise PulseError(kind, msg, node.line, node.col, hint, file=getattr(node, "file", None))
 
     def coerce(self, v, t: T):
         if isinstance(t, NumT) and isinstance(v, Quantity):
@@ -155,7 +168,7 @@ class Interpreter:
     def run(self, prog: A.Program) -> None:
         env = Env()
         for item in prog.items:
-            if isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import)):
+            if isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport)):
                 continue
             self.exec(item, env)
 
@@ -171,7 +184,16 @@ class Interpreter:
             env.vars[s.name] = v
         elif isinstance(s, A.Assign):
             v = self.eval(s.expr, env)
-            if isinstance(s.target, A.Name):
+            if isinstance(s.target, A.Index):
+                container = self.eval(s.target.obj, env)
+                key = self.key(self.eval(s.target.index, env))
+                if isinstance(container, list):
+                    if not isinstance(key, float) or key != int(key) or not (0 <= key < len(container)):
+                        self.fail(s.target, "IndexError", f"index {fmt(key)} out of range for list of length {len(container)}")
+                    container[int(key)] = v
+                else:
+                    container[key] = v
+            elif isinstance(s.target, A.Name):
                 old = env.get(s.target.name)
                 if isinstance(old, Quantity) and isinstance(v, Quantity):
                     v = self.coerce(v, NumT(dims_of(old.units), old.units, old.tag))
@@ -194,10 +216,34 @@ class Interpreter:
             elif s.els is not None:
                 self.exec_block(s.els, Env(env))
         elif isinstance(s, A.For):
-            for item in self.eval(s.iter, env):
+            seq = self.eval(s.iter, env)
+            items = [self.unkey(k) for k in seq] if isinstance(seq, dict) else list(seq)
+            for item in items:
                 inner = Env(env)
                 inner.vars[s.var] = item
-                self.exec_block(s.body, inner)
+                try:
+                    self.exec_block(s.body, inner)
+                except BreakSignal:
+                    break
+                except ContinueSignal:
+                    continue
+        elif isinstance(s, A.While):
+            count = 0
+            while self.eval(s.cond, env):
+                count += 1
+                if count > MAX_LOOP_ITERATIONS:
+                    self.fail(s, "LoopLimit", f"loop ran more than {MAX_LOOP_ITERATIONS:,} times",
+                              "clinical code must terminate; check the loop condition")
+                try:
+                    self.exec_block(s.body, Env(env))
+                except BreakSignal:
+                    break
+                except ContinueSignal:
+                    continue
+        elif isinstance(s, A.Break):
+            raise BreakSignal()
+        elif isinstance(s, A.Continue):
+            raise ContinueSignal()
         elif isinstance(s, A.Return):
             v = self.eval(s.expr, env) if s.expr is not None else None
             trace = self.eval(s.because, env) if s.because is not None else None
@@ -272,6 +318,19 @@ class Interpreter:
                 if name == "append":
                     obj.append(arg)
                     return None
+            if isinstance(obj, dict):
+                if name == "keys":
+                    return [self.unkey(k) for k in obj]
+                if name == "values":
+                    return list(obj.values())
+                k = self.key(self.eval(e.args[0], env))
+                if name == "has":
+                    return k in obj
+                if name == "remove":
+                    obj.pop(k, None)
+                    return None
+                if name == "get":
+                    return obj[k] if k in obj else self.eval(e.args[1], env)
             if isinstance(obj, str):
                 if name == "upper":
                     return obj.upper()
@@ -352,6 +411,15 @@ class Interpreter:
         raise AssertionError(n)
 
     # ---- expressions ---------------------------------------------------
+    @staticmethod
+    def key(v):
+        """Map keys: Text as-is, Numbers by value (dimensionless only)."""
+        return v.value if isinstance(v, Quantity) else v
+
+    @staticmethod
+    def unkey(k):
+        return Quantity(k) if isinstance(k, float) else k
+
     def equal(self, a, b) -> bool:
         if isinstance(a, Quantity) and isinstance(b, Quantity):
             return abs(a.si() - b.si()) <= 1e-12 * max(1.0, abs(a.si()))
@@ -377,6 +445,10 @@ class Interpreter:
             return env.get("self")
         if isinstance(e, A.ListLit):
             return [self.eval(x, env) for x in e.items]
+        if isinstance(e, A.MapLit):
+            return {self.key(self.eval(k, env)): self.eval(v, env) for k, v in e.entries}
+        if isinstance(e, A.Interp):
+            return "".join(p if isinstance(p, str) else fmt(self.eval(p, env)) for p in e.parts)
         if isinstance(e, A.Unary):
             v = self.eval(e.expr, env)
             if e.op == "not":
@@ -400,6 +472,12 @@ class Interpreter:
             raise AssertionError(e.name)
         if isinstance(e, A.Index):
             lst = self.eval(e.obj, env)
+            if isinstance(lst, dict):
+                k = self.key(self.eval(e.index, env))
+                if k not in lst:
+                    self.fail(e, "KeyError", f"key {fmt(self.unkey(k))} is not in the map",
+                              "check with .has(key) or use .get(key, default)")
+                return lst[k]
             i = self.eval(e.index, env).value
             if i != int(i) or not (0 <= i < len(lst)):
                 self.fail(e, "IndexError", f"index {fmt(Quantity(i))} out of range for list of length {len(lst)}")

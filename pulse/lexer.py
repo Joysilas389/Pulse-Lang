@@ -9,6 +9,7 @@ KEYWORDS = {
     "import", "class", "inherits", "confidential", "limit", "action", "agent",
     "constraint", "require", "else", "let", "if", "for", "in", "return",
     "because", "true", "false", "and", "or", "not", "type", "self", "none",
+    "while", "break", "continue",
 }
 
 # Longest first so that "..", "->", "==" win over single characters.
@@ -21,8 +22,8 @@ SYMBOLS = [
 
 @dataclass
 class Token:
-    kind: str     # NUMBER, STRING, IDENT, KEYWORD, SYMBOL, EOF
-    value: str
+    kind: str     # NUMBER, STRING, ISTRING, IDENT, KEYWORD, SYMBOL, EOF
+    value: object  # str, or for ISTRING a list of ("text", s) / ("expr", src, line, col)
     line: int
     col: int
 
@@ -84,21 +85,68 @@ def tokenize(src: str) -> list[Token]:
             continue
         if c == '"':
             advance()
-            buf = []
+            segments: list = []
+            buf: list[str] = []
             while i < n and src[i] != '"':
-                if src[i] == "\n":
+                ch = src[i]
+                if ch == "\n":
                     raise PulseError("SyntaxError", "unterminated string", sl, sc)
-                if src[i] == "\\" and i + 1 < n:
+                if ch == "\\" and i + 1 < n:
                     esc = src[i + 1]
                     buf.append({"n": "\n", "t": "\t", '"': '"', "\\": "\\"}.get(esc, esc))
                     advance(2)
                     continue
-                buf.append(src[i])
+                if ch == "{" and src.startswith("{{", i):
+                    buf.append("{")
+                    advance(2)
+                    continue
+                if ch == "}" and src.startswith("}}", i):
+                    buf.append("}")
+                    advance(2)
+                    continue
+                if ch == "{":
+                    # interpolation: "{expr}"
+                    if buf:
+                        segments.append(("text", "".join(buf)))
+                        buf = []
+                    advance()
+                    el, ec = line, col
+                    start, depth = i, 1
+                    while i < n and src[i] != "\n":
+                        if src[i] == "{":
+                            depth += 1
+                        elif src[i] == "}":
+                            depth -= 1
+                            if depth == 0:
+                                break
+                        elif src[i] == '"':
+                            raise PulseError("SyntaxError", "strings are not allowed inside {...} interpolation",
+                                             line, col)
+                        advance()
+                    if i >= n or src[i] != "}":
+                        raise PulseError("SyntaxError", "missing '}' in string interpolation", el, ec - 1,
+                                         "write {{ for a literal '{'")
+                    expr_src = src[start:i]
+                    if not expr_src.strip():
+                        raise PulseError("SyntaxError", "empty {} in string", el, ec - 1,
+                                         "write {{}} for literal braces")
+                    segments.append(("expr", expr_src, el, ec))
+                    advance()
+                    continue
+                if ch == "}":
+                    raise PulseError("SyntaxError", "unmatched '}' in string", line, col, "write }} for a literal '}'")
+                buf.append(ch)
                 advance()
             if i >= n:
                 raise PulseError("SyntaxError", "unterminated string", sl, sc)
             advance()
-            toks.append(Token("STRING", "".join(buf), sl, sc))
+            if any(seg[0] == "expr" for seg in segments):
+                if buf:
+                    segments.append(("text", "".join(buf)))
+                toks.append(Token("ISTRING", segments, sl, sc))
+            else:
+                text = "".join(seg[1] for seg in segments) + "".join(buf)
+                toks.append(Token("STRING", text, sl, sc))
             continue
         for sym in SYMBOLS:
             if src.startswith(sym, i):

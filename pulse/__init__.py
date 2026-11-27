@@ -1,29 +1,104 @@
 """Pulse: a prototype domain-specific language for clinical software and medical AI agents."""
 from __future__ import annotations
 
+import os
+
+from . import ast as A
 from .checker import check
 from .errors import CompileErrors, Diagnostic, PulseError
 from .interpreter import Interpreter
 from .parser import parse
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
+
+_DECLS = (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport)
 
 
-def compile_source(src: str):
-    """Parse and verify. Returns (program, symbols, warnings); raises CompileErrors on failure."""
+def _tag_file(node, path: str) -> None:
+    """Record which file every AST node came from (for diagnostics)."""
+    if isinstance(node, A.Node):
+        node.file = path
+        for v in vars(node).values():
+            _tag_file(v, path)
+    elif isinstance(node, (list, tuple)):
+        for x in node:
+            _tag_file(x, path)
+    elif isinstance(node, dict):
+        for x in node.values():
+            _tag_file(x, path)
+
+
+def _resolve_imports(prog: A.Program, base_dir: str, main_path: str | None, sources: dict,
+                     seen: set, diags: list) -> list:
+    """Replace `import "file.pulse"` with that file's declarations (recursively, once per file)."""
+    items = []
+    for item in prog.items:
+        if not isinstance(item, A.FileImport):
+            items.append(item)
+            continue
+        target = os.path.normpath(os.path.join(base_dir, item.path))
+        if not target.endswith(".pulse"):
+            target += ".pulse"
+        file = getattr(item, "file", main_path)
+        if target in seen:
+            continue
+        seen.add(target)
+        try:
+            with open(target, encoding="utf-8") as fh:
+                src = fh.read()
+        except OSError:
+            diags.append(Diagnostic("ImportError", f"cannot find '{item.path}'", item.line, item.col,
+                                    f"looked for {target}", file=file))
+            continue
+        shown = os.path.relpath(target)
+        sources[shown] = src
+        try:
+            sub = parse(src)
+        except PulseError as e:
+            e.diag.file = shown
+            diags.append(e.diag)
+            continue
+        _tag_file(sub, shown)
+        for s in sub.items:
+            if not isinstance(s, _DECLS):
+                diags.append(Diagnostic("ImportError",
+                                        "imported files may only contain declarations "
+                                        "(class, agent, action, type, import)",
+                                        s.line, s.col, "move this statement into the main program", file=shown))
+                break
+        items.extend(_resolve_imports(sub, os.path.dirname(target), main_path, sources, seen, diags))
+    return items
+
+
+def compile_source(src: str, path: str | None = None, sources: dict | None = None):
+    """Parse and verify. Returns (program, symbols, warnings); raises CompileErrors on failure.
+
+    `path` lets `import "other.pulse"` resolve relative to the file. Imported file
+    contents are added to `sources` (file -> text) so errors can be shown in context.
+    """
+    sources = sources if sources is not None else {}
     try:
         prog = parse(src)
     except PulseError as e:
         raise CompileErrors([e.diag])
+    diags: list = []
+    if path is not None:
+        sources[path] = src
+        _tag_file(prog, path)
+    base = os.path.dirname(os.path.abspath(path)) if path else os.getcwd()
+    seen = {os.path.normpath(os.path.abspath(path))} if path else set()
+    prog.items = _resolve_imports(prog, base, path, sources, seen, diags)
+    if diags:
+        raise CompileErrors(diags)
     diags, syms = check(prog)
     errors = [d for d in diags if d.severity == "error"]
     warnings = [d for d in diags if d.severity == "warning"]
     if errors:
-        raise CompileErrors(sorted(errors, key=lambda d: (d.line, d.col)) + warnings)
+        raise CompileErrors(sorted(errors, key=lambda d: (d.file or "", d.line, d.col)) + warnings)
     return prog, syms, warnings
 
 
-def run_source(src: str, out=print):
-    prog, syms, warnings = compile_source(src)
+def run_source(src: str, out=print, path: str | None = None):
+    prog, syms, warnings = compile_source(src, path)
     Interpreter(syms, out).run(prog)
     return warnings

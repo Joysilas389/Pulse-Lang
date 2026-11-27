@@ -108,3 +108,12 @@ class FuncT(T):
 
     def __str__(self) -> str:
         return f"<action {self.name}>"
+
+
+@dataclass(eq=False)
+class MapT(T):
+    key: T
+    value: T
+
+    def __str__(self) -> str:
+        return f"Map<{self.key}, {self.value}>"

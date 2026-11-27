@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from . import ast as A
-from .errors import PulseError
+from .errors import PulseError, did_you_mean
 from .lexer import Token, tokenize
-from .units import is_unit
+from .units import UNITS, is_unit
 
 
 class Parser:
@@ -63,6 +63,8 @@ class Parser:
         t = self.tok
         if self.at_kw("import"):
             self.next()
+            if self.at("STRING"):
+                return A.FileImport(t.line, t.col, self.next().value)
             parts = [self.ident("module name").value]
             while self.at_sym("."):
                 self.next()
@@ -169,7 +171,8 @@ class Parser:
         while True:
             u = self.ident("unit")
             if not is_unit(u.value):
-                raise PulseError("UnitError", f"unknown unit {u.value!r}", u.line, u.col)
+                raise PulseError("UnitError", f"unknown unit {u.value!r}", u.line, u.col,
+                                 did_you_mean(u.value, UNITS) or "see 'Units' in docs/SPEC.md for the unit list")
             exp = 1
             if self.at_sym("^"):
                 self.next()
@@ -234,6 +237,16 @@ class Parser:
             self.kw("in")
             it = self.expression()
             return A.For(t.line, t.col, var, it, self.block())
+        if self.at_kw("while"):
+            self.next()
+            cond = self.expression()
+            return A.While(t.line, t.col, cond, self.block())
+        if self.at_kw("break"):
+            self.next()
+            return A.Break(t.line, t.col)
+        if self.at_kw("continue"):
+            self.next()
+            return A.Continue(t.line, t.col)
         if self.at_kw("return"):
             self.next()
             expr = because = None
@@ -251,7 +264,7 @@ class Parser:
         expr = self.expression()
         if self.at_sym("="):
             eq = self.next()
-            if not isinstance(expr, (A.Name, A.Member)):
+            if not isinstance(expr, (A.Name, A.Member, A.Index)):
                 raise PulseError("SyntaxError", "invalid assignment target", eq.line, eq.col)
             return A.Assign(t.line, t.col, expr, self.expression())
         return A.ExprStmt(t.line, t.col, expr)
@@ -367,12 +380,30 @@ class Parser:
             self.next()
             value = float(t.value)
             nxt = self.tok
-            if nxt.kind == "IDENT" and is_unit(nxt.value) and nxt.line == t.line:
-                return A.Num(t.line, t.col, value, self.unit_expr())
+            if nxt.kind == "IDENT" and nxt.line == t.line:
+                if is_unit(nxt.value):
+                    return A.Num(t.line, t.col, value, self.unit_expr())
+                hint = did_you_mean(nxt.value, UNITS)
+                if hint:
+                    raise PulseError("UnitError", f"unknown unit {nxt.value!r}", nxt.line, nxt.col, hint)
             return A.Num(t.line, t.col, value, None)
         if t.kind == "STRING":
             self.next()
             return A.Str(t.line, t.col, t.value)
+        if t.kind == "ISTRING":
+            self.next()
+            return self.interpolation(t)
+        if self.at_sym("{"):
+            self.next()
+            entries = []
+            while not self.at_sym("}"):
+                k = self.expression()
+                self.sym(":")
+                entries.append((k, self.expression()))
+                if not self.at_sym("}"):
+                    self.sym(",")
+            self.sym("}")
+            return A.MapLit(t.line, t.col, entries)
         if self.at_kw("true") or self.at_kw("false"):
             self.next()
             return A.Bool(t.line, t.col, t.value == "true")
@@ -401,6 +432,26 @@ class Parser:
             return A.ListLit(t.line, t.col, items)
         got = "end of file" if t.kind == "EOF" else repr(t.value)
         raise PulseError("SyntaxError", f"expected an expression, found {got}", t.line, t.col)
+
+
+    def interpolation(self, t: Token) -> A.Interp:
+        parts = []
+        for seg in t.value:
+            if seg[0] == "text":
+                parts.append(seg[1])
+                continue
+            _, src, line, col = seg
+            toks = tokenize(src)
+            for tk in toks:          # map positions back into the enclosing file
+                if tk.line == 1:
+                    tk.col += col - 1
+                tk.line += line - 1
+            sub = Parser(toks)
+            parts.append(sub.expression())
+            if not sub.at("EOF"):
+                bad = sub.tok
+                raise PulseError("SyntaxError", f"unexpected {bad.value!r} in string interpolation", bad.line, bad.col)
+        return A.Interp(t.line, t.col, parts)
 
 
 def parse(src: str) -> A.Program:

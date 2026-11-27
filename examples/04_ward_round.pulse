@@ -1,0 +1,40 @@
+// A ward round: imports, maps, string interpolation and while loops.
+import "lib/ward.pulse"
+
+let ward = [
+    Patient(name: "Ama Mensah",  bed: 1, weight: 71 kg, heart_rate: 88 bpm),
+    Patient(name: "Kofi Asante", bed: 2, weight: 64 kg, heart_rate: 124 bpm),
+    Patient(name: "Esi Boateng", bed: 3, weight: 58 kg, heart_rate: 109 bpm)
+]
+
+// Map from drug to stock on hand
+let stock: Map<Text, mg> = {"paracetamol": 10 g, "ibuprofen": 4 g}
+stock["metoprolol"] = 500 mg
+
+let flagged = 0
+for p in ward {
+    if is_tachycardic(p) {
+        flagged = flagged + 1
+        print("Bed {p.bed}: heart rate {p.heart_rate}, review needed")
+    }
+}
+print("{flagged} of {ward.length} patients flagged")
+
+// Weight-based paracetamol for everyone, drawn from stock while it lasts
+let i = 0
+while i < ward.length {
+    let dose = min(ward[i].weight * 15 mg/kg, 1 g)
+    if stock["paracetamol"] < dose {
+        print("Out of paracetamol at bed {ward[i].bed}")
+        break
+    }
+    stock["paracetamol"] = stock["paracetamol"] - dose
+    print("Bed {ward[i].bed}: give {dose}")
+    i = i + 1
+}
+
+for drug in stock {
+    print("{drug}: {stock[drug].to(g)} left")
+}
+let has_insulin = stock.has("insulin")
+print("Insulin in stock: {has_insulin}")

@@ -1,0 +1,13 @@
+// Shared declarations, imported by 04_ward_round.pulse.
+type HeartRate = bpm
+
+class Patient {
+    confidential name: Text
+    bed: Number
+    weight: kg limit 0.3 kg .. 400 kg
+    heart_rate: HeartRate limit 20 bpm .. 250 bpm
+}
+
+action is_tachycardic(p: Patient) -> Bool {
+    return p.heart_rate > 100 bpm
+}

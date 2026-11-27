@@ -1,0 +1,294 @@
+# The Pulse Language Specification
+
+**Version 0.2 (draft).** This document defines what a valid Pulse program is and what it
+means. When the implementation and this document disagree, that is a bug in one of them.
+
+Pulse runs a program in two phases:
+
+1. **Verification.** The whole program is parsed and checked: types, units, PHI flow and
+   the AI safety cage. If any error is found, *nothing runs*.
+2. **Execution.** The verified program runs top to bottom.
+
+---
+
+## 1. Lexical structure
+
+* **Comments:** `// to end of line` and `/* block */`.
+* **Whitespace** is insignificant, except that a `(` or `[` that starts a new line begins a new
+  expression instead of calling or indexing the previous line.
+* **Identifiers:** a letter or `_`, then letters, digits or `_`. Case-sensitive.
+* **Numbers:** `42`, `0.5`. No leading `.` (write `0.5`, not `.5`).
+* **Strings:** `"..."` on one line. Escapes: `\n`, `\t`, `\"`, `\\`.
+  `{expr}` inside a string inserts a value (see §6.4). Write `{{` and `}}` for literal braces.
+* **Keywords (reserved):**
+  `action agent and because break class confidential constraint continue else false for if
+  import in inherits let limit none not or require return self true type while`
+
+## 2. Program structure
+
+A program is a sequence of **declarations** and **statements**, in any order.
+Declarations (`class`, `agent`, `action`, `type`) are visible everywhere in the program,
+including above where they are written. Statements run in order, top to bottom.
+
+```pulse
+import "shared/patients.pulse"   // file import (§9)
+import security.privacy          // library import: accepted, currently ignored
+
+type HeartRate = bpm             // nominal type (§4.3)
+class Patient { ... }            // §7
+agent Dosing { ... }             // §8
+action dose_for(w: kg) -> mg { return w * 15 mg/kg }
+
+let d = dose_for(70 kg)          // statements
+print("Dose: {d}")
+```
+
+## 3. Types
+
+| Type | Values | Example |
+| :--- | :--- | :--- |
+| `Number` | dimensionless numbers | `3`, `0.75` |
+| a unit type | numbers with units | `mg`, `mg/kg`, `mL/hours`, `kg/m^2` |
+| a nominal type | a unit type with a clinical meaning | `SystolicBP` |
+| `Text` | strings | `"Ama"` |
+| `Bool` | `true`, `false` | |
+| `List<T>` | ordered lists | `[1 mg, 2 mg]` |
+| `Map<K, V>` | key to value maps; `K` is `Text` or `Number` | `{"am": 5 mg}` |
+| a class name | objects | `Patient` |
+| `Deidentified<C>` | a class `C` object with its `confidential` fields removed | |
+| `Proposal<T>` | an agent's proposed output of type `T` | |
+
+There is no implicit conversion between types, except between units of the same dimension
+(§4.2). `none` exists only as the result of actions that return nothing; it cannot be stored.
+
+## 4. Units
+
+### 4.1 Unit literals and unit types
+
+A number followed by a unit on the same line is a quantity: `70 kg`, `15 mg/kg`, `2.5 mL/min`,
+`22 kg/m^2`. Unit expressions combine unit names with `*`, `/` and `^n`.
+
+| Dimension | Units |
+| :--- | :--- |
+| mass | `kg g mg mcg ng` |
+| length | `m cm mm` |
+| volume | `L dL mL uL` |
+| time | `s ms min h hour hours day days` |
+| amount | `mol mmol umol` |
+| pressure | `Pa kPa mmHg cmH2O` |
+| frequency | `bpm` |
+| biological activity | `IU` |
+| temperature | `degC` (no conversion to other scales) |
+| ratio | `percent` |
+
+### 4.2 Dimensional rules
+
+* `+`, `-`, `%`, comparisons, `min`, `max`: both sides must have the **same dimension**. The
+  right side is converted to the left side's unit. `0.5 g + 250 mg` is `0.75 g`.
+* `*` and `/` combine dimensions: `kg * mg/kg` is `mg`, `mg / (mg/mL)` is `mL`.
+  Units cancel only *between* operands: `15 mg/kg` stays a ratio, it never becomes `0.000015`.
+* A bare `Number` has no dimension. `dose > 4000` is an error when `dose` is in `mg`.
+* `let x: mg = 0.25 g` converts to `250 mg`. Arguments, fields and return values are converted
+  to their declared unit in the same way.
+* `q.to(unit)` converts explicitly. It is an error if the dimensions differ.
+
+### 4.3 Nominal types
+
+`type SystolicBP = mmHg` makes a new type with the same unit but a distinct meaning.
+
+* Values of two *different* nominal types cannot be added, subtracted or compared.
+* A plain quantity (`120 mmHg`) can be used where a nominal type is expected.
+* `*` and `/` drop the nominal type. `.to(unit)` drops it too, and is the explicit way to say
+  "treat this as a plain pressure".
+* `SystolicBP(120 mmHg)` constructs a value explicitly.
+
+## 5. Statements
+
+```pulse
+let name = expr                 // new variable; type inferred
+let name: Type = expr           // new variable with a declared type
+name = expr                     // reassign; must keep the same type
+obj.field = expr                // set a field (checked against limits, recorded in the audit log)
+list[i] = expr                  // replace a list element (0-based)
+map[key] = expr                 // insert or replace a map entry
+if cond { ... } else if cond { ... } else { ... }
+for x in list { ... }           // over a List's items, or a Map's keys
+while cond { ... }
+break / continue                // inside a loop only
+return expr                     // inside an action
+return expr because "reason"    // inside an agent action (§8)
+require cond else "reason"      // stop with SafetyViolation if cond is false
+expr                            // usually a call, e.g. print(...)
+```
+
+* Conditions must be `Bool`. There is no "truthy" `0` or `""`.
+* A name may be declared once per block. Inner blocks may shadow outer names.
+* An empty `[]` or `{}` needs a declared type: `let xs: List<mg> = []`.
+* An action with a return type must return on every path.
+* A `while` loop that runs more than 10,000,000 times stops with `LoopLimit`.
+
+## 6. Expressions
+
+### 6.1 Precedence (lowest first)
+
+`or` → `and` → `not` → `== != < <= > >=` → `+ -` → `* / %` → unary `-` →
+call `f(...)`, member `.x`, index `[i]`.
+
+### 6.2 Calls and arguments
+
+Arguments may be positional or named, positional first: `dose_for(70 kg)`,
+`signoff(p, by: "Dr. Owusu")`. Objects are always built with named fields:
+`Patient(name: "Ama", weight: 71 kg)`.
+
+### 6.3 Built-ins
+
+| Built-in | Meaning |
+| :--- | :--- |
+| `print(a, b, ...)` | print values separated by spaces (an **output sink**: §10) |
+| `text(x)` | `x` as `Text` |
+| `pseudonymize(x)` | a stable, non-reversible `Text` token for `x` (keyed HMAC-SHA256); clears PHI taint |
+| `round(q[, digits])`, `abs(q)`, `min(a, b, ...)`, `max(a, b, ...)` | numeric helpers that keep units |
+| `signoff(p, by: "name")` | a clinician approves a `Proposal` (§8) |
+| `administer(p)` | act on an approved `Proposal` |
+| `audit_log()`, `verify_audit()` | print or verify the hash-chained audit log |
+
+| On | Members |
+| :--- | :--- |
+| quantities | `.to(unit)` |
+| `Text` | `.length`, `.upper()`, `.contains(t)` |
+| `List<T>` | `.length`, `.contains(x)`, `.append(x)`, `[i]` |
+| `Map<K, V>` | `.length`, `.has(k)`, `.get(k, default)`, `.remove(k)`, `.keys()`, `.values()`, `[k]` |
+| `Proposal<T>` | `.value`, `.trace`, `.status`, `.approved`, `.violations` |
+| objects | fields, actions, `.deidentify(standard: HIPAA_SAFE_HARBOR \| GDPR)` |
+
+Reading a missing map key stops with `KeyError`. Use `.has` or `.get` to avoid it.
+
+### 6.4 String interpolation
+
+`"Dose: {dose} for {patient.age} years"` evaluates each `{expr}` and inserts its printed form.
+Any expression may appear except one containing a string. Interpolation follows PHI rules:
+a string built from confidential data is itself confidential.
+
+## 7. Classes
+
+```pulse
+class Person {
+    confidential name: Text
+    age: Number
+}
+
+class Patient inherits Person {
+    weight: kg limit 0.3 kg .. 400 kg     // physiological limit
+    ward: Text = "general"                // default value
+    action label() -> Text { return "Patient aged {self.age}" }
+}
+```
+
+* Fields: `[confidential] name: Type [limit lo .. hi] [= default]`.
+* A field without a default must be given when the object is built.
+* `limit lo .. hi`: literal values outside the range are compile errors (`LimitError`). Computed
+  values outside the range stop the program (`PhysiologicalLimit`).
+* `inherits` copies the parent's fields and actions. A child object can be used where the
+  parent type is expected. Actions may be overridden.
+* Inside an action, `self` is the object.
+* Every field update is appended to the audit log. Confidential values are recorded as
+  `<redacted>`.
+
+## 8. Agents and the safety cage
+
+```pulse
+agent DosingAgent {
+    action propose(p: Deidentified<Patient>) -> mg {
+        return p.weight * 15 mg/kg because "15 mg/kg loading dose"
+    }
+    constraint ceiling(dose: mg) {
+        require dose <= 2 g else "exceeds 2 g single-dose ceiling"
+    }
+}
+
+let proposal = DosingAgent().propose(patient.deidentify())
+signoff(proposal, by: "Dr. Owusu")
+administer(proposal)
+```
+
+Verification rules:
+
+1. An agent action must declare a return type `T`. Calling it returns `Proposal<T>`.
+2. Its parameters may not be a class with `confidential` fields: use `Deidentified<C>`.
+   Arguments may not carry PHI.
+3. Every `return` must have `because "reason"` (`Explainability`). The reason may not contain PHI.
+4. For every agent action returning `T`, at least one `constraint` must accept `T` (`SafetyCage`).
+5. A constraint takes one parameter, has at least one `require`, and cannot `return`.
+6. `signoff` and `administer` accept only a `Proposal`.
+
+Runtime rules:
+
+1. After an agent action returns, **every** constraint whose parameter type matches is run.
+   Every failing `require` is collected. If any fail, the proposal's `status` is `blocked`
+   and its `violations` list them. Otherwise it is `pending_signoff`.
+2. `signoff` on a blocked proposal stops with `SafetyCage`. Otherwise status becomes `approved`.
+3. `administer` on a proposal that is not `approved` stops with `SafetyCage`.
+4. Proposals, sign-offs and administrations are recorded in the audit log.
+
+## 9. Imports
+
+* `import "path/file.pulse"` includes the **declarations** of another file. The path is
+  relative to the importing file, and `.pulse` may be omitted. Each file is included once,
+  even if imported repeatedly or in a cycle.
+* An imported file may contain only declarations and imports. Top-level statements there
+  are an `ImportError`.
+* `import a.b.c` (a library name) is accepted for forward compatibility. It loads nothing and
+  produces a warning.
+
+## 10. Privacy: PHI taint
+
+A value is **tainted** (contains PHI) if it comes from:
+
+* a `confidential` field,
+* an object whose class has `confidential` fields, or a list or map holding such objects,
+* any expression, variable, list, map, string interpolation, argument or return value that
+  includes a tainted value,
+* an assignment made inside an `if` or `while` whose condition is tainted (an *implicit flow*).
+
+The checker follows data through actions. A tainted argument is traced inside the called
+action, and any leak there is reported at the call site.
+
+It is a verification error (`PHILeak`) to:
+
+* pass a tainted value to `print`, or call `print` inside a branch with a tainted condition,
+* store a tainted value in a non-`confidential` field,
+* pass a tainted value to an agent action,
+* read a `confidential` field of a `Deidentified<C>` value,
+* put tainted data in a `require` message or a `because` reason.
+
+Taint is removed only by:
+
+* `.deidentify(...)`, which returns `Deidentified<C>` without the confidential fields, and
+* `pseudonymize(x)`.
+
+Non-confidential fields of a PHI-carrying object, such as `patient.weight`, are not tainted.
+
+## 11. Errors
+
+Verification errors stop the program before it runs. Runtime errors stop it where they occur.
+`pulse explain <Kind>` describes each kind.
+
+| Kind | When |
+| :--- | :--- |
+| `SyntaxError` | the text is not valid Pulse |
+| `NameError` | unknown name, field, action or type (with a "did you mean" hint) |
+| `TypeError` | wrong kind of value, missing argument, missing return |
+| `UnitError` | dimensions do not match, unknown unit |
+| `NominalTypeError` | two different nominal types mixed |
+| `PHILeak` | confidential data could reach an output |
+| `SafetyCage` | agent output not guarded, or proposal misuse |
+| `Explainability` | agent output without `because` |
+| `LimitError` | literal value outside a field's `limit` |
+| `ImportError` | missing file, or statements in an imported file |
+| runtime: `PhysiologicalLimit`, `SafetyViolation`, `SafetyCage`, `KeyError`, `IndexError`, `ArithmeticError`, `LoopLimit` | |
+
+## 12. Not yet specified
+
+Reserved for later versions: native compilation, `@realtime` timing bounds, memory regions,
+capability tokens, `VitalStream` streaming types, model-backed agents, multi-agent
+consultation, FHIR serialization, and signed packages.

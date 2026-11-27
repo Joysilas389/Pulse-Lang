@@ -209,3 +209,34 @@ class Index(Node):
 class UnitConv(Node):
     obj: Any
     units: dict
+
+
+@dataclass
+class Interp(Node):
+    parts: list    # str or expression nodes
+
+
+@dataclass
+class MapLit(Node):
+    entries: list  # [(key_expr, value_expr)]
+
+
+@dataclass
+class While(Node):
+    cond: Any
+    body: list
+
+
+@dataclass
+class Break(Node):
+    pass
+
+
+@dataclass
+class Continue(Node):
+    pass
+
+
+@dataclass
+class FileImport(Node):
+    path: str

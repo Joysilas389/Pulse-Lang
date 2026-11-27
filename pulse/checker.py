@@ -15,10 +15,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import ast as A
-from .errors import Diagnostic
+from .errors import Diagnostic, did_you_mean
 from .types import (ANY, BOOL, NONE, NUMBER, TEXT, AgentT, AnyT, BoolT, ClassRefT, FuncT,
-                    InstT, ListT, NoneT, NumT, ProposalT, T, TextT)
-from .units import Quantity, combine, dims_of, dim_name, format_units
+                    InstT, ListT, MapT, NoneT, NumT, ProposalT, T, TextT)
+from .units import UNITS, Quantity, combine, dims_of, dim_name, format_units
 
 KNOWN_MODULES = {"security.privacy", "anatomy.oncology", "anatomy.cardiology",
                  "molecular.therapeutics", "ai.predictive", "clinic.pharmacy"}
@@ -100,6 +100,7 @@ class Ctx:
     in_constraint: bool = False
     pc_taint: bool = False         # inside a branch whose condition depends on PHI
     returned_taint: bool = False
+    loop_depth: int = 0
 
 
 class Checker:
@@ -114,10 +115,17 @@ class Checker:
 
     # ---- diagnostics ----------------------------------------------------
     def err(self, node, kind: str, msg: str, hint: str | None = None) -> None:
-        self.diags.append(Diagnostic(kind, msg, node.line, node.col, hint))
+        self.diags.append(Diagnostic(kind, msg, node.line, node.col, hint, file=getattr(node, "file", None)))
 
     def warn(self, node, kind: str, msg: str, hint: str | None = None) -> None:
-        self.diags.append(Diagnostic(kind, msg, node.line, node.col, hint, "warning"))
+        self.diags.append(Diagnostic(kind, msg, node.line, node.col, hint, "warning",
+                                     file=getattr(node, "file", None)))
+
+    def visible_names(self) -> list:
+        names = [n for sc in self.scopes for n in sc]
+        names += list(self.syms.classes) + list(self.syms.agents) + list(self.syms.nominals)
+        names += list(self.syms.functions) + list(BUILTINS) + list(CONSTANTS)
+        return names
 
     # ---- entry point -----------------------------------------------------
     def check(self, prog: A.Program) -> tuple[list[Diagnostic], Symbols]:
@@ -132,7 +140,7 @@ class Checker:
         for ag in self.syms.agents.values():
             self.check_agent(ag)
         for item in prog.items:
-            if not isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import)):
+            if not isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport)):
                 self.stmt(item)
         return self.diags, self.syms
 
@@ -174,7 +182,8 @@ class Checker:
             if ci.parent:
                 parent = self.syms.classes.get(ci.parent)
                 if parent is None:
-                    self.err(ci.decl, "NameError", f"unknown parent class '{ci.parent}'")
+                    self.err(ci.decl, "NameError", f"unknown parent class '{ci.parent}'",
+                             did_you_mean(ci.parent, self.syms.classes))
                 else:
                     build(parent, stack + (ci.name,))
                     ci.fields.update(parent.fields)
@@ -213,6 +222,11 @@ class Checker:
         if tr.kind == "generic":
             if tr.name == "List" and len(tr.args) == 1:
                 return ListT(self.resolve(tr.args[0]))
+            if tr.name == "Map" and len(tr.args) == 2:
+                k = self.resolve(tr.args[0])
+                if not isinstance(k, (TextT, NumT, AnyT)):
+                    self.err(tr.args[0], "TypeError", f"map keys must be Text or a Number, got {k}")
+                return MapT(k, self.resolve(tr.args[1]))
             if tr.name == "Proposal" and len(tr.args) == 1:
                 return ProposalT(self.resolve(tr.args[0]))
             if tr.name == "Deidentified" and len(tr.args) == 1:
@@ -232,7 +246,9 @@ class Checker:
             return InstT(tr.name)
         if tr.name in self.syms.agents:
             return AgentT(tr.name)
-        self.err(tr, "NameError", f"unknown type '{tr.name}'")
+        known = ["Number", "Text", "Bool", "List", "Map", "Proposal", "Deidentified"]
+        known += list(self.syms.nominals) + list(self.syms.classes) + list(self.syms.agents) + list(UNITS)
+        self.err(tr, "NameError", f"unknown type '{tr.name}'", did_you_mean(tr.name, known))
         return ANY
 
     # ---- type relations ---------------------------------------------------
@@ -255,6 +271,8 @@ class Checker:
             return target.deid == src.deid and self.is_subclass(src.cls, target.cls)
         if isinstance(target, ListT) and isinstance(src, ListT):
             return self.assignable(target.elem, src.elem)
+        if isinstance(target, MapT) and isinstance(src, MapT):
+            return self.assignable(target.key, src.key) and self.assignable(target.value, src.value)
         if isinstance(target, ProposalT) and isinstance(src, ProposalT):
             return self.assignable(target.inner, src.inner)
         if isinstance(target, AgentT) and isinstance(src, AgentT):
@@ -286,6 +304,8 @@ class Checker:
             return bool(ci and ci.has_phi)
         if isinstance(t, ListT):
             return self.phi_type(t.elem)
+        if isinstance(t, MapT):
+            return self.phi_type(t.value)
         return False
 
     # ---- scopes -------------------------------------------------------------
@@ -397,6 +417,9 @@ class Checker:
         elif isinstance(t, ListT) and isinstance(t.elem, AnyT) and isinstance(s.expr, A.ListLit):
             self.err(s, "TypeError", f"cannot infer the type of empty list '{s.name}'",
                      f"annotate it, e.g. 'let {s.name}: List<Text> = []'")
+        elif isinstance(t, MapT) and isinstance(t.key, AnyT) and isinstance(s.expr, A.MapLit):
+            self.err(s, "TypeError", f"cannot infer the type of empty map '{s.name}'",
+                     f"annotate it, e.g. 'let {s.name}: Map<Text, mg> = {{}}'")
         self.declare(s, s.name, t, taint or self.ctx.pc_taint)
 
     def s_Assign(self, s: A.Assign) -> None:
@@ -405,11 +428,15 @@ class Checker:
         if isinstance(s.target, A.Name):
             v = self.lookup(s.target.name)
             if v is None:
-                self.err(s.target, "NameError", f"'{s.target.name}' is not declared; use 'let'")
+                self.err(s.target, "NameError", f"'{s.target.name}' is not declared; use 'let'",
+                         did_you_mean(s.target.name, self.visible_names()))
                 return
             if not self.assignable(v.type, t):
                 self.mismatch(s.expr, v.type, t, f"assignment to '{s.target.name}'")
             v.taint = v.taint or taint
+            return
+        if isinstance(s.target, A.Index):
+            self.assign_index(s.target, t, taint, s.expr)
             return
         obj_t, _ = self.expr(s.target.obj)
         if isinstance(obj_t, AnyT):
@@ -419,7 +446,8 @@ class Checker:
             return
         fi = self.syms.classes[obj_t.cls].fields.get(s.target.name)
         if fi is None:
-            self.err(s.target, "NameError", f"{obj_t.cls} has no field '{s.target.name}'")
+            self.err(s.target, "NameError", f"{obj_t.cls} has no field '{s.target.name}'",
+                     did_you_mean(s.target.name, self.syms.classes[obj_t.cls].fields))
             return
         if obj_t.deid and fi.confidential:
             self.err(s.target, "PHILeak", f"'{s.target.name}' was removed by deidentify() and cannot be set")
@@ -430,6 +458,52 @@ class Checker:
             self.err(s.expr, "PHILeak",
                      f"confidential data assigned to non-confidential field '{obj_t.cls}.{fi.name}'",
                      "this would launder PHI; mark the field 'confidential' or pseudonymize() the value")
+
+    def assign_index(self, target: A.Index, t: T, taint: bool, value_node) -> None:
+        ct, _ = self.expr(target.obj)
+        kt, ktaint = self.expr(target.index)
+        if isinstance(ct, MapT):
+            if not self.assignable(ct.key, kt):
+                self.mismatch(target.index, ct.key, kt, "map key")
+            if not self.assignable(ct.value, t):
+                self.mismatch(value_node, ct.value, t, "map value")
+        elif isinstance(ct, ListT):
+            if not (isinstance(kt, AnyT) or (isinstance(kt, NumT) and not kt.dims)):
+                self.err(target.index, "TypeError", f"list index must be a Number, got {kt}")
+            if not self.assignable(ct.elem, t):
+                self.mismatch(value_node, ct.elem, t, "list element")
+        elif not isinstance(ct, AnyT):
+            self.err(target, "TypeError", f"cannot assign into {ct}")
+            return
+        if (taint or ktaint) and isinstance(target.obj, A.Name):
+            v = self.lookup(target.obj.name)
+            if v:
+                v.taint = True
+
+    def s_While(self, s: A.While) -> None:
+        ct, ctaint = self.expr(s.cond)
+        if not isinstance(ct, (BoolT, AnyT)):
+            self.err(s.cond, "TypeError", f"while condition must be Bool, got {ct}")
+        saved = self.ctx.pc_taint
+        self.ctx.pc_taint = saved or ctaint
+        self.ctx.loop_depth += 1
+        for silent in (True, False):   # first pass lets loop-carried taint reach earlier lines
+            mark = len(self.diags)
+            self.push()
+            self.block(s.body)
+            self.pop()
+            if silent:
+                del self.diags[mark:]
+        self.ctx.loop_depth -= 1
+        self.ctx.pc_taint = saved
+
+    def s_Break(self, s) -> None:
+        if self.ctx.loop_depth == 0:
+            self.err(s, "SyntaxError", "'break' outside of a loop")
+
+    def s_Continue(self, s) -> None:
+        if self.ctx.loop_depth == 0:
+            self.err(s, "SyntaxError", "'continue' outside of a loop")
 
     def s_If(self, s: A.If) -> None:
         ct, ctaint = self.expr(s.cond)
@@ -451,8 +525,11 @@ class Checker:
         elem: T = ANY
         if isinstance(it, ListT):
             elem = it.elem
+        elif isinstance(it, MapT):
+            elem = it.key
         elif not isinstance(it, AnyT):
-            self.err(s.iter, "TypeError", f"can only loop over a List, got {it}")
+            self.err(s.iter, "TypeError", f"can only loop over a List or Map, got {it}")
+        self.ctx.loop_depth += 1
         for silent in (True, False):
             mark = len(self.diags)
             self.push()
@@ -461,6 +538,7 @@ class Checker:
             self.pop()
             if silent:
                 del self.diags[mark:]
+        self.ctx.loop_depth -= 1
 
     def s_Return(self, s: A.Return) -> None:
         if self.ctx.ret is None:
@@ -551,7 +629,7 @@ class Checker:
             return CONSTANTS[e.name], False
         if e.name in BUILTINS:
             return FuncT(e.name), False
-        self.err(e, "NameError", f"'{e.name}' is not defined")
+        self.err(e, "NameError", f"'{e.name}' is not defined", did_you_mean(e.name, self.visible_names()))
         return ANY, False
 
     def e_ListLit(self, e: A.ListLit):
@@ -564,6 +642,37 @@ class Checker:
             if not self.assignable(t0, t):
                 self.mismatch(it, t0, t, "list element")
         return ListT(t0), taint
+
+    def e_Interp(self, e: A.Interp):
+        taint = False
+        for part in e.parts:
+            if isinstance(part, str):
+                continue
+            t, tt = self.expr(part)
+            if isinstance(t, NoneT):
+                self.err(part, "TypeError", "cannot put None into a string")
+            taint = taint or tt
+        return TEXT, taint
+
+    def e_MapLit(self, e: A.MapLit):
+        if not e.entries:
+            return MapT(ANY, ANY), False
+        taint = False
+        kt0 = vt0 = None
+        for k, v in e.entries:
+            kt, ktaint = self.expr(k)
+            vt, vtaint = self.expr(v)
+            taint = taint or ktaint or vtaint
+            if kt0 is None:
+                kt0, vt0 = kt, vt
+                if not isinstance(kt, (TextT, NumT, AnyT)):
+                    self.err(k, "TypeError", f"map keys must be Text or a Number, got {kt}")
+                continue
+            if not self.assignable(kt0, kt):
+                self.mismatch(k, kt0, kt, "map key")
+            if not self.assignable(vt0, vt):
+                self.mismatch(v, vt0, vt, "map value")
+        return MapT(kt0, vt0), taint
 
     def e_Unary(self, e: A.Unary):
         t, taint = self.expr(e.expr)
@@ -636,6 +745,10 @@ class Checker:
     def e_Index(self, e: A.Index):
         t, taint = self.expr(e.obj)
         it, itaint = self.expr(e.index)
+        if isinstance(t, MapT):
+            if not self.assignable(t.key, it):
+                self.mismatch(e.index, t.key, it, "map key")
+            return t.value, taint or itaint
         if not isinstance(it, (NumT, AnyT)) or (isinstance(it, NumT) and it.dims):
             self.err(e.index, "TypeError", f"list index must be a Number, got {it}")
         if isinstance(t, ListT):
@@ -661,15 +774,18 @@ class Checker:
             if e.name in ci.methods or e.name == "deidentify":
                 self.err(e, "TypeError", f"'{e.name}' is an action; call it with ()")
                 return ANY, taint
-            self.err(e, "NameError", f"{t} has no field '{e.name}'")
+            self.err(e, "NameError", f"{t} has no field '{e.name}'",
+                     did_you_mean(e.name, list(ci.fields) + list(ci.methods)))
             return ANY, taint
         if isinstance(t, ProposalT):
             fields = {"value": t.inner, "trace": TEXT, "status": TEXT, "approved": BOOL,
                       "violations": ListT(TEXT)}
             if e.name in fields:
                 return fields[e.name], taint
-        if isinstance(t, (ListT, TextT)) and e.name == "length":
-            return NUMBER, taint
+        if isinstance(t, (ListT, TextT, MapT)) and e.name == "length":
+            # the size of a list of patients is not PHI; the length of a confidential string is
+            structural_only = isinstance(t, ListT) and self.phi_type(t.elem) and not self.ctx.pc_taint
+            return NUMBER, taint and not structural_only
         self.err(e, "NameError", f"{t} has no member '{e.name}'")
         return ANY, taint
 
@@ -735,7 +851,7 @@ class Checker:
         if leaks:
             d = leaks[0]
             self.err(call, "PHILeak", f"passing confidential data to {what} leaks it",
-                     f"inside {what}, line {d.line}: {d.message}")
+                     f"inside {what} ({d.file + ':' if d.file else 'line '}{d.line}): {d.message}")
         return base or rt
 
     def e_Call(self, e: A.Call):
@@ -759,7 +875,8 @@ class Checker:
                     return InstT(ot.cls, deid=True), False
                 mi = ci.methods.get(f.name)
                 if mi is None:
-                    self.err(f, "NameError", f"{ot} has no action '{f.name}'")
+                    self.err(f, "NameError", f"{ot} has no action '{f.name}'",
+                             did_you_mean(f.name, list(ci.methods) + ["deidentify"]))
                     return ANY, otaint
                 if ot.deid and self.method_reads_phi(ci, mi):
                     self.err(f, "PHILeak", f"action '{f.name}' reads confidential fields removed by deidentify()")
@@ -769,7 +886,8 @@ class Checker:
                 ag = self.syms.agents[ot.name]
                 mi = ag.methods.get(f.name)
                 if mi is None:
-                    self.err(f, "NameError", f"agent {ot.name} has no action '{f.name}'")
+                    self.err(f, "NameError", f"agent {ot.name} has no action '{f.name}'",
+                             did_you_mean(f.name, ag.methods))
                     return ANY, False
                 self.check_args(e, mi.params, f"{ot.name}.{f.name}()", agent_boundary=True)
                 return ProposalT(mi.ret), False
@@ -788,6 +906,23 @@ class Checker:
                         if v:
                             v.taint = True
                     return NONE, False
+            if isinstance(ot, MapT):
+                n_args = len(e.args)
+                if f.name in ("has", "remove") and n_args == 1 and not e.kwargs:
+                    kt, ktaint = self.expr(e.args[0])
+                    if not self.assignable(ot.key, kt):
+                        self.mismatch(e.args[0], ot.key, kt, f"{f.name}()")
+                    return (BOOL, otaint or ktaint) if f.name == "has" else (NONE, False)
+                if f.name == "get" and n_args == 2 and not e.kwargs:
+                    kt, ktaint = self.expr(e.args[0])
+                    dt, dtaint = self.expr(e.args[1])
+                    if not self.assignable(ot.key, kt):
+                        self.mismatch(e.args[0], ot.key, kt, "get() key")
+                    if not self.assignable(ot.value, dt):
+                        self.mismatch(e.args[1], ot.value, dt, "get() default")
+                    return ot.value, otaint or ktaint or dtaint
+                if f.name in ("keys", "values") and n_args == 0 and not e.kwargs:
+                    return ListT(ot.key if f.name == "keys" else ot.value), otaint
             if isinstance(ot, TextT):
                 if f.name == "upper" and not e.args:
                     return TEXT, otaint
@@ -796,7 +931,10 @@ class Checker:
                     if not isinstance(at, (TextT, AnyT)):
                         self.err(e.args[0], "TypeError", f"contains() needs Text, got {at}")
                     return BOOL, otaint or ataint
-            self.err(f, "NameError", f"{ot} has no action '{f.name}'")
+            methods = {ListT: ["contains", "append"], TextT: ["upper", "contains"],
+                       MapT: ["has", "get", "remove", "keys", "values"]}.get(type(ot), [])
+            self.err(f, "NameError", f"{ot} has no action '{f.name}' (or wrong arguments)",
+                     did_you_mean(f.name, methods) or (f"available: {', '.join(methods)}" if methods else None))
             return ANY, otaint
         # plain calls ----------------------------------------------------------
         ft, _ = self.expr(f)
@@ -857,7 +995,7 @@ class Checker:
             fi = ci.fields.get(k)
             at, ataint = self.expr(a)
             if fi is None:
-                self.err(a, "NameError", f"{ci.name} has no field '{k}'")
+                self.err(a, "NameError", f"{ci.name} has no field '{k}'", did_you_mean(k, ci.fields))
                 continue
             if not self.assignable(fi.type, at):
                 self.mismatch(a, fi.type, at, f"field '{ci.name}.{k}'")

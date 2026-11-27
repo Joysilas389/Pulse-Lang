@@ -193,6 +193,147 @@ class CommandLine(unittest.TestCase):
             self.assertEqual(main(["check", os.path.join(EX, "errors", "phi_leaks.pulse")]), 1)
 
 
+class LanguageV02(unittest.TestCase):
+    def test_interpolation(self):
+        self.assertEqual(run('let d = 277.5 mg\nprint("Dose {d} = {d.to(g)} {{x}}")\n'),
+                         ["Dose 277.5 mg = 0.2775 g {x}"])
+
+    def test_interpolation_carries_taint(self):
+        self.assertEqual(errors(PATIENT + 'print("Hi {p.name}")\n'), [("PHILeak", 8)])
+
+    def test_interpolation_bad_syntax(self):
+        self.assertEqual(errors('print("{1 +}")\n')[0][0], "SyntaxError")
+        self.assertEqual(errors('print("{ }")\n')[0][0], "SyntaxError")
+
+    def test_maps(self):
+        out = run('let m: Map<Text, mg> = {"a": 1 mg}\nm["b"] = 0.5 g\nm.remove("a")\n'
+                  'print(m, m.length, m.has("a"), m.get("z", 0 mg), m.keys())\n')
+        self.assertEqual(out, ["{b: 0.5 g} 1 false 0 mg [b]"])
+
+    def test_map_type_errors(self):
+        self.assertEqual(errors('let m = {"a": 1 mg}\nm["b"] = 5 mL\n'), [("UnitError", 2)])
+        self.assertEqual(errors("let m = {}\n"), [("TypeError", 1)])
+
+    def test_map_missing_key(self):
+        with self.assertRaises(PulseError) as cm:
+            run('let m = {"a": 1}\nprint(m["b"])\n')
+        self.assertEqual(cm.exception.diag.kind, "KeyError")
+
+    def test_map_of_phi(self):
+        self.assertEqual(errors(PATIENT + 'let m = {"x": p.name}\nprint(m)\n'), [("PHILeak", 9)])
+
+    def test_while_break_continue(self):
+        src = "let i = 0\nwhile i < 10 {\n i = i + 1\n if i == 2 { continue }\n if i > 3 { break }\n print(i)\n}\n"
+        self.assertEqual(run(src), ["1", "3"])
+
+    def test_break_outside_loop(self):
+        self.assertEqual(errors("break\n"), [("SyntaxError", 1)])
+
+    def test_while_implicit_flow(self):
+        src = PATIENT + 'let n = 0\nwhile p.name.length > n {\n n = n + 1\n}\nprint(n)\n'
+        self.assertEqual(errors(src), [("PHILeak", 12)])
+
+    def test_loop_limit(self):
+        from pulse import interpreter
+        old = interpreter.MAX_LOOP_ITERATIONS
+        interpreter.MAX_LOOP_ITERATIONS = 100
+        try:
+            with self.assertRaises(PulseError) as cm:
+                run("while true { }\n")
+            self.assertEqual(cm.exception.diag.kind, "LoopLimit")
+        finally:
+            interpreter.MAX_LOOP_ITERATIONS = old
+
+    def test_ward_round_example(self):
+        path = os.path.join(EX, "04_ward_round.pulse")
+        out = []
+        run_source(read("04_ward_round.pulse"), out=out.append, path=path)
+        self.assertIn("2 of 3 patients flagged", out)
+        self.assertIn("paracetamol: 7.17 g left", out)
+        self.assertFalse(any("Mensah" in o or "Asante" in o for o in out))
+
+    def test_ratio_units_do_not_cancel(self):
+        self.assertEqual(run("print(20 * 15 mg/kg)\n"), ["300 mg/kg"])
+        self.assertEqual(run("print(20 kg * 15 mg/kg)\n"), ["300 mg"])
+
+
+class Imports(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, name, text):
+        path = os.path.join(self.dir, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return path
+
+    def compile(self, main):
+        path = self.write("main.pulse", main)
+        sources = {}
+        try:
+            compile_source(main, path, sources)
+            return []
+        except CompileErrors as ce:
+            return [(d.kind, os.path.basename(d.file or ""), d.line) for d in ce.diags if d.severity == "error"]
+
+    def test_import_declarations(self):
+        self.write("lib/dose.pulse", "action dose_for(w: kg) -> mg { return w * 15 mg/kg }\n")
+        path = self.write("main.pulse", 'import "lib/dose"\nprint(dose_for(20 kg))\n')
+        out = []
+        run_source(open(path).read(), out=out.append, path=path)
+        self.assertEqual(out, ["300 mg"])
+
+    def test_import_cycle_and_duplicates(self):
+        self.write("a.pulse", 'import "b.pulse"\naction fa() -> Number { return 1 }\n')
+        self.write("b.pulse", 'import "a.pulse"\naction fb() -> Number { return 2 }\n')
+        self.assertEqual(self.compile('import "a.pulse"\nimport "b.pulse"\nprint(fa() + fb())\n'), [])
+
+    def test_missing_import(self):
+        self.assertEqual(self.compile('import "nope.pulse"\n'), [("ImportError", "main.pulse", 1)])
+
+    def test_statements_in_imported_file(self):
+        self.write("lib.pulse", 'print("side effect")\n')
+        self.assertEqual(self.compile('import "lib.pulse"\n'), [("ImportError", "lib.pulse", 1)])
+
+    def test_error_reported_in_imported_file(self):
+        self.write("lib.pulse", "action bad() -> mg { return 5 mL }\n")
+        self.assertEqual(self.compile('import "lib.pulse"\n'), [("UnitError", "lib.pulse", 1)])
+
+
+class FriendlyErrors(unittest.TestCase):
+    def hint(self, src):
+        try:
+            compile_source(src)
+        except CompileErrors as ce:
+            return ce.diags[0].hint
+        return None
+
+    def test_did_you_mean_variable(self):
+        self.assertEqual(self.hint("let dose = 5 mg\nprint(dosee)\n"), "did you mean 'dose'?")
+
+    def test_did_you_mean_field(self):
+        self.assertEqual(self.hint(PATIENT + "print(p.wieght)\n"), "did you mean 'weight'?")
+
+    def test_did_you_mean_unit(self):
+        self.assertEqual(self.hint("let x = 5 mgs\n"), "did you mean 'mg'?")
+        self.assertEqual(self.hint("let x = 5 ml\n"), "did you mean 'mL'?")
+
+    def test_explain(self):
+        import contextlib
+        import io
+        from pulse.__main__ import main
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(main(["explain", "UnitError"]), 0)
+        self.assertIn("4000 mg", buf.getvalue())
+
+
 class Syntax(unittest.TestCase):
     def test_syntax_error_has_position(self):
         errs = errors("let x = (1 + \n")

@@ -121,7 +121,10 @@ def combine(a: dict[str, int], b: dict[str, int], sign: int = 1) -> tuple[dict[s
         neg = [n for n, e in out.items() if e < 0]
         for p in pos:
             for q in neg:
-                if UNITS[p][1] == UNITS[q][1]:
+                # never cancel inside one operand: mg/kg stays a ratio, only kg * (mg/kg) cancels
+                same_side = (a.get(p, 0) > 0 and a.get(q, 0) < 0) or \
+                            (sign * b.get(p, 0) > 0 and sign * b.get(q, 0) < 0)
+                if UNITS[p][1] == UNITS[q][1] and not same_side:
                     k = min(out[p], -out[q])
                     factor *= (UNITS[p][0] / UNITS[q][0]) ** k
                     out[p] -= k

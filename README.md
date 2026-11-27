@@ -1,4 +1,4 @@
-# Pulse (v0.1 prototype)
+# Pulse (v0.2 prototype)
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
 
@@ -26,6 +26,7 @@ pulse new my_agent                     # start a project with a starter program
 pulse run my_agent/main.pulse          # verify, then execute
 pulse check examples/02_privacy.pulse  # verify only
 sh run_demo.sh                         # every example, passing and failing
+pulse explain PHILeak                  # what an error means and how to fix it
 python3 -m unittest discover -s tests  # test suite
 ```
 
@@ -47,6 +48,10 @@ safety stop, such as a physiological limit or an unsigned proposal, exits with c
 | Human-in-the-loop sign-off | `signoff(p, by: "...")` then `administer(p)`; a blocked or unsigned proposal is refused |
 | Hash-chained audit log | Every field update, de-identification, proposal, sign-off and administration is recorded; `audit_log()`, `verify_audit()` |
 | `require cond else "reason"` | Runtime assertion outside agents; a constraint rule inside them |
+| String interpolation `"Dose: {dose}"` | Working; PHI taint flows through it |
+| `Map<K, V>`, `while`, `break`, `continue` | Working |
+| `import "file.pulse"` | Working: shares declarations across files, with errors shown in the right file |
+| Friendly errors | "did you mean" hints for names, fields, units and types; `pulse explain <ErrorKind>` |
 
 ## Language at a glance
 
@@ -93,10 +98,13 @@ deterministic Pulse code; there is no LLM binding yet.
 
 ## Known limits of the checker
 
+* The full language definition is in [docs/SPEC.md](docs/SPEC.md).
 * Taint is tracked per variable, not per list element or per path; it is conservative
   (it may reject a safe program) rather than permissive.
 * Implicit flows are caught for output sinks and variable assignments inside
   PHI-dependent branches, not for every possible side channel (e.g. timing).
+* `.length` of a list of patient objects is treated as non-PHI, even if items were added inside a
+  PHI-dependent branch.
 * Affine units (°C to °F) are not supported; `degC` is its own dimension.
 * Runtime redaction of `confidential` fields in `print` exists as a second line of defence only.
 
@@ -109,6 +117,7 @@ pulse/units.py        unit table, dimensional algebra, Quantity
 pulse/types.py        static types
 pulse/checker.py      verification engine (units, PHI taint, safety cage, types)
 pulse/interpreter.py  runtime (conversion, limits, constraints, sign-off, audit chain)
-examples/             passing programs, errors/ (rejected), runtime/ (safety stops)
+examples/             passing programs, lib/ (imported), errors/ (rejected), runtime/ (safety stops)
+docs/SPEC.md          language specification
 tests/test_pulse.py   unit + end-to-end tests
 ```

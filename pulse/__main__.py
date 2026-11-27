@@ -49,16 +49,19 @@ def cmd_run(path: str, check_only: bool) -> int:
     src = _read(path)
     if src is None:
         return 1
+    sources: dict = {}
     try:
-        prog, syms, warnings = compile_source(src)
+        prog, syms, warnings = compile_source(src, path, sources)
     except CompileErrors as ce:
         errs = [d for d in ce.diags if d.severity == "error"]
         for d in ce.diags:
-            print(d.render(src, path), file=sys.stderr)
+            print(d.render(src, path, sources), file=sys.stderr)
+        kinds = sorted({d.kind for d in errs})
         print(f"\nverification failed: {len(errs)} error(s); nothing was executed", file=sys.stderr)
+        print(f"for more about an error, run: pulse explain {kinds[0]}", file=sys.stderr)
         return 1
     for w in warnings:
-        print(w.render(src, path), file=sys.stderr)
+        print(w.render(src, path, sources), file=sys.stderr)
     if check_only:
         print(f"{path}: verified OK (units, PHI flow, safety cage)")
         return 0
@@ -66,7 +69,7 @@ def cmd_run(path: str, check_only: bool) -> int:
         Interpreter(syms).run(prog)
     except PulseError as e:
         sys.stdout.flush()
-        print(e.diag.render(src, path).replace(" error ", " runtime error ", 1), file=sys.stderr)
+        print(e.diag.render(src, path, sources).replace(" error ", " runtime error ", 1), file=sys.stderr)
         return 2
     return 0
 
@@ -83,6 +86,63 @@ def cmd_new(name: str) -> int:
     return 0
 
 
+EXPLAIN = {
+    "SyntaxError": """Pulse could not read the code: something is missing or in the wrong place.
+Check the marked spot for a missing ')' or '}', a misspelt keyword, or a stray symbol.
+  let dose = (weight * 15 mg/kg      <- missing ')'""",
+    "NameError": """You used a name Pulse doesn't know: a variable, field, class or action.
+Usually a typo, or a variable used before its 'let'. The hint suggests the closest name.
+  let dose = 5 mg
+  print(dosee)                      <- did you mean 'dose'?""",
+    "TypeError": """A value of the wrong kind was used, e.g. Text where a Number is needed,
+a missing argument, or an action that doesn't return on every path.
+  let age: Number = "forty"         <- Text, not a Number""",
+    "UnitError": """Units don't match. Pulse checks units before running, like a pharmacist would.
+You can't add mg to mL, or compare a dose to a bare number. Units of the same kind
+(mg, g, mcg) convert automatically.
+  dose + 5 mL                        <- mass + volume
+  dose > 4000                        <- write 4000 mg
+  dose.to(mcg)                       <- fine: same kind""",
+    "NominalTypeError": """Two values share a unit but mean different things, e.g. systolic vs
+diastolic blood pressure (both mmHg). Pulse stops you swapping them by accident.
+If you really mean it, convert both to the plain unit with .to(mmHg).""",
+    "PHILeak": """Confidential patient data (PHI) could reach an output. Fields marked
+'confidential' can't be printed, logged, sent to an AI agent, copied into normal fields,
+or even revealed by an 'if' around a print. Use .deidentify() or pseudonymize() first.
+  print(patient.name)                       <- blocked
+  print(pseudonymize(patient.national_id))  <- fine""",
+    "SafetyCage": """An AI agent's output isn't safely fenced in. Every agent action must say
+what it returns, be guarded by a 'constraint', and only reach a patient through
+signoff(proposal, by: "...") followed by administer(proposal).""",
+    "Explainability": (
+        "An agent returned a bare decision. Every agent answer needs a reason:\n"
+        '  return dose because "15 mg/kg weight-based dose"'
+    ),
+    "LimitError": """A value is outside the physiological 'limit' declared on the field,
+e.g. heart_rate: bpm limit 20 bpm .. 250 bpm, given 400 bpm.""",
+    "PhysiologicalLimit": """At runtime, a field was set outside its declared 'limit'. The program
+stops rather than store an impossible clinical value (often a sensor glitch).""",
+    "SafetyViolation": """A 'require' rule failed while running. 'require cond else "reason"'
+stops the program when cond is false.""",
+    "ImportError": """An 'import "file.pulse"' failed: the file wasn't found, or it contains
+statements. Imported files may only hold declarations (class, agent, action, type).""",
+    "KeyError": """A map was read with a key it doesn't have. Check first with map.has(key),
+or use map.get(key, default).""",
+    "LoopLimit": """A while loop ran over 10 million times and was stopped. Check that its
+condition eventually becomes false.""",
+}
+
+
+def cmd_explain(kind: str | None) -> int:
+    if not kind or kind not in EXPLAIN:
+        if kind:
+            print(f"pulse: no explanation for '{kind}'\n")
+        print("Error kinds: " + ", ".join(EXPLAIN))
+        return 0 if not kind else 1
+    print(f"{kind}\n{'-' * len(kind)}\n{EXPLAIN[kind]}")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="pulse", description="Pulse: a language for clinical software and medical AI agents")
     ap.add_argument("--version", action="version", version=f"pulse {__version__}")
@@ -93,6 +153,8 @@ def main(argv=None) -> int:
     p_check.add_argument("file")
     p_new = sub.add_parser("new", help="create a new project folder with a starter program")
     p_new.add_argument("name")
+    p_explain = sub.add_parser("explain", help="explain an error kind, e.g. pulse explain UnitError")
+    p_explain.add_argument("kind", nargs="?")
     sub.add_parser("version", help="print the Pulse version")
     ns = ap.parse_args(argv)
     if ns.command == "run":
@@ -101,6 +163,8 @@ def main(argv=None) -> int:
         return cmd_run(ns.file, True)
     if ns.command == "new":
         return cmd_new(ns.name)
+    if ns.command == "explain":
+        return cmd_explain(ns.kind)
     print(f"pulse {__version__}")
     return 0
 
