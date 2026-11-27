@@ -1,0 +1,58 @@
+// Weight-based paediatric dosing with compile-time units.
+import clinic.pharmacy
+
+type SystolicBP  = mmHg
+type DiastolicBP = mmHg
+type HeartRate   = bpm
+
+class Vitals {
+    systolic:   SystolicBP  limit 40 mmHg .. 300 mmHg
+    diastolic:  DiastolicBP limit 20 mmHg .. 200 mmHg
+    heart_rate: HeartRate   limit 20 bpm .. 250 bpm
+
+    action mean_arterial_pressure() -> mmHg {
+        // SystolicBP - DiastolicBP is rejected as a nominal mix-up; .to(mmHg)
+        // says explicitly "treat these as plain pressures".
+        let pulse_pressure = self.systolic.to(mmHg) - self.diastolic.to(mmHg)
+        return self.diastolic + pulse_pressure / 3
+    }
+
+    action is_hypotensive() -> Bool {
+        return self.mean_arterial_pressure() < 65 mmHg
+    }
+}
+
+// kg * mg/kg resolves to mg at compile time
+action paracetamol_dose(weight: kg) -> mg {
+    let per_kg: mg/kg = 15 mg/kg
+    let dose = weight * per_kg
+    return min(dose, 1 g)          // cap at 1 g; mixed mass units are converted
+}
+
+action infusion_rate(dose: mg, concentration: mg/mL, over: min) -> mL/hours {
+    return dose / concentration / over
+}
+
+let child_weight = 18.5 kg
+let dose = paracetamol_dose(child_weight)
+print("Paracetamol dose for", child_weight, "->", dose)
+print("Adult (82 kg) dose capped ->", paracetamol_dose(82 kg))
+print("Same dose in grams:", dose.to(g))
+
+let rate = infusion_rate(dose, 10 mg/mL, 15 min)
+print("Infuse at", round(rate, 1))
+
+let v = Vitals(systolic: 88 mmHg, diastolic: 50 mmHg, heart_rate: 118 bpm)
+print("MAP:", round(v.mean_arterial_pressure(), 1), "hypotensive:", v.is_hypotensive())
+
+let doses: List<mg> = [250 mg, 0.5 g, 750000 mcg]
+let total: mg = 0 mg
+for d in doses {
+    total = total + d
+}
+print("Total of", doses, "=", total)
+
+let glucose = 7.8 mmol/L
+if glucose > 7 mmol/L {
+    print("Hyperglycaemia flag:", glucose)
+}

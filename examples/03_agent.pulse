@@ -1,0 +1,49 @@
+// An AI dosing agent inside a deterministic safety cage.
+import ai.predictive
+
+class Patient {
+    confidential name: Text
+    age: Number
+    weight: kg
+    egfr: mL/min        // kidney function
+    on_warfarin: Bool
+}
+
+agent DosingAgent {
+    // In a real system this would call a model; the cage is what matters here.
+    action propose_vancomycin(p: Deidentified<Patient>) -> mg {
+        let dose = p.weight * 15 mg/kg
+        if p.egfr < 30 mL/min {
+            return dose / 2 because "15 mg/kg, halved for eGFR < 30 mL/min"
+        }
+        return dose because "15 mg/kg weight-based loading dose"
+    }
+
+    action propose_ibuprofen(p: Deidentified<Patient>) -> mg {
+        return 400 mg because "standard adult analgesic dose"
+    }
+
+    constraint max_single_dose(dose: mg) {
+        require dose <= 2 g else "exceeds 2 g single-dose ceiling"
+        require dose > 0 mg else "dose must be positive"
+    }
+}
+
+let ama = Patient(name: "Ama Mensah", age: 54, weight: 71 kg, egfr: 22 mL/min, on_warfarin: false)
+let kofi = Patient(name: "Kofi Asante", age: 38, weight: 160 kg, egfr: 95 mL/min, on_warfarin: true)
+
+let dosing = DosingAgent()
+
+let p1 = dosing.propose_vancomycin(ama.deidentify())
+print("Ama:", p1)
+signoff(p1, by: "Dr. Owusu")
+administer(p1)
+
+let p2 = dosing.propose_vancomycin(kofi.deidentify())
+print("Kofi:", p2)
+if not p2.approved {
+    print("Blocked by the safety cage; escalating to pharmacist.")
+}
+
+print("Audit trail:")
+audit_log()

@@ -1,0 +1,40 @@
+// Privacy-by-construction: confidential fields can never reach an output sink.
+import security.privacy
+
+class Person {
+    confidential name: Text
+    confidential national_id: Text
+    age: Number
+}
+
+class Patient inherits Person {
+    weight: kg limit 0.3 kg .. 400 kg
+    diagnosis: Text
+    confidential genome_ref: Text = "unsequenced"
+
+    action label() -> Text {
+        return "Patient, age " + text(self.age) + ", " + self.diagnosis
+    }
+}
+
+let p = Patient(name: "Ama Mensah", national_id: "GHA-7781-22", age: 54,
+                weight: 71 kg, diagnosis: "Type 2 diabetes")
+
+// Non-confidential fields are fine to print.
+print(p.label())
+print("Weight:", p.weight)
+
+// Printing the whole object redacts PHI at runtime as a second line of defence.
+// (The checker would reject print(p) anyway; we de-identify first.)
+let safe = p.deidentify(standard: HIPAA_SAFE_HARBOR)
+print("For analytics:", safe)
+
+// Pseudonymize gives a stable, non-reversible key for linking records.
+print("Research key:", pseudonymize(p.national_id))
+
+// Updating a field is recorded in a hash-chained audit log.
+p.weight = 69.5 kg
+p.diagnosis = "Type 2 diabetes, controlled"
+print("Audit trail:")
+audit_log()
+print("Audit chain intact:", verify_audit())

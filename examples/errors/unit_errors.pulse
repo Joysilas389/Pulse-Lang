@@ -1,0 +1,20 @@
+// Every line below is a classic clinical unit bug. Pulse rejects them all before running.
+type SystolicBP  = mmHg
+type DiastolicBP = mmHg
+
+action dose_for(weight: kg) -> mg {
+    return weight * 15 mg/kg
+}
+
+let weight = 70 kg
+let dose = dose_for(weight)
+
+let wrong_sum = dose + 5 mL                 // mass + volume
+let bad_cap = dose > 4000                   // a bare number has no unit
+let bad_rate: mL/hours = dose / 30 min      // mg/min is not a flow rate
+let height = dose_for(170 cm)               // length where weight expected
+
+let sbp: SystolicBP = 120 mmHg
+let dbp: DiastolicBP = 80 mmHg
+let oops = sbp > dbp                        // nominal mix-up
+let bad_conv = dose.to(mL)                  // cannot convert mass to volume

@@ -1,0 +1,211 @@
+"""AST node definitions."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+
+@dataclass
+class Node:
+    line: int
+    col: int
+
+
+# ---- types -------------------------------------------------------------
+@dataclass
+class TypeRef(Node):
+    kind: str                    # "unit" | "name" | "generic"
+    name: str = ""
+    units: dict = field(default_factory=dict)
+    args: list = field(default_factory=list)
+
+    def __str__(self) -> str:
+        from .units import format_units
+        if self.kind == "unit":
+            return format_units(self.units)
+        if self.kind == "generic":
+            return f"{self.name}<{', '.join(map(str, self.args))}>"
+        return self.name
+
+
+# ---- declarations ------------------------------------------------------
+@dataclass
+class Program(Node):
+    items: list
+
+
+@dataclass
+class Import(Node):
+    path: str
+
+
+@dataclass
+class TypeDecl(Node):
+    name: str
+    base: TypeRef
+
+
+@dataclass
+class Param(Node):
+    name: str
+    type: TypeRef
+
+
+@dataclass
+class FieldDecl(Node):
+    name: str
+    type: TypeRef
+    confidential: bool = False
+    limit_lo: Any = None
+    limit_hi: Any = None
+    default: Any = None
+
+
+@dataclass
+class ActionDecl(Node):
+    name: str
+    params: list
+    ret: TypeRef | None
+    body: list
+
+
+@dataclass
+class ClassDecl(Node):
+    name: str
+    parent: str | None
+    fields: list
+    methods: list
+
+
+@dataclass
+class ConstraintDecl(Node):
+    name: str
+    param: Param
+    body: list
+
+
+@dataclass
+class AgentDecl(Node):
+    name: str
+    methods: list
+    constraints: list
+
+
+# ---- statements --------------------------------------------------------
+@dataclass
+class Let(Node):
+    name: str
+    type: TypeRef | None
+    expr: Any
+
+
+@dataclass
+class Assign(Node):
+    target: Any
+    expr: Any
+
+
+@dataclass
+class If(Node):
+    cond: Any
+    then: list
+    els: list | None
+
+
+@dataclass
+class For(Node):
+    var: str
+    iter: Any
+    body: list
+
+
+@dataclass
+class Return(Node):
+    expr: Any
+    because: Any = None
+
+
+@dataclass
+class Require(Node):
+    cond: Any
+    message: Any
+
+
+@dataclass
+class ExprStmt(Node):
+    expr: Any
+
+
+# ---- expressions -------------------------------------------------------
+@dataclass
+class Num(Node):
+    value: float
+    units: dict | None = None
+
+
+@dataclass
+class Str(Node):
+    value: str
+
+
+@dataclass
+class Bool(Node):
+    value: bool
+
+
+@dataclass
+class NoneLit(Node):
+    pass
+
+
+@dataclass
+class Name(Node):
+    name: str
+
+
+@dataclass
+class SelfRef(Node):
+    pass
+
+
+@dataclass
+class ListLit(Node):
+    items: list
+
+
+@dataclass
+class Binary(Node):
+    op: str
+    left: Any
+    right: Any
+
+
+@dataclass
+class Unary(Node):
+    op: str
+    expr: Any
+
+
+@dataclass
+class Member(Node):
+    obj: Any
+    name: str
+
+
+@dataclass
+class Call(Node):
+    func: Any
+    args: list
+    kwargs: dict   # name -> expr (insertion ordered)
+
+
+@dataclass
+class Index(Node):
+    obj: Any
+    index: Any
+
+
+@dataclass
+class UnitConv(Node):
+    obj: Any
+    units: dict

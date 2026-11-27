@@ -1,0 +1,952 @@
+"""The Pulse Verification Engine.
+
+Runs before any code executes and rejects programs that:
+  * mix incompatible clinical units (mg + mL, comparing mg to a bare number, ...)
+  * swap nominal clinical types (SystolicBP vs DiastolicBP)
+  * leak `confidential` PHI to an output sink, directly or via an implicit flow
+  * hand raw (non-deidentified) patient data to an AI `agent`
+  * return agent output without a reasoning trace (`because`)
+  * expose an agent output type that no `constraint` guards
+  * violate declared physiological `limit`s with a literal value
+plus ordinary type errors (unknown names/fields, wrong argument types, missing returns).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from . import ast as A
+from .errors import Diagnostic
+from .types import (ANY, BOOL, NONE, NUMBER, TEXT, AgentT, AnyT, BoolT, ClassRefT, FuncT,
+                    InstT, ListT, NoneT, NumT, ProposalT, T, TextT)
+from .units import Quantity, combine, dims_of, dim_name, format_units
+
+KNOWN_MODULES = {"security.privacy", "anatomy.oncology", "anatomy.cardiology",
+                 "molecular.therapeutics", "ai.predictive", "clinic.pharmacy"}
+
+CONSTANTS = {"HIPAA_SAFE_HARBOR": TEXT, "GDPR": TEXT}
+
+BUILTINS = {"print", "text", "pseudonymize", "signoff", "administer", "round", "min", "max",
+            "abs", "audit_log", "verify_audit"}
+
+
+# ---- symbol tables (shared with the interpreter) ------------------------
+@dataclass
+class FieldInfo:
+    name: str
+    type: T
+    confidential: bool
+    decl: A.FieldDecl
+
+
+@dataclass
+class MethodInfo:
+    name: str
+    params: list            # [(name, T)]
+    ret: T
+    decl: A.ActionDecl
+    owner: str              # class / agent name, or "" for top-level actions
+    returns_taint: bool | None = None   # computed lazily
+
+
+@dataclass
+class ClassInfo:
+    name: str
+    parent: str | None
+    decl: A.ClassDecl
+    fields: dict = field(default_factory=dict)     # own + inherited, in order
+    methods: dict = field(default_factory=dict)    # own + inherited
+
+    @property
+    def has_phi(self) -> bool:
+        return any(f.confidential for f in self.fields.values())
+
+
+@dataclass
+class ConstraintInfo:
+    name: str
+    param: str
+    type: T
+    decl: A.ConstraintDecl
+
+
+@dataclass
+class AgentInfo:
+    name: str
+    decl: A.AgentDecl
+    methods: dict = field(default_factory=dict)
+    constraints: list = field(default_factory=list)
+
+
+@dataclass
+class Symbols:
+    classes: dict = field(default_factory=dict)
+    agents: dict = field(default_factory=dict)
+    nominals: dict = field(default_factory=dict)   # name -> NumT
+    functions: dict = field(default_factory=dict)  # top-level actions
+
+
+@dataclass
+class Var:
+    type: T
+    taint: bool
+
+
+@dataclass
+class Ctx:
+    ret: T | None = None           # expected return type (None = top level)
+    fn_name: str = ""
+    self_type: T | None = None
+    in_agent: bool = False
+    in_constraint: bool = False
+    pc_taint: bool = False         # inside a branch whose condition depends on PHI
+    returned_taint: bool = False
+
+
+class Checker:
+    def __init__(self) -> None:
+        self.diags: list[Diagnostic] = []
+        self.syms = Symbols()
+        self.scopes: list[dict[str, Var]] = []
+        self.ctx = Ctx()
+        self.summaries: dict = {}
+        self.summary_stack: set = set()
+        self.in_progress: set = set()
+
+    # ---- diagnostics ----------------------------------------------------
+    def err(self, node, kind: str, msg: str, hint: str | None = None) -> None:
+        self.diags.append(Diagnostic(kind, msg, node.line, node.col, hint))
+
+    def warn(self, node, kind: str, msg: str, hint: str | None = None) -> None:
+        self.diags.append(Diagnostic(kind, msg, node.line, node.col, hint, "warning"))
+
+    # ---- entry point -----------------------------------------------------
+    def check(self, prog: A.Program) -> tuple[list[Diagnostic], Symbols]:
+        self.collect(prog)
+        self.scopes = [{}]
+        # class methods first so their taint summaries exist before use
+        for ci in self.syms.classes.values():
+            for m in ci.decl.methods:
+                self.check_method(ci.methods[m.name], InstT(ci.name))
+        for fn in self.syms.functions.values():
+            self.check_method(fn, None)
+        for ag in self.syms.agents.values():
+            self.check_agent(ag)
+        for item in prog.items:
+            if not isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import)):
+                self.stmt(item)
+        return self.diags, self.syms
+
+    # ---- pass 1: declarations -------------------------------------------
+    def collect(self, prog: A.Program) -> None:
+        decls = {}
+        for item in prog.items:
+            if isinstance(item, A.Import):
+                if item.path not in KNOWN_MODULES:
+                    self.warn(item, "Import", f"module '{item.path}' is not available in this prototype; ignored")
+            elif isinstance(item, (A.ClassDecl, A.AgentDecl, A.TypeDecl, A.ActionDecl)):
+                if item.name in decls or item.name in BUILTINS or item.name in CONSTANTS:
+                    self.err(item, "NameError", f"'{item.name}' is already defined")
+                    continue
+                decls[item.name] = item
+        # nominal types first (others may refer to them)
+        for d in decls.values():
+            if isinstance(d, A.TypeDecl):
+                base = self.resolve(d.base)
+                if not isinstance(base, NumT) or isinstance(base, AnyT):
+                    self.err(d, "TypeError", f"nominal type '{d.name}' must be based on a unit, e.g. 'type {d.name} = mmHg'")
+                    continue
+                self.syms.nominals[d.name] = NumT(base.dims, base.units, d.name)
+        for d in decls.values():
+            if isinstance(d, A.ClassDecl):
+                self.syms.classes[d.name] = ClassInfo(d.name, d.parent, d)
+            elif isinstance(d, A.AgentDecl):
+                self.syms.agents[d.name] = AgentInfo(d.name, d)
+        # resolve class hierarchy (parents first)
+        done: set[str] = set()
+
+        def build(ci: ClassInfo, stack: tuple = ()) -> None:
+            if ci.name in done:
+                return
+            if ci.name in stack:
+                self.err(ci.decl, "TypeError", f"class '{ci.name}' inherits from itself")
+                done.add(ci.name)
+                return
+            if ci.parent:
+                parent = self.syms.classes.get(ci.parent)
+                if parent is None:
+                    self.err(ci.decl, "NameError", f"unknown parent class '{ci.parent}'")
+                else:
+                    build(parent, stack + (ci.name,))
+                    ci.fields.update(parent.fields)
+                    ci.methods.update(parent.methods)
+            for f in ci.decl.fields:
+                ci.fields[f.name] =FieldInfo(f.name, self.resolve(f.type), f.confidential, f)
+            for m in ci.decl.methods:
+                ci.methods[m.name] = self.method_info(m, ci.name)
+            done.add(ci.name)
+
+        for ci in self.syms.classes.values():
+            build(ci)
+        for ag in self.syms.agents.values():
+            for m in ag.decl.methods:
+                ag.methods[m.name] = self.method_info(m, ag.name)
+            for c in ag.decl.constraints:
+                ag.constraints.append(ConstraintInfo(c.name, c.param.name, self.resolve(c.param.type), c))
+        for d in decls.values():
+            if isinstance(d, A.ActionDecl):
+                self.syms.functions[d.name] = self.method_info(d, "")
+
+    def method_info(self, m: A.ActionDecl, owner: str) -> MethodInfo:
+        names = set()
+        params = []
+        for p in m.params:
+            if p.name in names:
+                self.err(p, "NameError", f"duplicate parameter '{p.name}'")
+            names.add(p.name)
+            params.append((p.name, self.resolve(p.type)))
+        ret = self.resolve(m.ret) if m.ret else NONE
+        return MethodInfo(m.name, params, ret, m, owner)
+
+    def resolve(self, tr: A.TypeRef) -> T:
+        if tr.kind == "unit":
+            return NumT(dims_of(tr.units), dict(tr.units))
+        if tr.kind == "generic":
+            if tr.name == "List" and len(tr.args) == 1:
+                return ListT(self.resolve(tr.args[0]))
+            if tr.name == "Proposal" and len(tr.args) == 1:
+                return ProposalT(self.resolve(tr.args[0]))
+            if tr.name == "Deidentified" and len(tr.args) == 1:
+                inner = tr.args[0]
+                if inner.kind == "name" and inner.name in self.syms.classes:
+                    return InstT(inner.name, deid=True)
+                self.err(tr, "TypeError", f"Deidentified<...> needs a class, got '{inner}'")
+                return ANY
+            self.err(tr, "TypeError", f"unknown generic type '{tr}'")
+            return ANY
+        simple = {"Number": NUMBER, "Text": TEXT, "Bool": BOOL, "None": NONE}
+        if tr.name in simple:
+            return simple[tr.name]
+        if tr.name in self.syms.nominals:
+            return self.syms.nominals[tr.name]
+        if tr.name in self.syms.classes:
+            return InstT(tr.name)
+        if tr.name in self.syms.agents:
+            return AgentT(tr.name)
+        self.err(tr, "NameError", f"unknown type '{tr.name}'")
+        return ANY
+
+    # ---- type relations ---------------------------------------------------
+    def is_subclass(self, sub: str, sup: str) -> bool:
+        while sub:
+            if sub == sup:
+                return True
+            ci = self.syms.classes.get(sub)
+            sub = ci.parent if ci else None
+        return False
+
+    def assignable(self, target: T, src: T) -> bool:
+        if isinstance(target, AnyT) or isinstance(src, AnyT):
+            return True
+        if isinstance(target, NumT) and isinstance(src, NumT):
+            if target.dims != src.dims:
+                return False
+            return target.tag is None or src.tag is None or target.tag == src.tag
+        if isinstance(target, InstT) and isinstance(src, InstT):
+            return target.deid == src.deid and self.is_subclass(src.cls, target.cls)
+        if isinstance(target, ListT) and isinstance(src, ListT):
+            return self.assignable(target.elem, src.elem)
+        if isinstance(target, ProposalT) and isinstance(src, ProposalT):
+            return self.assignable(target.inner, src.inner)
+        if isinstance(target, AgentT) and isinstance(src, AgentT):
+            return target.name == src.name
+        return type(target) is type(src) and not isinstance(target, (ClassRefT, FuncT))
+
+    def mismatch(self, node, target: T, src: T, what: str) -> None:
+        if isinstance(target, NumT) and isinstance(src, NumT):
+            if target.dims != src.dims:
+                self.err(node, "UnitError",
+                         f"{what}: expected {target.describe()}, got {src.describe()}",
+                         "dimensions must match; Pulse converts between units of the same dimension automatically")
+            else:
+                self.err(node, "NominalTypeError",
+                         f"{what}: expected {target}, got {src}",
+                         f"{src} and {target} share a unit but are different clinical quantities")
+            return
+        if isinstance(target, InstT) and isinstance(src, InstT) and target.cls == src.cls:
+            if target.deid and not src.deid:
+                self.err(node, "PHILeak", f"{what}: expected {target}, got raw {src} containing PHI",
+                         "call .deidentify() first")
+                return
+        self.err(node, "TypeError", f"{what}: expected {target}, got {src}")
+
+    def phi_type(self, t: T) -> bool:
+        """Does a value of this type structurally carry PHI?"""
+        if isinstance(t, InstT) and not t.deid:
+            ci = self.syms.classes.get(t.cls)
+            return bool(ci and ci.has_phi)
+        if isinstance(t, ListT):
+            return self.phi_type(t.elem)
+        return False
+
+    # ---- scopes -------------------------------------------------------------
+    def push(self) -> None:
+        self.scopes.append({})
+
+    def pop(self) -> None:
+        self.scopes.pop()
+
+    def declare(self, node, name: str, t: T, taint: bool) -> None:
+        if name in self.scopes[-1]:
+            self.err(node, "NameError", f"'{name}' is already declared in this scope")
+        self.scopes[-1][name] = Var(t, taint)
+
+    def lookup(self, name: str) -> Var | None:
+        for s in reversed(self.scopes):
+            if name in s:
+                return s[name]
+        return None
+
+    # ---- bodies -------------------------------------------------------------
+    def check_method(self, mi: MethodInfo, self_type: T | None, in_agent: bool = False) -> None:
+        if (mi.returns_taint is not None or id(mi) in self.in_progress) and not in_agent:
+            return
+        self.in_progress.add(id(mi))   # recursive calls are treated conservatively
+        mi.returns_taint = self.analyze(mi, self_type, [False] * len(mi.params), in_agent)
+        self.in_progress.discard(id(mi))
+
+    def analyze(self, mi: MethodInfo, self_type: T | None, taints: list, in_agent: bool = False) -> bool:
+        """Verify one action body; returns whether its result can carry PHI."""
+        saved_scopes, saved_ctx = self.scopes, self.ctx
+        self.scopes = [{}]
+        self.ctx = Ctx(ret=mi.ret, fn_name=mi.name, self_type=self_type, in_agent=in_agent)
+        for (pname, ptype), p, t in zip(mi.params, mi.decl.params, taints):
+            if in_agent and self.phi_type(ptype):
+                self.err(p.type, "PHILeak",
+                         f"agent action '{mi.name}' accepts raw {ptype}, which contains confidential fields",
+                         f"declare the parameter as Deidentified<{ptype}>; agents may only see de-identified data")
+            self.declare(p, pname, ptype, t or self.phi_type(ptype))
+        self.block(mi.decl.body)
+        if not isinstance(mi.ret, NoneT) and not self.always_returns(mi.decl.body):
+            self.err(mi.decl, "TypeError", f"action '{mi.name}' must return {mi.ret} on every path")
+        result = self.ctx.returned_taint
+        self.scopes, self.ctx = saved_scopes, saved_ctx
+        return result
+
+    def check_agent(self, ag: AgentInfo) -> None:
+        for mi in ag.methods.values():
+            if isinstance(mi.ret, NoneT):
+                self.err(mi.decl, "SafetyCage",
+                         f"agent action '{mi.name}' must declare what it proposes (e.g. '-> mg')")
+                continue
+            self.check_method(mi, AgentT(ag.name), in_agent=True)
+            guarded = [c for c in ag.constraints if self.assignable(c.type, mi.ret)]
+            if not guarded:
+                self.err(mi.decl, "SafetyCage",
+                         f"agent action '{mi.name}' proposes {mi.ret} but no constraint guards {mi.ret} outputs",
+                         f"add e.g. 'constraint max_{mi.name}(x: {mi.ret}) {{ require ... else \"...\" }}'")
+        for c in ag.constraints:
+            saved_scopes, saved_ctx = self.scopes, self.ctx
+            self.scopes = [{}]
+            self.ctx = Ctx(ret=None, fn_name=c.name, in_constraint=True)
+            self.ctx.ret = NONE
+            self.declare(c.decl.param, c.param, c.type, False)
+            has_require = False
+            for s in c.decl.body:
+                if isinstance(s, A.Require):
+                    has_require = True
+                if isinstance(s, A.Return):
+                    self.err(s, "SafetyCage", "constraints cannot return; use 'require <condition> else \"reason\"'")
+                    continue
+                self.stmt(s)
+            if not has_require:
+                self.err(c.decl, "SafetyCage", f"constraint '{c.name}' has no 'require' rule")
+            self.scopes, self.ctx = saved_scopes, saved_ctx
+
+    def always_returns(self, body: list) -> bool:
+        for s in body:
+            if isinstance(s, A.Return):
+                return True
+            if isinstance(s, A.If) and s.els is not None:
+                if self.always_returns(s.then) and self.always_returns(s.els):
+                    return True
+        return False
+
+    def block(self, stmts: list) -> None:
+        for s in stmts:
+            self.stmt(s)
+
+    # ---- statements -----------------------------------------------------------
+    def stmt(self, s) -> None:
+        m = getattr(self, "s_" + type(s).__name__, None)
+        if m is None:
+            self.err(s, "SyntaxError", f"'{type(s).__name__}' is only allowed at the top level")
+            return
+        m(s)
+
+    def s_Let(self, s: A.Let) -> None:
+        t, taint = self.expr(s.expr)
+        if isinstance(t, NoneT):
+            self.err(s.expr, "TypeError", "cannot bind a value of type None")
+        if s.type is not None:
+            decl = self.resolve(s.type)
+            if not self.assignable(decl, t):
+                self.mismatch(s.expr, decl, t, f"'{s.name}'")
+            elif isinstance(decl, NumT) and isinstance(t, NumT) and decl.tag is None and t.tag:
+                decl = NumT(decl.dims, decl.units, t.tag)
+            t = decl
+        elif isinstance(t, ListT) and isinstance(t.elem, AnyT) and isinstance(s.expr, A.ListLit):
+            self.err(s, "TypeError", f"cannot infer the type of empty list '{s.name}'",
+                     f"annotate it, e.g. 'let {s.name}: List<Text> = []'")
+        self.declare(s, s.name, t, taint or self.ctx.pc_taint)
+
+    def s_Assign(self, s: A.Assign) -> None:
+        t, taint = self.expr(s.expr)
+        taint = taint or self.ctx.pc_taint
+        if isinstance(s.target, A.Name):
+            v = self.lookup(s.target.name)
+            if v is None:
+                self.err(s.target, "NameError", f"'{s.target.name}' is not declared; use 'let'")
+                return
+            if not self.assignable(v.type, t):
+                self.mismatch(s.expr, v.type, t, f"assignment to '{s.target.name}'")
+            v.taint = v.taint or taint
+            return
+        obj_t, _ = self.expr(s.target.obj)
+        if isinstance(obj_t, AnyT):
+            return
+        if not isinstance(obj_t, InstT):
+            self.err(s.target, "TypeError", f"cannot assign to a member of {obj_t}")
+            return
+        fi = self.syms.classes[obj_t.cls].fields.get(s.target.name)
+        if fi is None:
+            self.err(s.target, "NameError", f"{obj_t.cls} has no field '{s.target.name}'")
+            return
+        if obj_t.deid and fi.confidential:
+            self.err(s.target, "PHILeak", f"'{s.target.name}' was removed by deidentify() and cannot be set")
+            return
+        if not self.assignable(fi.type, t):
+            self.mismatch(s.expr, fi.type, t, f"field '{obj_t.cls}.{fi.name}'")
+        if taint and not fi.confidential:
+            self.err(s.expr, "PHILeak",
+                     f"confidential data assigned to non-confidential field '{obj_t.cls}.{fi.name}'",
+                     "this would launder PHI; mark the field 'confidential' or pseudonymize() the value")
+
+    def s_If(self, s: A.If) -> None:
+        ct, ctaint = self.expr(s.cond)
+        if not isinstance(ct, (BoolT, AnyT)):
+            self.err(s.cond, "TypeError", f"condition must be Bool, got {ct}")
+        saved = self.ctx.pc_taint
+        self.ctx.pc_taint = saved or ctaint
+        self.push()
+        self.block(s.then)
+        self.pop()
+        if s.els is not None:
+            self.push()
+            self.block(s.els)
+            self.pop()
+        self.ctx.pc_taint = saved
+
+    def s_For(self, s: A.For) -> None:
+        it, taint = self.expr(s.iter)
+        elem: T = ANY
+        if isinstance(it, ListT):
+            elem = it.elem
+        elif not isinstance(it, AnyT):
+            self.err(s.iter, "TypeError", f"can only loop over a List, got {it}")
+        for silent in (True, False):
+            mark = len(self.diags)
+            self.push()
+            self.declare(s, s.var, elem, taint or self.phi_type(elem))
+            self.block(s.body)
+            self.pop()
+            if silent:
+                del self.diags[mark:]
+
+    def s_Return(self, s: A.Return) -> None:
+        if self.ctx.ret is None:
+            self.err(s, "SyntaxError", "'return' outside of an action")
+            return
+        if s.expr is None:
+            if not isinstance(self.ctx.ret, NoneT):
+                self.err(s, "TypeError", f"action '{self.ctx.fn_name}' must return {self.ctx.ret}")
+            return
+        t, taint = self.expr(s.expr)
+        if isinstance(self.ctx.ret, NoneT):
+            self.err(s.expr, "TypeError",
+                     f"action '{self.ctx.fn_name}' has no return type but returns {t}",
+                     f"declare it: 'action {self.ctx.fn_name}(...) -> {t}'")
+        elif not self.assignable(self.ctx.ret, t):
+            self.mismatch(s.expr, self.ctx.ret, t, f"return value of '{self.ctx.fn_name}'")
+        self.ctx.returned_taint = self.ctx.returned_taint or taint or self.ctx.pc_taint
+        if self.ctx.in_agent:
+            if taint:
+                self.err(s.expr, "PHILeak", "agent output depends on confidential data")
+            if s.because is None:
+                self.err(s, "Explainability",
+                         f"agent action '{self.ctx.fn_name}' returns a bare decision",
+                         "every agent output needs a reasoning trace: 'return x because \"...\"'")
+        if s.because is not None:
+            bt, btaint = self.expr(s.because)
+            if not isinstance(bt, (TextT, AnyT)):
+                self.err(s.because, "TypeError", f"reasoning trace must be Text, got {bt}")
+            if btaint:
+                self.err(s.because, "PHILeak", "reasoning trace contains confidential data")
+            if not self.ctx.in_agent:
+                self.warn(s, "Explainability", "'because' is only recorded for agent actions")
+
+    def s_Require(self, s: A.Require) -> None:
+        ct, _ = self.expr(s.cond)
+        if not isinstance(ct, (BoolT, AnyT)):
+            self.err(s.cond, "TypeError", f"require condition must be Bool, got {ct}")
+        mt, mtaint = self.expr(s.message)
+        if not isinstance(mt, (TextT, AnyT)):
+            self.err(s.message, "TypeError", f"require message must be Text, got {mt}")
+        if mtaint:
+            self.err(s.message, "PHILeak", "require message contains confidential data")
+
+    def s_ExprStmt(self, s: A.ExprStmt) -> None:
+        self.expr(s.expr)
+        if not isinstance(s.expr, A.Call):
+            self.warn(s, "Unused", "expression result is not used")
+
+    # ---- expressions ---------------------------------------------------------
+    def expr(self, e) -> tuple[T, bool]:
+        t, taint = getattr(self, "e_" + type(e).__name__)(e)
+        # a value whose type structurally holds PHI (e.g. a Patient) is always tainted
+        return t, taint or self.phi_type(t)
+
+    def e_Num(self, e: A.Num):
+        if e.units:
+            return NumT(dims_of(e.units), dict(e.units)), False
+        return NUMBER, False
+
+    def e_Str(self, e):
+        return TEXT, False
+
+    def e_Bool(self, e):
+        return BOOL, False
+
+    def e_NoneLit(self, e):
+        return NONE, False
+
+    def e_SelfRef(self, e):
+        if self.ctx.self_type is None:
+            self.err(e, "NameError", "'self' outside of a class or agent action")
+            return ANY, False
+        return self.ctx.self_type, self.phi_type(self.ctx.self_type)
+
+    def e_Name(self, e: A.Name):
+        v = self.lookup(e.name)
+        if v is not None:
+            return v.type, v.taint or self.phi_type(v.type)
+        if e.name in self.syms.classes:
+            return ClassRefT(e.name, "class"), False
+        if e.name in self.syms.agents:
+            return ClassRefT(e.name, "agent"), False
+        if e.name in self.syms.nominals:
+            return ClassRefT(e.name, "nominal"), False
+        if e.name in self.syms.functions:
+            return FuncT(e.name), False
+        if e.name in CONSTANTS:
+            return CONSTANTS[e.name], False
+        if e.name in BUILTINS:
+            return FuncT(e.name), False
+        self.err(e, "NameError", f"'{e.name}' is not defined")
+        return ANY, False
+
+    def e_ListLit(self, e: A.ListLit):
+        if not e.items:
+            return ListT(ANY), False
+        t0, taint = self.expr(e.items[0])
+        for it in e.items[1:]:
+            t, tt = self.expr(it)
+            taint = taint or tt
+            if not self.assignable(t0, t):
+                self.mismatch(it, t0, t, "list element")
+        return ListT(t0), taint
+
+    def e_Unary(self, e: A.Unary):
+        t, taint = self.expr(e.expr)
+        if e.op == "not":
+            if not isinstance(t, (BoolT, AnyT)):
+                self.err(e, "TypeError", f"'not' needs Bool, got {t}")
+            return BOOL, taint
+        if not isinstance(t, (NumT, AnyT)):
+            self.err(e, "TypeError", f"cannot negate {t}")
+            return ANY, taint
+        return t, taint
+
+    def e_Binary(self, e: A.Binary):
+        lt, ltaint = self.expr(e.left)
+        rt, rtaint = self.expr(e.right)
+        taint = ltaint or rtaint
+        op = e.op
+        if isinstance(lt, AnyT) or isinstance(rt, AnyT):
+            return (BOOL if op in ("==", "!=", "<", "<=", ">", ">=", "and", "or") else ANY), taint
+        if op in ("and", "or"):
+            for side, t in ((e.left, lt), (e.right, rt)):
+                if not isinstance(t, BoolT):
+                    self.err(side, "TypeError", f"'{op}' needs Bool operands, got {t}")
+            return BOOL, taint
+        if op in ("+", "-", "%", "<", "<=", ">", ">=", "==", "!="):
+            if isinstance(lt, NumT) and isinstance(rt, NumT):
+                if lt.dims != rt.dims:
+                    verb = {"+": "add", "-": "subtract", "%": "take remainder of"}.get(op, "compare")
+                    hint = None
+                    if not lt.dims or not rt.dims:
+                        hint = "a bare number has no unit; write e.g. '4000 mg' instead of '4000'"
+                    self.err(e, "UnitError",
+                             f"cannot {verb} {lt.describe()} and {rt.describe()}", hint)
+                    return (BOOL if op not in ("+", "-", "%") else ANY), taint
+                if lt.tag and rt.tag and lt.tag != rt.tag:
+                    self.err(e, "NominalTypeError",
+                             f"cannot mix {lt.tag} and {rt.tag} with '{op}'",
+                             "they share a unit but measure different things")
+                if op in ("+", "-", "%"):
+                    return NumT(lt.dims, lt.units, lt.tag or rt.tag), taint
+                return BOOL, taint
+            if op == "+" and isinstance(lt, TextT) and isinstance(rt, TextT):
+                return TEXT, taint
+            if op in ("==", "!=") and (self.assignable(lt, rt) or self.assignable(rt, lt)):
+                return BOOL, taint
+            self.err(e, "TypeError", f"unsupported operands for '{op}': {lt} and {rt}",
+                     "use text(x) to turn a value into Text" if op == "+" else None)
+            return ANY, taint
+        if op in ("*", "/"):
+            if isinstance(lt, NumT) and isinstance(rt, NumT):
+                units, _ = combine(lt.units, rt.units, 1 if op == "*" else -1)
+                return NumT(dims_of(units), units), taint
+            self.err(e, "TypeError", f"unsupported operands for '{op}': {lt} and {rt}")
+            return ANY, taint
+        raise AssertionError(op)
+
+    def e_UnitConv(self, e: A.UnitConv):
+        t, taint = self.expr(e.obj)
+        target = NumT(dims_of(e.units), dict(e.units))
+        if isinstance(t, AnyT):
+            return target, taint
+        if not isinstance(t, NumT):
+            self.err(e, "TypeError", f".to() needs a quantity, got {t}")
+            return ANY, taint
+        if t.dims != target.dims:
+            self.err(e, "UnitError", f"cannot convert {t.describe()} to {target.describe()}")
+            return ANY, taint
+        return target, taint   # .to() is the explicit escape hatch: it drops the nominal tag
+
+    def e_Index(self, e: A.Index):
+        t, taint = self.expr(e.obj)
+        it, itaint = self.expr(e.index)
+        if not isinstance(it, (NumT, AnyT)) or (isinstance(it, NumT) and it.dims):
+            self.err(e.index, "TypeError", f"list index must be a Number, got {it}")
+        if isinstance(t, ListT):
+            return t.elem, taint or itaint or self.phi_type(t.elem)
+        if not isinstance(t, AnyT):
+            self.err(e, "TypeError", f"cannot index {t}")
+        return ANY, taint
+
+    def e_Member(self, e: A.Member):
+        t, taint = self.expr(e.obj)
+        if isinstance(t, AnyT):
+            return ANY, taint
+        if isinstance(t, InstT):
+            ci = self.syms.classes[t.cls]
+            fi = ci.fields.get(e.name)
+            if fi is not None:
+                if t.deid and fi.confidential:
+                    self.err(e, "PHILeak", f"'{e.name}' is confidential and was removed by deidentify()")
+                    return ANY, False
+                # field-sensitive: a PHI-carrying object's non-confidential fields are clean
+                ft_taint = fi.confidential or (taint and not self.phi_type(t))
+                return fi.type, ft_taint or self.phi_type(fi.type)
+            if e.name in ci.methods or e.name == "deidentify":
+                self.err(e, "TypeError", f"'{e.name}' is an action; call it with ()")
+                return ANY, taint
+            self.err(e, "NameError", f"{t} has no field '{e.name}'")
+            return ANY, taint
+        if isinstance(t, ProposalT):
+            fields = {"value": t.inner, "trace": TEXT, "status": TEXT, "approved": BOOL,
+                      "violations": ListT(TEXT)}
+            if e.name in fields:
+                return fields[e.name], taint
+        if isinstance(t, (ListT, TextT)) and e.name == "length":
+            return NUMBER, taint
+        self.err(e, "NameError", f"{t} has no member '{e.name}'")
+        return ANY, taint
+
+    # ---- calls ------------------------------------------------------------
+    def check_args(self, call: A.Call, params: list, what: str, agent_boundary: bool = False) -> list:
+        """Bind positional and named arguments to params; returns the taint of each argument."""
+        taints = []
+        bound: dict[str, tuple] = {}
+        names = [p for p, _ in params]
+        if len(call.args) > len(params):
+            self.err(call, "TypeError", f"{what} takes {len(params)} argument(s), got {len(call.args)}")
+        for (pname, _), a in zip(params, call.args):
+            bound[pname] = a
+        for k, a in call.kwargs.items():
+            if k not in names:
+                self.err(a, "TypeError", f"{what} has no parameter '{k}'")
+                continue
+            if k in bound:
+                self.err(a, "TypeError", f"{what}: '{k}' given twice")
+            bound[k] = a
+        for pname, ptype in params:
+            a = bound.get(pname)
+            if a is None:
+                self.err(call, "TypeError", f"{what}: missing argument '{pname}'")
+                continue
+            at, ataint = self.expr(a)
+            if not self.assignable(ptype, at):
+                self.mismatch(a, ptype, at, f"argument '{pname}' of {what}")
+            elif agent_boundary and ataint:
+                self.err(a, "PHILeak", f"confidential data passed to agent action {what}",
+                         "agents may only receive de-identified data")
+            taints.append(ataint)
+        while len(taints) < len(params):
+            taints.append(False)
+        return taints
+
+    def call_taint(self, call: A.Call, mi: MethodInfo, self_type: T | None, taints: list, what: str) -> bool:
+        """Context-sensitive taint: re-verify the callee with the caller's argument taints.
+
+        Any PHI leak inside the callee caused by a confidential argument is reported at the
+        call site. Returns whether the call's result is tainted.
+        """
+        if mi.returns_taint is None and mi.owner in self.syms.classes:
+            self.check_method(mi, InstT(mi.owner))
+        elif mi.returns_taint is None and mi.owner == "":
+            self.check_method(mi, None)
+        base = bool(mi.returns_taint) if mi.returns_taint is not None else True
+        if not any(taints):
+            return base
+        key = (mi.owner, mi.name, str(self_type), tuple(taints))
+        if key in self.summary_stack:
+            return True   # recursion: be conservative
+        if key not in self.summaries:
+            self.summary_stack.add(key)
+            saved_diags = self.diags
+            self.diags = []
+            rt = self.analyze(mi, self_type, taints)
+            leaks = [d for d in self.diags if d.kind == "PHILeak" and d.severity == "error"]
+            self.diags = saved_diags
+            self.summary_stack.discard(key)
+            self.summaries[key] = (leaks, rt)
+        leaks, rt = self.summaries[key]
+        if leaks:
+            d = leaks[0]
+            self.err(call, "PHILeak", f"passing confidential data to {what} leaks it",
+                     f"inside {what}, line {d.line}: {d.message}")
+        return base or rt
+
+    def e_Call(self, e: A.Call):
+        f = e.func
+        # method calls -------------------------------------------------------
+        if isinstance(f, A.Member):
+            ot, otaint = self.expr(f.obj)
+            if isinstance(ot, AnyT):
+                for a in list(e.args) + list(e.kwargs.values()):
+                    self.expr(a)
+                return ANY, otaint
+            if isinstance(ot, InstT):
+                ci = self.syms.classes[ot.cls]
+                if f.name == "deidentify":
+                    if ot.deid:
+                        self.warn(e, "Privacy", "value is already de-identified")
+                    for k, a in e.kwargs.items():
+                        if k != "standard":
+                            self.err(a, "TypeError", f"deidentify() has no parameter '{k}'")
+                        self.expr(a)
+                    return InstT(ot.cls, deid=True), False
+                mi = ci.methods.get(f.name)
+                if mi is None:
+                    self.err(f, "NameError", f"{ot} has no action '{f.name}'")
+                    return ANY, otaint
+                if ot.deid and self.method_reads_phi(ci, mi):
+                    self.err(f, "PHILeak", f"action '{f.name}' reads confidential fields removed by deidentify()")
+                taints = self.check_args(e, mi.params, f"{ot.cls}.{f.name}()")
+                return mi.ret, self.call_taint(e, mi, ot, taints, f"{ot.cls}.{f.name}()")
+            if isinstance(ot, AgentT):
+                ag = self.syms.agents[ot.name]
+                mi = ag.methods.get(f.name)
+                if mi is None:
+                    self.err(f, "NameError", f"agent {ot.name} has no action '{f.name}'")
+                    return ANY, False
+                self.check_args(e, mi.params, f"{ot.name}.{f.name}()", agent_boundary=True)
+                return ProposalT(mi.ret), False
+            if isinstance(ot, ListT):
+                if f.name == "contains" and len(e.args) == 1 and not e.kwargs:
+                    at, ataint = self.expr(e.args[0])
+                    if not self.assignable(ot.elem, at):
+                        self.mismatch(e.args[0], ot.elem, at, "contains()")
+                    return BOOL, otaint or ataint
+                if f.name == "append" and len(e.args) == 1 and not e.kwargs:
+                    at, ataint = self.expr(e.args[0])
+                    if not self.assignable(ot.elem, at):
+                        self.mismatch(e.args[0], ot.elem, at, "append()")
+                    if ataint and isinstance(f.obj, A.Name):
+                        v = self.lookup(f.obj.name)
+                        if v:
+                            v.taint = True
+                    return NONE, False
+            if isinstance(ot, TextT):
+                if f.name == "upper" and not e.args:
+                    return TEXT, otaint
+                if f.name == "contains" and len(e.args) == 1:
+                    at, ataint = self.expr(e.args[0])
+                    if not isinstance(at, (TextT, AnyT)):
+                        self.err(e.args[0], "TypeError", f"contains() needs Text, got {at}")
+                    return BOOL, otaint or ataint
+            self.err(f, "NameError", f"{ot} has no action '{f.name}'")
+            return ANY, otaint
+        # plain calls ----------------------------------------------------------
+        ft, _ = self.expr(f)
+        if isinstance(ft, AnyT):
+            for a in list(e.args) + list(e.kwargs.values()):
+                self.expr(a)
+            return ANY, False
+        if isinstance(ft, ClassRefT):
+            if ft.what == "class":
+                return self.construct(e, self.syms.classes[ft.name])
+            if ft.what == "agent":
+                if e.args or e.kwargs:
+                    self.err(e, "TypeError", f"agent {ft.name}() takes no arguments")
+                return AgentT(ft.name), False
+            nt = self.syms.nominals[ft.name]
+            if len(e.args) != 1 or e.kwargs:
+                self.err(e, "TypeError", f"{ft.name}(...) takes exactly one value")
+                return nt, False
+            at, taint = self.expr(e.args[0])
+            if not self.assignable(nt, at):
+                self.mismatch(e.args[0], nt, at, f"{ft.name}(...)")
+            return nt, taint
+        if isinstance(ft, FuncT):
+            if ft.name in self.syms.functions:
+                mi = self.syms.functions[ft.name]
+                taints = self.check_args(e, mi.params, f"{ft.name}()")
+                return mi.ret, self.call_taint(e, mi, None, taints, f"{ft.name}()")
+            return self.builtin(e, ft.name)
+        self.err(e, "TypeError", f"{ft} is not callable")
+        return ANY, False
+
+    def method_reads_phi(self, ci: ClassInfo, mi: MethodInfo) -> bool:
+        conf = {f.name for f in ci.fields.values() if f.confidential}
+        found = False
+
+        def walk(n):
+            nonlocal found
+            if isinstance(n, A.Member) and isinstance(n.obj, A.SelfRef) and n.name in conf:
+                found = True
+            if isinstance(n, A.Node):
+                for v in vars(n).values():
+                    walk(v)
+            elif isinstance(n, list):
+                for x in n:
+                    walk(x)
+            elif isinstance(n, dict):
+                for x in n.values():
+                    walk(x)
+
+        walk(mi.decl.body)
+        return found
+
+    def construct(self, e: A.Call, ci: ClassInfo):
+        if e.args:
+            self.err(e, "TypeError", f"{ci.name}(...) needs named fields, e.g. {ci.name}(field: value)")
+        taint = False
+        for k, a in e.kwargs.items():
+            fi = ci.fields.get(k)
+            at, ataint = self.expr(a)
+            if fi is None:
+                self.err(a, "NameError", f"{ci.name} has no field '{k}'")
+                continue
+            if not self.assignable(fi.type, at):
+                self.mismatch(a, fi.type, at, f"field '{ci.name}.{k}'")
+                continue
+            if ataint and not fi.confidential:
+                self.err(a, "PHILeak", f"confidential data stored in non-confidential field '{ci.name}.{k}'")
+            self.static_limit(a, fi)
+        for fi in ci.fields.values():
+            if fi.name not in e.kwargs and fi.decl.default is None:
+                self.err(e, "TypeError", f"{ci.name}(...) is missing field '{fi.name}'")
+        return InstT(ci.name), taint
+
+    def const_value(self, e) -> Quantity | None:
+        if isinstance(e, A.Num):
+            return Quantity(e.value, dict(e.units or {}))
+        if isinstance(e, A.Unary) and e.op == "-":
+            q = self.const_value(e.expr)
+            return Quantity(-q.value, q.units) if q else None
+        return None
+
+    def static_limit(self, arg, fi: FieldInfo) -> None:
+        d = fi.decl
+        if d.limit_lo is None:
+            return
+        q = self.const_value(arg)
+        lo, hi = self.const_value(d.limit_lo), self.const_value(d.limit_hi)
+        if q is None or lo is None or hi is None:
+            return
+        try:
+            if not (lo.si() <= q.si() <= hi.si()):
+                self.err(arg, "LimitError",
+                         f"{q} is outside the physiological limit for '{fi.name}' ({lo} .. {hi})")
+        except Exception:
+            pass
+
+    def builtin(self, e: A.Call, name: str):
+        args = [self.expr(a) for a in e.args]
+        kw = {k: self.expr(a) for k, a in e.kwargs.items()}
+        taint = any(t for _, t in args) or any(t for _, t in kw.values())
+        if name == "print":
+            for a, (t, tt) in zip(e.args, args):
+                if tt:
+                    self.err(a, "PHILeak", "confidential data reaches print()",
+                             "de-identify or pseudonymize() it first; Pulse will not compile a PHI leak")
+                if isinstance(t, NoneT):
+                    self.err(a, "TypeError", "cannot print None")
+            if self.ctx.pc_taint and not taint:
+                self.err(e, "PHILeak", "print() inside a branch that depends on confidential data",
+                         "this is an implicit flow: the output reveals the confidential condition")
+            return NONE, False
+        if name == "text":
+            if len(args) != 1:
+                self.err(e, "TypeError", "text() takes one argument")
+            return TEXT, taint
+        if name == "pseudonymize":
+            if len(args) != 1:
+                self.err(e, "TypeError", "pseudonymize() takes one argument")
+            return TEXT, False
+        if name in ("signoff", "administer"):
+            if not args or not isinstance(args[0][0], (ProposalT, AnyT)):
+                got = args[0][0] if args else "nothing"
+                self.err(e, "SafetyCage", f"{name}() needs an agent Proposal, got {got}",
+                         "only agent proposals that pass their constraints can be signed off and administered")
+            if name == "signoff":
+                if "by" not in kw or not isinstance(kw["by"][0], TextT):
+                    self.err(e, "TypeError", "signoff() needs 'by: \"<clinician>\"'")
+            return NONE, False
+        if name in ("round", "abs"):
+            if not args or not isinstance(args[0][0], (NumT, AnyT)):
+                self.err(e, "TypeError", f"{name}() needs a quantity")
+                return ANY, taint
+            if name == "round" and len(args) > 1 and not (isinstance(args[1][0], NumT) and not args[1][0].dims):
+                self.err(e.args[1], "TypeError", "round() digits must be a Number")
+            return args[0][0], taint
+        if name in ("min", "max"):
+            if len(args) < 2:
+                self.err(e, "TypeError", f"{name}() needs at least two values")
+                return ANY, taint
+            t0 = args[0][0]
+            for a, (t, _) in zip(e.args[1:], args[1:]):
+                if not (isinstance(t0, NumT) and isinstance(t, NumT)) or t0.dims != t.dims:
+                    self.err(a, "UnitError", f"{name}() of {t0} and {t}: units must have the same dimension")
+            return t0, taint
+        if name == "audit_log":
+            return NONE, False
+        if name == "verify_audit":
+            return BOOL, False
+        raise AssertionError(name)
+
+
+def check(prog: A.Program) -> tuple[list[Diagnostic], Symbols]:
+    return Checker().check(prog)

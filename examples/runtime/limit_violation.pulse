@@ -1,0 +1,10 @@
+// Limits are checked statically for literals and at runtime for computed values.
+class Vitals {
+    heart_rate: bpm limit 20 bpm .. 250 bpm
+}
+
+let v = Vitals(heart_rate: 72 bpm)
+print("Initial:", v.heart_rate)
+let sensor_glitch = 72 bpm * 5
+v.heart_rate = sensor_glitch       // 360 bpm: rejected at runtime
+print("never printed")

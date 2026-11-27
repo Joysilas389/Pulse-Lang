@@ -1,0 +1,161 @@
+"""Clinical unit table and dimensional algebra.
+
+A *unit map* is a dict from unit name to integer exponent, e.g. ``{"mg": 1, "kg": -1}``
+for ``mg/kg``. Each unit name has a scale (relative to its SI-style base) and a
+dimension vector over the base dimensions below. Dimensions are what the static
+checker compares; scales are only needed at runtime for conversion.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+# base dimensions
+MASS, LENGTH, TIME, AMOUNT, IU, TEMP = "mass", "length", "time", "amount", "IU", "temperature"
+
+_PRESSURE = {MASS: 1, LENGTH: -1, TIME: -2}
+
+# name -> (scale to base, dimension vector)
+UNITS: dict[str, tuple[float, dict[str, int]]] = {
+    # mass
+    "kg": (1.0, {MASS: 1}), "g": (1e-3, {MASS: 1}), "mg": (1e-6, {MASS: 1}),
+    "mcg": (1e-9, {MASS: 1}), "ng": (1e-12, {MASS: 1}),
+    # length
+    "m": (1.0, {LENGTH: 1}), "cm": (1e-2, {LENGTH: 1}), "mm": (1e-3, {LENGTH: 1}),
+    # volume
+    "L": (1e-3, {LENGTH: 3}), "dL": (1e-4, {LENGTH: 3}), "mL": (1e-6, {LENGTH: 3}),
+    "uL": (1e-9, {LENGTH: 3}),
+    # time
+    "s": (1.0, {TIME: 1}), "ms": (1e-3, {TIME: 1}), "min": (60.0, {TIME: 1}),
+    "h": (3600.0, {TIME: 1}), "hours": (3600.0, {TIME: 1}), "hour": (3600.0, {TIME: 1}),
+    "days": (86400.0, {TIME: 1}), "day": (86400.0, {TIME: 1}),
+    # amount of substance
+    "mol": (1.0, {AMOUNT: 1}), "mmol": (1e-3, {AMOUNT: 1}), "umol": (1e-6, {AMOUNT: 1}),
+    # pressure
+    "Pa": (1.0, dict(_PRESSURE)), "kPa": (1e3, dict(_PRESSURE)),
+    "mmHg": (133.322, dict(_PRESSURE)), "cmH2O": (98.0665, dict(_PRESSURE)),
+    # rates
+    "bpm": (1 / 60, {TIME: -1}),
+    # biological activity, temperature, ratios
+    "IU": (1.0, {IU: 1}), "degC": (1.0, {TEMP: 1}), "percent": (0.01, {}),
+}
+
+# Friendly names for common dimension vectors (used in error messages).
+_DIM_NAMES = {
+    (): "dimensionless",
+    ((MASS, 1),): "mass",
+    ((LENGTH, 1),): "length",
+    ((LENGTH, 3),): "volume",
+    ((TIME, 1),): "time",
+    ((TIME, -1),): "frequency",
+    ((AMOUNT, 1),): "amount",
+    ((LENGTH, -3), (AMOUNT, 1)): "concentration (amount/volume)",
+    ((LENGTH, -3), (MASS, 1)): "mass concentration",
+    ((LENGTH, -1), (MASS, 1), (TIME, -2)): "pressure",
+    ((MASS, 1), (TIME, -1)): "mass rate",
+    ((LENGTH, 3), (TIME, -1)): "flow rate",
+    ((LENGTH, -2), (MASS, 1)): "mass/area",
+    ((IU, 1),): "biological activity",
+    ((TEMP, 1),): "temperature",
+}
+
+Dims = tuple  # canonical sorted tuple of (base, exp)
+
+
+def is_unit(name: str) -> bool:
+    return name in UNITS
+
+
+def dims_of(umap: dict[str, int]) -> Dims:
+    acc: dict[str, int] = {}
+    for name, exp in umap.items():
+        for base, e in UNITS[name][1].items():
+            acc[base] = acc.get(base, 0) + e * exp
+    return tuple(sorted((b, e) for b, e in acc.items() if e != 0))
+
+
+def scale_of(umap: dict[str, int]) -> float:
+    s = 1.0
+    for name, exp in umap.items():
+        s *= UNITS[name][0] ** exp
+    return s
+
+
+def dim_name(d: Dims) -> str:
+    if d in _DIM_NAMES:
+        return _DIM_NAMES[d]
+    return "·".join(f"{b}^{e}" if e != 1 else b for b, e in d)
+
+
+def format_units(umap: dict[str, int]) -> str:
+    num = [(n, e) for n, e in umap.items() if e > 0]
+    den = [(n, -e) for n, e in umap.items() if e < 0]
+
+    def part(items):
+        return "*".join(n if e == 1 else f"{n}^{e}" for n, e in items)
+
+    if not num and not den:
+        return ""
+    if not den:
+        return part(num)
+    top = part(num) if num else "1"
+    return f"{top}/{part(den)}"
+
+
+def combine(a: dict[str, int], b: dict[str, int], sign: int = 1) -> tuple[dict[str, int], float]:
+    """Multiply (sign=1) or divide (sign=-1) unit maps.
+
+    Returns the simplified unit map and a numeric factor that must be applied to
+    the raw product of magnitudes (non-1 only when mixed units of the same
+    dimension cancel, e.g. g * mg/kg -> mg with factor 1e-3).
+    """
+    out = dict(a)
+    for n, e in b.items():
+        out[n] = out.get(n, 0) + sign * e
+    out = {n: e for n, e in out.items() if e != 0}
+    factor = 1.0
+    # cancel a positive and a negative unit that share a single dimension
+    changed = True
+    while changed:
+        changed = False
+        pos = [n for n, e in out.items() if e > 0]
+        neg = [n for n, e in out.items() if e < 0]
+        for p in pos:
+            for q in neg:
+                if UNITS[p][1] == UNITS[q][1]:
+                    k = min(out[p], -out[q])
+                    factor *= (UNITS[p][0] / UNITS[q][0]) ** k
+                    out[p] -= k
+                    out[q] += k
+                    out = {n: e for n, e in out.items() if e != 0}
+                    changed = True
+                    break
+            if changed:
+                break
+    return out, factor
+
+
+def _fmt_num(v: float) -> str:
+    if v == int(v) and abs(v) < 1e15:
+        return str(int(v))
+    return f"{v:.4g}" if abs(v) < 1e-3 or abs(v) >= 1e6 else f"{round(v, 4):g}"
+
+
+@dataclass
+class Quantity:
+    """Runtime value of a dimensioned number. ``value`` is expressed in ``units``."""
+    value: float
+    units: dict[str, int] = field(default_factory=dict)
+    tag: str | None = None   # nominal clinical type, e.g. "SystolicBP"
+
+    def convert(self, target: dict[str, int]) -> "Quantity":
+        if dims_of(target) != dims_of(self.units):
+            raise ValueError("incompatible units")
+        v = self.value * scale_of(self.units) / scale_of(target)
+        return Quantity(v, dict(target), self.tag)
+
+    def si(self) -> float:
+        return self.value * scale_of(self.units)
+
+    def __str__(self) -> str:
+        u = format_units(self.units)
+        return f"{_fmt_num(self.value)} {u}".rstrip() if u else _fmt_num(self.value)

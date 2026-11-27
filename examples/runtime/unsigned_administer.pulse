@@ -1,0 +1,19 @@
+// A proposal that passed its constraints still needs a clinician's signoff.
+class Patient {
+    confidential name: Text
+    weight: kg
+}
+
+agent Dosing {
+    action propose(p: Deidentified<Patient>) -> mg {
+        return p.weight * 10 mg/kg because "10 mg/kg"
+    }
+    constraint ceiling(d: mg) {
+        require d <= 1 g else "over 1 g"
+    }
+}
+
+let p = Patient(name: "Ama", weight: 60 kg)
+let proposal = Dosing().propose(p.deidentify())
+print(proposal)
+administer(proposal)               // refused: not signed off

@@ -1,0 +1,114 @@
+# Pulse (v0.1 prototype)
+
+![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
+
+A first runnable implementation of the Pulse blueprint: a lexer, parser, static
+**verification engine** and tree-walking interpreter, written in plain Python 3.10+
+with no dependencies.
+
+## Install
+
+Pulse needs only Python 3.10 or newer. It has no other dependencies and works on Termux (Android).
+
+```sh
+# Termux: pkg install python git
+git clone https://github.com/Joysilas389/Pulse-Lang.git
+cd Pulse-Lang
+sh install.sh            # adds a `pulse` command (Termux: $PREFIX/bin, else ~/.local/bin)
+```
+
+Or with pip: `pip install .`
+
+## Use
+
+```sh
+pulse new my_agent                     # start a project with a starter program
+pulse run my_agent/main.pulse          # verify, then execute
+pulse check examples/02_privacy.pulse  # verify only
+sh run_demo.sh                         # every example, passing and failing
+python3 -m unittest discover -s tests  # test suite
+```
+
+A program that fails verification is never executed (exit code 1). A runtime
+safety stop, such as a physiological limit or an unsigned proposal, exits with code 2.
+
+## What works
+
+| Blueprint feature | Status in this prototype |
+| :--- | :--- |
+| Dot-notation OOP (`class`, `inherits`, `action`, `self`) | Working |
+| Compile-time dimensional units (`kg * mg/kg -> mg`, `mg/mL`, `mmol/L`, `mmHg`, `bpm`, `IU`, ...) | Working, with automatic conversion within a dimension (`0.5 g + 250 mg`) |
+| Nominal clinical types (`type SystolicBP = mmHg`) | Working. `SystolicBP > DiastolicBP` is rejected; `.to(mmHg)` is the explicit escape hatch |
+| Physiological `limit`s on fields | Checked at compile time for literals and at runtime for computed values |
+| `confidential` PHI taint tracking | Working: direct, through variables, lists, loops, function parameters and return values, methods, inheritance/upcasts, and implicit flows (`if p.hiv_status { print(...) }`) |
+| `.deidentify(standard: ...)`, `Deidentified<T>` | Working (removes `confidential` fields; reading one afterwards is a compile error) |
+| `pseudonymize(x)` | Keyed HMAC-SHA256 token; set `PULSE_PSEUDONYM_KEY` |
+| `agent` + `constraint` safety cage | Working: agents only accept de-identified data, every output must carry `because "..."` (reasoning trace), every output type must be guarded by a constraint, failing constraints block the proposal |
+| Human-in-the-loop sign-off | `signoff(p, by: "...")` then `administer(p)`; a blocked or unsigned proposal is refused |
+| Hash-chained audit log | Every field update, de-identification, proposal, sign-off and administration is recorded; `audit_log()`, `verify_audit()` |
+| `require cond else "reason"` | Runtime assertion outside agents; a constraint rule inside them |
+
+## Language at a glance
+
+```pulse
+type SystolicBP = mmHg
+
+class Patient {
+    confidential name: Text
+    weight: kg limit 0.3 kg .. 400 kg
+    egfr: mL/min
+}
+
+agent DosingAgent {
+    action propose(p: Deidentified<Patient>) -> mg {
+        return p.weight * 15 mg/kg because "15 mg/kg loading dose"
+    }
+    constraint ceiling(dose: mg) {
+        require dose <= 2 g else "exceeds 2 g single-dose ceiling"
+    }
+}
+
+let pt = Patient(name: "Ama", weight: 71 kg, egfr: 22 mL/min)
+let proposal = DosingAgent().propose(pt.deidentify())
+signoff(proposal, by: "Dr. Owusu")
+administer(proposal)
+```
+
+Statements: `let x[: T] = e`, assignment, `if/else`, `for x in list`, `return e [because "trace"]`,
+`require cond else "msg"`. Types: unit expressions, `Number`, `Text`, `Bool`, class names,
+`List<T>`, `Proposal<T>`, `Deidentified<C>`, nominal types. Built-ins: `print`, `text`,
+`pseudonymize`, `round`, `min`, `max`, `abs`, `signoff`, `administer`, `audit_log`,
+`verify_audit`, and `.to(unit)`, `.length`, `.contains()`, `.append()`, `.upper()`.
+
+## Not built (aspirational in the blueprint)
+
+These need far more than a prototype and are not implemented: the Cranelift and
+Zig/LLVM native backends (this is an interpreter, so no C-level speed), region-based
+memory, PulseHub signed packages (`import` is accepted and ignored), zero-knowledge
+proofs, SGX/TrustZone enclaves, k-anonymity and differential privacy, capability
+tokens (`ClinicianToken`), GPU offload and molecular types, the anatomy library,
+the multi-agent consultation bus, `VitalStream` forecasting, FHIR/DICOM export,
+`@realtime` timing proofs, and the Pulse Studio IDE/LSP. Agents here run
+deterministic Pulse code; there is no LLM binding yet.
+
+## Known limits of the checker
+
+* Taint is tracked per variable, not per list element or per path; it is conservative
+  (it may reject a safe program) rather than permissive.
+* Implicit flows are caught for output sinks and variable assignments inside
+  PHI-dependent branches, not for every possible side channel (e.g. timing).
+* Affine units (°C to °F) are not supported; `degC` is its own dimension.
+* Runtime redaction of `confidential` fields in `print` exists as a second line of defence only.
+
+## Layout
+
+```
+pulse/lexer.py        tokens
+pulse/parser.py       recursive-descent parser -> pulse/ast.py
+pulse/units.py        unit table, dimensional algebra, Quantity
+pulse/types.py        static types
+pulse/checker.py      verification engine (units, PHI taint, safety cage, types)
+pulse/interpreter.py  runtime (conversion, limits, constraints, sign-off, audit chain)
+examples/             passing programs, errors/ (rejected), runtime/ (safety stops)
+tests/test_pulse.py   unit + end-to-end tests
+```

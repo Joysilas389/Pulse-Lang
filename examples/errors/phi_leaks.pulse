@@ -1,0 +1,28 @@
+// Ways PHI could leak. The verifier rejects each one at compile time.
+class Patient {
+    confidential name: Text
+    confidential hiv_status: Bool
+    age: Number
+    notes: Text = ""
+
+    action display_name() -> Text {
+        return "Patient " + self.name
+    }
+}
+
+let p = Patient(name: "Ama Mensah", hiv_status: true, age: 54)
+
+print(p.name)                         // direct leak
+print(p)                              // whole record contains PHI
+let greeting = "Hello " + p.name
+print(greeting)                       // taint flows through variables
+print(p.display_name())               // ...and through methods
+p.notes = p.name                      // laundering into a non-confidential field
+
+if p.hiv_status {
+    print("flagged")                  // implicit flow: output reveals the secret
+}
+
+let safe = p.deidentify()
+print(safe.name)                      // removed by deidentify()
+print(safe.age)                       // fine

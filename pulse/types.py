@@ -1,0 +1,110 @@
+"""Static types used by the verification engine."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from .units import Dims, dim_name, format_units
+
+
+class T:
+    def __str__(self) -> str:  # pragma: no cover
+        return self.__class__.__name__
+
+
+@dataclass(eq=False)
+class NumT(T):
+    dims: Dims = ()
+    units: dict = field(default_factory=dict)   # representative units, for messages
+    tag: str | None = None                      # nominal clinical type
+
+    def __str__(self) -> str:
+        if self.tag:
+            return self.tag
+        if self.units:
+            return format_units(self.units)
+        return "Number" if not self.dims else dim_name(self.dims)
+
+    def describe(self) -> str:
+        base = str(self)
+        if self.dims:
+            return f"{base} [{dim_name(self.dims)}]"
+        return base
+
+
+class _Simple(T):
+    name = "?"
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class TextT(_Simple):
+    name = "Text"
+
+
+class BoolT(_Simple):
+    name = "Bool"
+
+
+class NoneT(_Simple):
+    name = "None"
+
+
+class AnyT(_Simple):
+    """Used after an error so one mistake doesn't cascade into many."""
+    name = "<error>"
+
+
+TEXT, BOOL, NONE, ANY = TextT(), BoolT(), NoneT(), AnyT()
+NUMBER = NumT()
+
+
+@dataclass(eq=False)
+class InstT(T):
+    cls: str
+    deid: bool = False
+
+    def __str__(self) -> str:
+        return f"Deidentified<{self.cls}>" if self.deid else self.cls
+
+
+@dataclass(eq=False)
+class ListT(T):
+    elem: T
+
+    def __str__(self) -> str:
+        return f"List<{self.elem}>"
+
+
+@dataclass(eq=False)
+class ProposalT(T):
+    inner: T
+
+    def __str__(self) -> str:
+        return f"Proposal<{self.inner}>"
+
+
+@dataclass(eq=False)
+class AgentT(T):
+    name: str
+
+    def __str__(self) -> str:
+        return self.name
+
+
+@dataclass(eq=False)
+class ClassRefT(T):
+    """The type of a bare class / agent / nominal type name (a constructor)."""
+    name: str
+    what: str  # "class" | "agent" | "nominal"
+
+    def __str__(self) -> str:
+        return f"<{self.what} {self.name}>"
+
+
+@dataclass(eq=False)
+class FuncT(T):
+    name: str
+
+    def __str__(self) -> str:
+        return f"<action {self.name}>"

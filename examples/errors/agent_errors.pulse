@@ -1,0 +1,24 @@
+// AI agents must stay inside the safety cage.
+class Patient {
+    confidential name: Text
+    weight: kg
+}
+
+agent RiskyAgent {
+    action dose(p: Patient) -> mg {                 // raw PHI into an agent
+        return p.weight * 15 mg/kg because "weight-based"
+    }
+
+    action insulin(p: Deidentified<Patient>) -> IU {  // no constraint guards IU outputs
+        return 10 IU                                 // and no reasoning trace
+    }
+
+    constraint max_mg(x: mg) {
+        require x <= 2 g else "too high"
+    }
+}
+
+let p = Patient(name: "Ama", weight: 70 kg)
+let a = RiskyAgent()
+let raw = a.dose(p)
+administer(500 mg)                                   // bypassing the agent and sign-off
