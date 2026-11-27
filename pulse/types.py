@@ -79,6 +79,7 @@ class ListT(T):
 @dataclass(eq=False)
 class ProposalT(T):
     inner: T
+    source: object = None   # the agent action (MethodInfo) that produced it, when known
 
     def __str__(self) -> str:
         return f"Proposal<{self.inner}>"

@@ -1,4 +1,4 @@
-# Pulse (v0.4 prototype)
+# Pulse (v0.5 prototype)
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
 
@@ -68,6 +68,7 @@ safety stop, such as a physiological limit or an unsigned proposal, exits with c
 | AI-backed agents: `consult(prompt, expect: mg)` | Working: asks Claude, gets a typed answer with a reason, which still has to pass constraints and sign-off. Prompts cannot contain PHI |
 | Context-aware constraints | A constraint can see the agent's inputs, e.g. cap fluids at 30 mL/kg of *this* patient's weight |
 | Flagship example: sepsis early warning | `examples/sepsis/`: NEWS2 + qSOFA scoring, trend alerts, an AI fluid-bolus agent in the safety cage |
+| Multi-specialist review | `review` blocks, `object "reason"`, `panel(...)`: specialists check each other's proposals; any objection opens a Conflict only a named clinician can `resolve` (`examples/heart_failure/`) |
 | Friendly errors | "did you mean" hints for names, fields, units and types; `pulse explain <ErrorKind>` |
 
 ## Language at a glance
@@ -109,7 +110,7 @@ Zig/LLVM native backends (this is an interpreter, so no C-level speed), region-b
 memory, PulseHub signed packages (`import` is accepted and ignored), zero-knowledge
 proofs, SGX/TrustZone enclaves, k-anonymity and differential privacy, capability
 tokens (`ClinicianToken`), GPU offload and molecular types, the anatomy library,
-the multi-agent consultation bus, `VitalStream` forecasting, FHIR/DICOM export,
+`VitalStream` forecasting, FHIR/DICOM export,
 `@realtime` timing proofs, and the Pulse Studio IDE/LSP.
 
 ## Known limits of the checker

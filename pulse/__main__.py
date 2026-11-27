@@ -121,7 +121,9 @@ or even revealed by an 'if' around a print. Use .deidentify() or pseudonymize() 
   print(pseudonymize(patient.national_id))  <- fine""",
     "SafetyCage": """An AI agent's output isn't safely fenced in. Every agent action must say
 what it returns, be guarded by a 'constraint', and only reach a patient through
-signoff(proposal, by: "...") followed by administer(proposal).""",
+signoff(proposal, by: "...") followed by administer(proposal).
+If specialists objected in a panel(), the proposal has an open conflict: a clinician must
+first call resolve(proposal, by: "...", accept: true/false, note: "...").""",
     "Explainability": (
         "An agent returned a bare decision. Every agent answer needs a reason:\n"
         '  return dose because "15 mg/kg weight-based dose"'

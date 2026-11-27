@@ -1,6 +1,6 @@
 # The Pulse Language Specification
 
-**Version 0.4 (draft).** This document defines what a valid Pulse program is and what it
+**Version 0.5 (draft).** This document defines what a valid Pulse program is and what it
 means. When the implementation and this document disagree, that is a bug in one of them.
 
 Pulse runs a program in two phases:
@@ -22,7 +22,7 @@ Pulse runs a program in two phases:
   `{expr}` inside a string inserts a value (see §6.4). Write `{{` and `}}` for literal braces.
 * **Keywords (reserved):**
   `action agent and because break class confidential constraint continue else false for if
-  import in inherits let limit none not or require return self true type while`
+  import in inherits let limit none not object or require return review self true type while`
 
 ## 2. Program structure
 
@@ -232,7 +232,36 @@ return answer.value because answer.reason
   optional `PULSE_MODEL` and `PULSE_EFFORT`). `pulse run --mock answers.json` answers from a
   JSON list instead, for offline use and tests.
 
-### 8.2 Rules
+### 8.2 Multi-specialist review
+
+Other agents can review a proposal before anyone acts on it.
+
+```pulse
+agent NephrologyAgent {
+    review kidney(dose: mg, p: Deidentified<Patient>) {
+        if p.potassium < 3.5 mmol/L { object "correct hypokalaemia first" }
+    }
+}
+
+panel(proposal, NephrologyAgent(), PharmacyAgent())
+```
+
+* `review name(value: T, extra...) { ... }` is declared inside an agent. Like a constraint, its
+  first parameter is the proposed value and extra parameters bind to the proposing action's
+  inputs. A review applies to a proposal when all of them can be bound.
+* `object "reason"` records an objection. A failing `require` inside a review also counts as one.
+  A review must contain at least one `object`. Reviews may use `consult()`.
+* `panel(proposal, agent1, agent2, ...)` runs every applicable review of each agent. It is a
+  verification error if a listed agent has no review for that proposal.
+* If any review objects, the proposal's `status` becomes `conflict`, `conflicts` lists the
+  objections, and `reviews` lists each reviewer's outcome (`agrees` or `objects`).
+* `signoff` refuses a proposal with an open conflict. Only
+  `resolve(p, by: "name", accept: true|false, note: "why")` settles it: `accept: true` returns it
+  to `pending_signoff`, `accept: false` marks it `rejected`, which can never be signed off.
+* Reviews, objections and resolutions are recorded in the audit log.
+* A proposal already `blocked` by its own agent's constraints is not sent for review.
+
+### 8.3 Rules
 
 Verification rules:
 
@@ -325,5 +354,4 @@ Verification errors stop the program before it runs. Runtime errors stop it wher
 ## 12. Not yet specified
 
 Reserved for later versions: native compilation, `@realtime` timing bounds, memory regions,
-capability tokens, `VitalStream` streaming types, multi-agent
-consultation, FHIR serialization, and signed packages.
+capability tokens, `VitalStream` streaming types, FHIR serialization, and signed packages.

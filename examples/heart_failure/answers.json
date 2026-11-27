@@ -1,0 +1,6 @@
+[
+  {"value": 80, "unit": "mg", "reason": "IV dose of 2 x the usual 40 mg oral daily dose, per the DOSE trial range of 1 to 2.5 times."},
+  {"value": false, "reason": "No significant interaction between furosemide and bisoprolol or atorvastatin; monitor electrolytes."},
+  {"value": 160, "unit": "mg", "reason": "2 x the usual 80 mg oral daily dose; higher doses are needed at eGFR 24 mL/min."},
+  {"value": true, "reason": "Furosemide with gentamicin increases the risk of ototoxicity and nephrotoxicity, and loop-diuretic hypokalaemia (potassium already 3.1 mmol/L) raises the risk of digoxin toxicity."}
+]

@@ -9,7 +9,7 @@ KEYWORDS = {
     "import", "class", "inherits", "confidential", "limit", "action", "agent",
     "constraint", "require", "else", "let", "if", "for", "in", "return",
     "because", "true", "false", "and", "or", "not", "type", "self", "none",
-    "while", "break", "continue",
+    "while", "break", "continue", "review", "object",
 }
 
 # Longest first so that "..", "->", "==" win over single characters.

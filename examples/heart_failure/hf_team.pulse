@@ -1,0 +1,116 @@
+// Multi-specialist review of an IV diuretic for acute heart failure.
+//
+// Cardiology proposes a dose (AI-backed). Nephrology and Pharmacy review it.
+// Any objection opens a CONFLICT: nothing can be signed off or given until a
+// named clinician resolves it.
+//
+// Real AI:  pulse run examples/heart_failure/hf_team.pulse      (needs ANTHROPIC_API_KEY)
+// Offline:  pulse run --mock examples/heart_failure/answers.json examples/heart_failure/hf_team.pulse
+//
+// Teaching example only: not validated for clinical use.
+
+class Patient {
+    confidential name: Text
+    confidential hospital_number: Text
+    age: Number
+    weight: kg                       limit 0.3 kg .. 400 kg
+    systolic: mmHg                   limit 40 mmHg .. 300 mmHg
+    egfr: mL/min
+    potassium: mmol/L                limit 1 mmol/L .. 10 mmol/L
+    oral_furosemide_daily: mg = 0 mg
+    medications: List<Text>
+}
+
+// ---- the proposing specialist ------------------------------------------------
+agent CardiologyAgent {
+    action iv_furosemide(p: Deidentified<Patient>) -> mg {
+        let answer = consult(
+            "Adult aged {p.age}, weight {p.weight}, admitted with acute decompensated heart failure and fluid overload. Usual oral furosemide {p.oral_furosemide_daily} per day. eGFR {p.egfr}, potassium {p.potassium}, systolic BP {p.systolic}. What initial single intravenous furosemide dose do you recommend?",
+            expect: mg
+        )
+        return answer.value because answer.reason
+    }
+
+    // DOSE trial: IV dose of 1 to 2.5 times the usual oral daily dose (80 mg if diuretic-naive).
+    constraint dose_range(dose: mg, p: Deidentified<Patient>) {
+        require dose <= max(p.oral_furosemide_daily * 2.5, 80 mg) else "more than 2.5 x the usual oral daily dose"
+        require dose >= 20 mg else "below the 20 mg minimum IV dose"
+    }
+}
+
+// ---- the reviewing specialists ---------------------------------------------------
+agent NephrologyAgent {
+    review kidney_and_electrolytes(dose: mg, p: Deidentified<Patient>) {
+        if p.potassium < 3.5 mmol/L {
+            object "potassium {p.potassium}: correct hypokalaemia before a loop diuretic"
+        }
+        if p.egfr < 15 mL/min {
+            object "eGFR {p.egfr}: diuretic response unlikely, discuss renal replacement therapy"
+        }
+        if p.systolic < 90 mmHg {
+            object "systolic BP {p.systolic}: diuresis may worsen renal perfusion"
+        }
+    }
+}
+
+agent PharmacyAgent {
+    review interactions(dose: mg, p: Deidentified<Patient>) {
+        let answer = consult(
+            "A patient taking {p.medications}, with potassium {p.potassium} and eGFR {p.egfr}, is prescribed intravenous furosemide {dose}. Is there a clinically significant drug interaction or drug-disease problem that should stop or change this order? Answer true if so.",
+            expect: Bool
+        )
+        if answer.value {
+            object answer.reason
+        }
+    }
+}
+
+// ---- the patients --------------------------------------------------------------
+let patients = [
+    Patient(name: "Ama Mensah", hospital_number: "KBTH-20114", age: 68, weight: 82 kg, systolic: 132 mmHg,
+            egfr: 52 mL/min, potassium: 4.1 mmol/L, oral_furosemide_daily: 40 mg,
+            medications: ["bisoprolol", "atorvastatin"]),
+    Patient(name: "Kwame Darko", hospital_number: "KBTH-20391", age: 74, weight: 70 kg, systolic: 108 mmHg,
+            egfr: 24 mL/min, potassium: 3.1 mmol/L, oral_furosemide_daily: 80 mg,
+            medications: ["gentamicin", "digoxin", "bisoprolol"])
+]
+
+let cardiology = CardiologyAgent()
+let n = 0
+
+for p in patients {
+    n = n + 1
+    print("")
+    print("PATIENT {n}  ({pseudonymize(p.hospital_number)})")
+    print("-------------------------------")
+
+    let proposal = cardiology.iv_furosemide(p.deidentify())
+    print("Cardiology proposes: IV furosemide {proposal.value}")
+    print("  because: {proposal.trace}")
+
+    if proposal.status == "blocked" {
+        print("Blocked by Cardiology's own limits: {proposal.violations}")
+        continue
+    }
+
+    panel(proposal, NephrologyAgent(), PharmacyAgent())
+    for r in proposal.reviews {
+        print("  review  {r}")
+    }
+
+    if proposal.status == "conflict" {
+        print("CONFLICT: the specialists disagree")
+        for c in proposal.conflicts {
+            print("  - {c}")
+        }
+        resolve(proposal, by: "Dr. Mensah (consultant)", accept: false,
+                note: "Hold furosemide; correct potassium and review medicines first")
+        print("Resolved by the consultant: {proposal.status}")
+    } else {
+        signoff(proposal, by: "Dr. Mensah (consultant)")
+        administer(proposal)
+    }
+}
+
+print("")
+print("Audit chain intact: {verify_audit()}")

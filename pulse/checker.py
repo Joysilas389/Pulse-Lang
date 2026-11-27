@@ -25,7 +25,7 @@ KNOWN_MODULES = {"security.privacy", "anatomy.oncology", "anatomy.cardiology",
 
 CONSTANTS = {"HIPAA_SAFE_HARBOR": TEXT, "GDPR": TEXT}
 
-BUILTINS = {"consult", "print", "text", "pseudonymize", "signoff", "administer", "round", "min", "max",
+BUILTINS = {"consult", "panel", "resolve", "print", "text", "pseudonymize", "signoff", "administer", "round", "min", "max",
             "abs", "audit_log", "verify_audit"}
 
 
@@ -76,6 +76,7 @@ class AgentInfo:
     decl: A.AgentDecl
     methods: dict = field(default_factory=dict)
     constraints: list = field(default_factory=list)
+    reviews: list = field(default_factory=list)    # ConstraintInfo-shaped
 
 
 @dataclass
@@ -99,6 +100,7 @@ class Ctx:
     self_type: T | None = None
     in_agent: bool = False
     in_constraint: bool = False
+    in_review: bool = False
     pc_taint: bool = False         # inside a branch whose condition depends on PHI
     returned_taint: bool = False
     loop_depth: int = 0
@@ -140,6 +142,7 @@ class Checker:
             self.check_method(fn, None)
         for ag in self.syms.agents.values():
             self.check_agent(ag)
+            self.check_reviews(ag)
         for item in prog.items:
             if not isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport)):
                 self.stmt(item)
@@ -203,6 +206,9 @@ class Checker:
             for c in ag.decl.constraints:
                 ctx_params = [(p.name, self.resolve(p.type)) for p in c.context]
                 ag.constraints.append(ConstraintInfo(c.name, c.param.name, self.resolve(c.param.type), c, ctx_params))
+            for r in ag.decl.reviews:
+                ctx_params = [(p.name, self.resolve(p.type)) for p in r.context]
+                ag.reviews.append(ConstraintInfo(r.name, r.param.name, self.resolve(r.param.type), r, ctx_params))
         for d in decls.values():
             if isinstance(d, A.ActionDecl):
                 self.syms.functions[d.name] = self.method_info(d, "")
@@ -391,6 +397,47 @@ class Checker:
             if not has_require:
                 self.err(c.decl, "SafetyCage", f"constraint '{c.name}' has no 'require' rule")
             self.scopes, self.ctx = saved_scopes, saved_ctx
+
+    def check_reviews(self, ag: AgentInfo) -> None:
+        for r in ag.reviews:
+            saved_scopes, saved_ctx = self.scopes, self.ctx
+            self.scopes = [{}]
+            self.ctx = Ctx(ret=NONE, fn_name=r.name, in_agent=True, in_review=True, self_type=AgentT(ag.name))
+            self.declare(r.decl.param, r.param, r.type, False)
+            for (pname, ptype), p in zip(r.context, r.decl.context):
+                if self.phi_type(ptype):
+                    self.err(p.type, "PHILeak", f"review '{r.name}' takes raw {ptype}",
+                             f"use Deidentified<{ptype}>; specialists only see de-identified data")
+                self.declare(p, pname, ptype, False)
+            has_object = False
+
+            def walk(stmts):
+                nonlocal has_object
+                for s in stmts:
+                    if isinstance(s, A.Object):
+                        has_object = True
+                    for sub in ("then", "els", "body"):
+                        if isinstance(getattr(s, sub, None), list):
+                            walk(getattr(s, sub))
+            walk(r.decl.body)
+            for s in r.decl.body:
+                if isinstance(s, A.Return):
+                    self.err(s, "SafetyCage", "reviews cannot return; use 'object \"reason\"' to object")
+                    continue
+                self.stmt(s)
+            if not has_object:
+                self.err(r.decl, "SafetyCage", f"review '{r.name}' never objects",
+                         "a review should say when it disagrees: 'if ... { object \"reason\" }'")
+            self.scopes, self.ctx = saved_scopes, saved_ctx
+
+    def s_Object(self, s: A.Object) -> None:
+        if not self.ctx.in_review:
+            self.err(s, "SyntaxError", "'object' can only be used inside an agent's review")
+        mt, mtaint = self.expr(s.message)
+        if not isinstance(mt, (TextT, AnyT)):
+            self.err(s.message, "TypeError", f"an objection must be Text, got {mt}")
+        if mtaint:
+            self.err(s.message, "PHILeak", "objection contains confidential data")
 
     def constraint_binding(self, c: ConstraintInfo, mi: MethodInfo) -> dict | None:
         """Which agent-action inputs a constraint's extra parameters bind to, or None if it doesn't apply.
@@ -831,7 +878,7 @@ class Checker:
                 return (t.inner if e.name == "value" else TEXT), False
         if isinstance(t, ProposalT):
             fields = {"value": t.inner, "trace": TEXT, "status": TEXT, "approved": BOOL,
-                      "violations": ListT(TEXT)}
+                      "violations": ListT(TEXT), "conflicts": ListT(TEXT), "reviews": ListT(TEXT)}
             if e.name in fields:
                 return fields[e.name], taint
         if isinstance(t, (ListT, TextT, MapT)) and e.name == "length":
@@ -942,7 +989,7 @@ class Checker:
                              did_you_mean(f.name, ag.methods))
                     return ANY, False
                 self.check_args(e, mi.params, f"{ot.name}.{f.name}()", agent_boundary=True)
-                return ProposalT(mi.ret), False
+                return ProposalT(mi.ret, mi), False
             if isinstance(ot, ListT):
                 if f.name == "contains" and len(e.args) == 1 and not e.kwargs:
                     at, ataint = self.expr(e.args[0])
@@ -1106,6 +1153,40 @@ class Checker:
             if len(args) != 1:
                 self.err(e, "TypeError", "pseudonymize() takes one argument")
             return TEXT, False
+        if name == "panel":
+            if not args or not isinstance(args[0][0], (ProposalT, AnyT)):
+                self.err(e, "SafetyCage", "panel() needs an agent Proposal first, then specialist agents")
+                return NONE, False
+            pt = args[0][0]
+            if len(args) < 2:
+                self.err(e, "TypeError", "panel() needs at least one specialist agent after the proposal")
+            for a, (t, _) in zip(e.args[1:], args[1:]):
+                if isinstance(t, AnyT):
+                    continue
+                if not isinstance(t, AgentT):
+                    self.err(a, "TypeError", f"panel() reviewers must be agents, got {t}")
+                    continue
+                if isinstance(pt, ProposalT) and pt.source is not None:
+                    reviews = self.syms.agents[t.name].reviews
+                    if not any(self.constraint_binding(r, pt.source) is not None for r in reviews):
+                        self.err(a, "SafetyCage", f"{t.name} has no review that applies to this {pt.inner} proposal",
+                                 f"add 'review ...(x: {pt.inner}, ...)' to {t.name}")
+            if kw:
+                self.err(e, "TypeError", "panel() takes no named arguments")
+            return NONE, False
+        if name == "resolve":
+            if not args or not isinstance(args[0][0], (ProposalT, AnyT)):
+                self.err(e, "SafetyCage", "resolve() needs a Proposal with an open conflict")
+            need = {"by": TextT, "accept": BoolT, "note": TextT}
+            for k, typ in need.items():
+                if k not in kw:
+                    self.err(e, "TypeError", "resolve() needs by: \"<clinician>\", accept: true/false, note: \"<why>\"")
+                    break
+                if not isinstance(kw[k][0], (typ, AnyT)):
+                    self.err(e.kwargs[k], "TypeError", f"resolve() '{k}' must be {typ.name}")
+            if any(t for _, t in kw.values()):
+                self.err(e, "PHILeak", "resolve() note contains confidential data")
+            return NONE, False
         if name in ("signoff", "administer"):
             if not args or not isinstance(args[0][0], (ProposalT, AnyT)):
                 got = args[0][0] if args else "nothing"

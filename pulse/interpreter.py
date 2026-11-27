@@ -49,6 +49,10 @@ class Proposal:
     status: str = "pending_signoff"
     violations: list = field(default_factory=list)
     signed_by: str | None = None
+    inputs: dict = field(default_factory=dict)       # the agent action's arguments
+    method: object = None                            # the agent action (MethodInfo)
+    conflicts: list = field(default_factory=list)    # specialist objections
+    reviews: list = field(default_factory=list)      # who reviewed it and the outcome
 
     @property
     def approved(self) -> bool:
@@ -117,6 +121,8 @@ def fmt(v) -> str:
         s = f"Proposal({fmt(v.value)}, status: {v.status}, because: \"{v.trace}\""
         if v.violations:
             s += ", violations: " + fmt(v.violations)
+        if v.conflicts:
+            s += ", conflicts: " + fmt(v.conflicts)
         return s + ")"
     if isinstance(v, AgentObj):
         return f"<agent {v.info.name}>"
@@ -260,6 +266,8 @@ class Interpreter:
             v = self.eval(s.expr, env) if s.expr is not None else None
             trace = self.eval(s.because, env) if s.because is not None else None
             raise ReturnSignal(v, trace)
+        elif isinstance(s, A.Object):
+            self.violations.append(self.eval(s.message, env))
         elif isinstance(s, A.Require):
             if not self.eval(s.cond, env):
                 msg = self.eval(s.message, env)
@@ -293,7 +301,7 @@ class Interpreter:
     def call_agent(self, agent: AgentObj, mi: MethodInfo, call: A.Call, env) -> Proposal:
         inputs: dict = {}
         value, trace = self.invoke(mi, call, env, agent, bound=inputs)
-        p = Proposal(value, trace, f"{agent.info.name}.{mi.name}")
+        p = Proposal(value, trace, f"{agent.info.name}.{mi.name}", inputs=inputs, method=mi)
         for c in agent.info.constraints:
             binding = self.resolver.constraint_binding(c, mi)
             if binding is None:
@@ -314,6 +322,40 @@ class Interpreter:
         self.record("proposal", {"source": p.source, "value": fmt(value), "status": p.status,
                                  "trace": trace, "line": call.line})
         return p
+
+    def panel(self, e: A.Call, p: Proposal, reviewers: list) -> None:
+        """Ask each specialist agent to review a proposal; any objection opens a conflict."""
+        if p.status == "blocked":
+            return   # already stopped by the proposing agent's own constraints
+        for agent in reviewers:
+            ran = False
+            for r in agent.info.reviews:
+                binding = self.resolver.constraint_binding(r, p.method) if p.method else None
+                if binding is None:
+                    continue
+                ran = True
+                frame = Env()
+                frame.vars["self"] = agent
+                frame.vars[r.param] = self.coerce(p.value, r.type)
+                for cname, aname in binding.items():
+                    frame.vars[cname] = p.inputs[aname]
+                saved, self.violations = self.violations, []
+                try:
+                    self.exec_block(r.decl.body, frame)
+                    found = self.violations
+                finally:
+                    self.violations = saved
+                who = f"{agent.info.name}.{r.name}"
+                for m in found:
+                    p.conflicts.append(f"{who}: {m}")
+                p.reviews.append(f"{who}: {'objects' if found else 'agrees'}")
+                self.record("review", {"source": p.source, "reviewer": who,
+                                       "outcome": "objects" if found else "agrees",
+                                       "objections": found, "line": e.line})
+            if not ran:
+                self.fail(e, "SafetyCage", f"{agent.info.name} has no review that applies to {p.source}")
+        if p.conflicts and p.status == "pending_signoff":
+            p.status = "conflict"
 
     def eval_call(self, e: A.Call, env):
         f = e.func
@@ -389,11 +431,27 @@ class Interpreter:
         if n == "pseudonymize":
             digest = hmac.new(self.pseudo_key, fmt(args[0]).encode(), hashlib.sha256).hexdigest()
             return "anon-" + digest[:10]
+        if n == "panel":
+            return self.panel(e, args[0], args[1:])
+        if n == "resolve":
+            p = args[0]
+            if p.status != "conflict":
+                self.fail(e, "SafetyCage", f"proposal from {p.source} has no open conflict (status '{p.status}')")
+            p.status = "pending_signoff" if kw["accept"] else "rejected"
+            self.record("resolve", {"source": p.source, "by": kw["by"], "accept": kw["accept"],
+                                    "note": kw["note"], "line": e.line})
+            return None
         if n == "signoff":
             p: Proposal = args[0]
             if p.status == "blocked":
                 self.fail(e, "SafetyCage", f"cannot sign off a blocked proposal from {p.source}: "
                                            + "; ".join(p.violations))
+            if p.status == "conflict":
+                self.fail(e, "SafetyCage", f"proposal from {p.source} has an open conflict: "
+                                           + "; ".join(p.conflicts),
+                          "a clinician must settle it first with resolve(p, by:, accept:, note:)")
+            if p.status == "rejected":
+                self.fail(e, "SafetyCage", f"proposal from {p.source} was rejected by a clinician")
             p.status, p.signed_by = "approved", kw["by"]
             self.record("signoff", {"source": p.source, "by": kw["by"], "line": e.line})
             return None
@@ -486,7 +544,8 @@ class Interpreter:
                 return obj.value if e.name == "value" else obj.reason
             if isinstance(obj, Proposal):
                 return {"value": obj.value, "trace": obj.trace, "status": obj.status,
-                        "approved": obj.approved, "violations": list(obj.violations)}[e.name]
+                        "approved": obj.approved, "violations": list(obj.violations),
+                        "conflicts": list(obj.conflicts), "reviews": list(obj.reviews)}[e.name]
             if e.name == "length":
                 return Quantity(float(len(obj)))
             raise AssertionError(e.name)

@@ -146,9 +146,17 @@ class Parser:
         t = self.kw("agent")
         name = self.ident("agent name").value
         self.sym("{")
-        methods, constraints = [], []
+        methods, constraints, reviews = [], [], []
         while not self.at_sym("}"):
-            if self.at_kw("constraint"):
+            if self.at_kw("review"):
+                r = self.next()
+                rname = self.ident("review name").value
+                ps = self.params()
+                if not ps:
+                    raise PulseError("SyntaxError", "a review needs a parameter for the proposed value",
+                                     r.line, r.col, "e.g. review kidney_check(dose: mg, p: Deidentified<Patient>) { ... }")
+                reviews.append(A.ConstraintDecl(r.line, r.col, rname, ps[0], self.block(), ps[1:]))
+            elif self.at_kw("constraint"):
                 c = self.next()
                 cname = self.ident("constraint name").value
                 ps = self.params()
@@ -160,10 +168,11 @@ class Parser:
                 methods.append(self.action_decl())
             else:
                 t2 = self.tok
-                raise PulseError("SyntaxError", f"expected 'action' or 'constraint' in agent, found {t2.value!r}",
+                raise PulseError("SyntaxError",
+                                 f"expected 'action', 'constraint' or 'review' in agent, found {t2.value!r}",
                                  t2.line, t2.col)
         self.sym("}")
-        return A.AgentDecl(t.line, t.col, name, methods, constraints)
+        return A.AgentDecl(t.line, t.col, name, methods, constraints, reviews)
 
     # ---- types ---------------------------------------------------------
     def unit_expr(self) -> dict:
@@ -257,6 +266,9 @@ class Parser:
                     self.next()
                     because = self.expression()
             return A.Return(t.line, t.col, expr, because)
+        if self.at_kw("object"):
+            self.next()
+            return A.Object(t.line, t.col, self.expression())
         if self.at_kw("require"):
             self.next()
             cond = self.expression()

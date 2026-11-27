@@ -90,6 +90,7 @@ class AgentDecl(Node):
     name: str
     methods: list
     constraints: list
+    reviews: list = field(default_factory=list)   # ConstraintDecl-shaped review blocks
 
 
 # ---- statements --------------------------------------------------------
@@ -124,6 +125,12 @@ class For(Node):
 class Return(Node):
     expr: Any
     because: Any = None
+
+
+@dataclass
+class Object(Node):
+    """`object "reason"` inside a review: this specialist objects to the proposal."""
+    message: Any
 
 
 @dataclass

@@ -511,6 +511,82 @@ print(pr.status, pr.violations)
         self.assertEqual(run("let rr = 22 breaths/min\nprint(rr, rr.to(bpm) > 20 bpm)\n"), ["22 breaths/min true"])
 
 
+class MultiAgent(unittest.TestCase):
+    BASE = PATIENT + """
+agent Proposer {
+    action dose(p: Deidentified<Patient>) -> mg {
+        return p.weight * 2 mg/kg because "2 mg/kg"
+    }
+    constraint cap(d: mg) { require d <= 1 g else "too high" }
+}
+agent Reviewer {
+    review check(d: mg, p: Deidentified<Patient>) {
+        if p.age > 30 { object "too old for {d}" }
+    }
+}
+agent Friendly {
+    review ok(d: mg) {
+        if d > 5 g { object "never happens" }
+    }
+}
+let pr = Proposer().dose(p.deidentify())
+"""
+
+    def test_objection_opens_conflict(self):
+        out = run(self.BASE + "panel(pr, Reviewer(), Friendly())\nprint(pr.status, pr.conflicts, pr.reviews)\n")
+        self.assertEqual(out, ["conflict [Reviewer.check: too old for 140 mg] "
+                               "[Reviewer.check: objects, Friendly.ok: agrees]"])
+
+    def test_no_objection_keeps_pending(self):
+        self.assertEqual(run(self.BASE + "panel(pr, Friendly())\nprint(pr.status)\n"), ["pending_signoff"])
+
+    def test_signoff_refused_while_conflict_open(self):
+        with self.assertRaises(PulseError) as cm:
+            run(self.BASE + 'panel(pr, Reviewer())\nsignoff(pr, by: "Dr")\n')
+        self.assertEqual(cm.exception.diag.kind, "SafetyCage")
+
+    def test_resolve_accept_then_administer(self):
+        out = run(self.BASE + 'panel(pr, Reviewer())\nresolve(pr, by: "Dr A", accept: true, note: "ok")\n'
+                  'signoff(pr, by: "Dr A")\nadminister(pr)\n')
+        self.assertEqual(out, ["ADMINISTERED 140 mg (signed off by Dr A)"])
+
+    def test_resolve_reject_blocks_signoff(self):
+        with self.assertRaises(PulseError):
+            run(self.BASE + 'panel(pr, Reviewer())\nresolve(pr, by: "Dr A", accept: false, note: "no")\n'
+                'signoff(pr, by: "Dr A")\n')
+
+    def test_object_outside_review(self):
+        self.assertEqual(errors('object "no"\n'), [("SyntaxError", 1)])
+
+    def test_review_must_be_able_to_object(self):
+        src = self.BASE.replace('if d > 5 g { object "never happens" }', 'print("hi")')
+        self.assertIn("SafetyCage", [k for k, _ in errors(src)])
+
+    def test_panel_reviewer_without_applicable_review(self):
+        src = self.BASE.replace("review ok(d: mg)", "review ok(d: mL)").replace(
+            "if d > 5 g {", "if d > 5 L {") + "panel(pr, Friendly())\n"
+        self.assertIn("SafetyCage", [k for k, _ in errors(src)])
+
+    def test_review_cannot_take_raw_phi(self):
+        src = self.BASE.replace("review check(d: mg, p: Deidentified<Patient>)", "review check(d: mg, p: Patient)")
+        self.assertIn("PHILeak", [k for k, _ in errors(src)])
+
+    def test_hf_team_example(self):
+        from pulse.interpreter import Interpreter
+        from pulse.model import ScriptedProvider
+        path = os.path.join(EX, "heart_failure", "hf_team.pulse")
+        prog, syms, _ = compile_source(read("heart_failure", "hf_team.pulse"), path)
+        out = []
+        Interpreter(syms, out.append,
+                    model=ScriptedProvider(os.path.join(EX, "heart_failure", "answers.json"))).run(prog)
+        joined = "\n".join(out)
+        self.assertIn("ADMINISTERED 80 mg (signed off by Dr. Mensah (consultant))", out)
+        self.assertIn("Resolved by the consultant: rejected", out)
+        self.assertIn("potassium 3.1 mmol/L: correct hypokalaemia", joined)
+        for secret in ("Ama Mensah", "Kwame", "KBTH"):
+            self.assertNotIn(secret, joined)
+
+
 class Syntax(unittest.TestCase):
     def test_syntax_error_has_position(self):
         errs = errors("let x = (1 + \n")
