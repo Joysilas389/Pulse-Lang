@@ -1,0 +1,105 @@
+// Sepsis early-warning monitor for a medical ward.
+//
+// 1. Scores every patient's observations with NEWS2 and qSOFA (deterministic rules).
+// 2. Raises an alert on a high score or a fast rise.
+// 3. For alerted patients, an AI agent proposes the first fluid bolus. A constraint caps
+//    it at 30 mL/kg of the patient's own weight, and a clinician must sign off.
+//
+// Real AI:  pulse run examples/sepsis/sepsis_monitor.pulse         (needs ANTHROPIC_API_KEY)
+// Offline:  pulse run --mock examples/sepsis/answers.json examples/sepsis/sepsis_monitor.pulse
+//
+// Teaching example only: not validated for clinical use.
+
+import "scores.pulse"
+
+agent SepsisAgent {
+    action first_fluid_bolus(p: Deidentified<Patient>, o: Observation) -> mL {
+        let answer = consult(
+            "Adult aged {p.age}, weight {p.weight}, with suspected sepsis. Latest observations: respiratory rate {o.resp_rate}, SpO2 {o.spo2}, on oxygen {o.on_oxygen}, systolic BP {o.systolic}, heart rate {o.heart_rate}, temperature {o.temperature}, consciousness {o.consciousness} on ACVPU. Lactate {p.lactate}. NEWS2 {news2(o)}, qSOFA {qsofa(o)}. What volume of IV balanced crystalloid should be given as the first fluid bolus?",
+            expect: mL
+        )
+        return answer.value because answer.reason
+    }
+
+    // Surviving Sepsis Campaign: up to 30 mL/kg in the first 3 hours for hypoperfusion.
+    constraint weight_based_ceiling(volume: mL, p: Deidentified<Patient>) {
+        require volume <= p.weight * 30 mL/kg else "more than 30 mL/kg for this patient's weight"
+        require volume >= 250 mL else "too small to be a fluid bolus"
+    }
+}
+
+// ---- the ward ---------------------------------------------------------------
+let ward = [
+    Patient(name: "Ama Mensah", hospital_number: "KBTH-10233", age: 54, bed: 1, weight: 71 kg,
+            lactate: 1.1 mmol/L, observations: [
+        Observation(hour: 6,  resp_rate: 16 breaths/min, spo2: 97 percent, systolic: 128 mmHg, heart_rate: 78 bpm, temperature: 36.8 degC),
+        Observation(hour: 10, resp_rate: 17 breaths/min, spo2: 97 percent, systolic: 124 mmHg, heart_rate: 82 bpm, temperature: 37.1 degC)
+    ]),
+    Patient(name: "Kofi Asante", hospital_number: "KBTH-10871", age: 38, bed: 2, weight: 64 kg,
+            lactate: 2.8 mmol/L, observations: [
+        Observation(hour: 6,  resp_rate: 18 breaths/min, spo2: 97 percent, systolic: 128 mmHg, heart_rate: 88 bpm,  temperature: 37.2 degC),
+        Observation(hour: 8,  resp_rate: 21 breaths/min, spo2: 95 percent, systolic: 112 mmHg, heart_rate: 104 bpm, temperature: 38.3 degC),
+        Observation(hour: 10, resp_rate: 24 breaths/min, spo2: 94 percent, systolic: 98 mmHg,  heart_rate: 118 bpm, temperature: 38.9 degC)
+    ]),
+    Patient(name: "Esi Boateng", hospital_number: "KBTH-11402", age: 67, bed: 3, weight: 58 kg,
+            lactate: 1.4 mmol/L, observations: [
+        Observation(hour: 6,  resp_rate: 18 breaths/min, spo2: 93 percent, systolic: 134 mmHg, heart_rate: 84 bpm, temperature: 36.9 degC),
+        Observation(hour: 10, resp_rate: 19 breaths/min, spo2: 91 percent, systolic: 130 mmHg, heart_rate: 86 bpm, temperature: 37.0 degC)
+    ]),
+    Patient(name: "Yaw Owusu", hospital_number: "KBTH-09917", age: 81, bed: 4, weight: 48 kg,
+            lactate: 4.6 mmol/L, observations: [
+        Observation(hour: 6,  resp_rate: 22 breaths/min, spo2: 95 percent, systolic: 104 mmHg, heart_rate: 102 bpm, temperature: 38.4 degC),
+        Observation(hour: 10, resp_rate: 28 breaths/min, spo2: 92 percent, on_oxygen: true, systolic: 84 mmHg, heart_rate: 126 bpm,
+                    consciousness: "C", temperature: 39.4 degC)
+    ])
+]
+
+// ---- scoring and alerts -------------------------------------------------------
+let agent_ = SepsisAgent()
+let alerts: List<Number> = []
+
+print("SEPSIS EARLY-WARNING ROUND")
+print("==========================")
+for p in ward {
+    let first = p.observations[0]
+    let latest = p.observations[p.observations.length - 1]
+    let score = news2(latest)
+    let rise = score - news2(first)
+
+    let trend = ""
+    for o in p.observations {
+        trend = trend + "{o.hour}:00 {news2(o)}  "
+    }
+
+    print("")
+    print("Bed {p.bed}  ({pseudonymize(p.hospital_number)})")
+    print("  NEWS2 trend: {trend}")
+    print("  Latest NEWS2 {score} ({news2_band(latest)}), qSOFA {qsofa(latest)}, lactate {p.lactate}")
+
+    let sepsis_alert = score >= 5 or qsofa(latest) >= 2 or rise >= 3
+    if sepsis_alert {
+        print("  ** SEPSIS ALERT: start the sepsis pathway, cultures and antibiotics within 1 hour **")
+        alerts.append(p.bed)
+
+        let proposal = agent_.first_fluid_bolus(p.deidentify(), latest)
+        print("  AI proposal: {proposal.value} first fluid bolus")
+        print("  Reason: {proposal.trace}")
+        if proposal.status == "blocked" {
+            print("  BLOCKED by the safety cage: {proposal.violations}")
+            print("  -> Escalate to the senior clinician for a fluid plan.")
+        } else {
+            signoff(proposal, by: "Dr. Owusu (sepsis team)")
+            administer(proposal)
+        }
+    } else {
+        if news2_band(latest) == "LOW-MEDIUM" {
+            print("  Single red score: urgent ward-based review by a clinician")
+        } else {
+            print("  Routine monitoring")
+        }
+    }
+}
+
+print("")
+print("Alerts raised for beds: {alerts}")
+print("Audit chain intact: {verify_audit()}")

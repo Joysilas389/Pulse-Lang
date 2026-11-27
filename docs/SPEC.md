@@ -1,6 +1,6 @@
 # The Pulse Language Specification
 
-**Version 0.3 (draft).** This document defines what a valid Pulse program is and what it
+**Version 0.4 (draft).** This document defines what a valid Pulse program is and what it
 means. When the implementation and this document disagree, that is a bug in one of them.
 
 Pulse runs a program in two phases:
@@ -80,6 +80,7 @@ A number followed by a unit on the same line is a quantity: `70 kg`, `15 mg/kg`,
 | biological activity | `IU` |
 | temperature | `degC` (no conversion to other scales) |
 | ratio | `percent` |
+| counts | `breaths beats` (so `22 breaths/min` is a rate, convertible to `bpm`) |
 
 ### 4.2 Dimensional rules
 
@@ -240,8 +241,19 @@ Verification rules:
    Arguments may not carry PHI.
 3. Every `return` must have `because "reason"` (`Explainability`). The reason may not contain PHI.
 4. For every agent action returning `T`, at least one `constraint` must accept `T` (`SafetyCage`).
-5. A constraint takes one parameter, has at least one `require`, and cannot `return`.
-6. `signoff` and `administer` accept only a `Proposal`.
+5. A constraint's first parameter is the proposed value. It has at least one `require` and
+   cannot `return`.
+6. A constraint may take **extra parameters** that bind to the agent action's inputs. Each one
+   binds to the first action parameter of a compatible type, so a constraint can check a
+   proposal against the patient it is for:
+   ```pulse
+   constraint weight_based(volume: mL, p: Deidentified<Patient>) {
+       require volume <= p.weight * 30 mL/kg else "more than 30 mL/kg"
+   }
+   ```
+   A constraint guards an action only if all its extra parameters can be bound. Extra
+   parameters may not be raw PHI types.
+7. `signoff` and `administer` accept only a `Proposal`.
 
 Runtime rules:
 

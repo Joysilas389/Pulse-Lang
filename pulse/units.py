@@ -37,6 +37,8 @@ UNITS: dict[str, tuple[float, dict[str, int]]] = {
     "bpm": (1 / 60, {TIME: -1}),
     # biological activity, temperature, ratios
     "IU": (1.0, {IU: 1}), "degC": (1.0, {TEMP: 1}), "percent": (0.01, {}),
+    # counts, so that rates read naturally: 22 breaths/min, 110 beats/min (= 110 bpm)
+    "breaths": (1.0, {}), "beats": (1.0, {}),
 }
 
 # Friendly names for common dimension vectors (used in error messages).

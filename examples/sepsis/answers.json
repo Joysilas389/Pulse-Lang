@@ -1,0 +1,4 @@
+[
+  {"value": 1500, "unit": "mL", "reason": "Sepsis with hypotension trend and lactate 2.8 mmol/L: give an initial balanced crystalloid bolus of about 25 mL/kg (64 kg), reassessing response after each 500 mL."},
+  {"value": 2000, "unit": "mL", "reason": "Septic shock picture (SBP 84 mmHg, lactate 4.6 mmol/L): a 2 L crystalloid bolus is commonly given."}
+]

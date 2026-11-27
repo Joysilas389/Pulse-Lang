@@ -67,6 +67,7 @@ class ConstraintInfo:
     param: str
     type: T
     decl: A.ConstraintDecl
+    context: list = field(default_factory=list)   # [(name, T)] bound from the agent action's inputs
 
 
 @dataclass
@@ -200,7 +201,8 @@ class Checker:
             for m in ag.decl.methods:
                 ag.methods[m.name] = self.method_info(m, ag.name)
             for c in ag.decl.constraints:
-                ag.constraints.append(ConstraintInfo(c.name, c.param.name, self.resolve(c.param.type), c))
+                ctx_params = [(p.name, self.resolve(p.type)) for p in c.context]
+                ag.constraints.append(ConstraintInfo(c.name, c.param.name, self.resolve(c.param.type), c, ctx_params))
         for d in decls.values():
             if isinstance(d, A.ActionDecl):
                 self.syms.functions[d.name] = self.method_info(d, "")
@@ -359,7 +361,7 @@ class Checker:
                          f"agent action '{mi.name}' must declare what it proposes (e.g. '-> mg')")
                 continue
             self.check_method(mi, AgentT(ag.name), in_agent=True)
-            guarded = [c for c in ag.constraints if self.assignable(c.type, mi.ret)]
+            guarded = [c for c in ag.constraints if self.constraint_binding(c, mi) is not None]
             if not guarded:
                 self.err(mi.decl, "SafetyCage",
                          f"agent action '{mi.name}' proposes {mi.ret} but no constraint guards {mi.ret} outputs",
@@ -370,6 +372,14 @@ class Checker:
             self.ctx = Ctx(ret=None, fn_name=c.name, in_constraint=True)
             self.ctx.ret = NONE
             self.declare(c.decl.param, c.param, c.type, False)
+            for (pname, ptype), p in zip(c.context, c.decl.context):
+                if self.phi_type(ptype):
+                    self.err(p.type, "PHILeak", f"constraint '{c.name}' takes raw {ptype}",
+                             f"use Deidentified<{ptype}>, as the agent action does")
+                self.declare(p, pname, ptype, False)
+            if c.context and not any(self.constraint_binding(c, mi) is not None for mi in ag.methods.values()):
+                self.warn(c.decl, "SafetyCage",
+                          f"constraint '{c.name}' matches no agent action: its extra parameters must match the action's inputs")
             has_require = False
             for s in c.decl.body:
                 if isinstance(s, A.Require):
@@ -381,6 +391,25 @@ class Checker:
             if not has_require:
                 self.err(c.decl, "SafetyCage", f"constraint '{c.name}' has no 'require' rule")
             self.scopes, self.ctx = saved_scopes, saved_ctx
+
+    def constraint_binding(self, c: ConstraintInfo, mi: MethodInfo) -> dict | None:
+        """Which agent-action inputs a constraint's extra parameters bind to, or None if it doesn't apply.
+
+        The first constraint parameter is the proposed value. Each extra parameter binds to the
+        first action parameter of a compatible type, so a constraint can check e.g. a fluid volume
+        against the patient's weight.
+        """
+        if not self.assignable(c.type, mi.ret):
+            return None
+        binding = {}
+        used = set()
+        for name, t in c.context:
+            match = next((pn for pn, pt in mi.params if pn not in used and self.assignable(t, pt)), None)
+            if match is None:
+                return None
+            binding[name] = match
+            used.add(match)
+        return binding
 
     def always_returns(self, body: list) -> bool:
         for s in body:

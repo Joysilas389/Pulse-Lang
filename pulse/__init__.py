@@ -9,7 +9,7 @@ from .errors import CompileErrors, Diagnostic, PulseError
 from .interpreter import Interpreter
 from .parser import parse
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 _DECLS = (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport)
 

@@ -286,7 +286,8 @@ class Imports(unittest.TestCase):
         self.write("lib/dose.pulse", "action dose_for(w: kg) -> mg { return w * 15 mg/kg }\n")
         path = self.write("main.pulse", 'import "lib/dose"\nprint(dose_for(20 kg))\n')
         out = []
-        run_source(open(path).read(), out=out.append, path=path)
+        with open(path, encoding="utf-8") as fh:
+            run_source(fh.read(), out=out.append, path=path)
         self.assertEqual(out, ["300 mg"])
 
     def test_import_cycle_and_duplicates(self):
@@ -421,6 +422,93 @@ class Consult(unittest.TestCase):
     def test_ai_errors_example(self):
         kinds = sorted(k for k, _ in errors(read("errors", "ai_errors.pulse")))
         self.assertEqual(kinds, ["PHILeak", "SafetyCage"])
+
+
+class SepsisAgent(unittest.TestCase):
+    def run_mock(self, answers):
+        import json
+        import tempfile
+        from pulse.interpreter import Interpreter
+        from pulse.model import ScriptedProvider
+        path = os.path.join(EX, "sepsis", "sepsis_monitor.pulse")
+        prog, syms, _ = compile_source(read("sepsis", "sepsis_monitor.pulse"), path)
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+            json.dump(answers, fh)
+        out = []
+        try:
+            Interpreter(syms, out.append, model=ScriptedProvider(fh.name)).run(prog)
+        finally:
+            os.unlink(fh.name)
+        return out
+
+    def test_scores_and_alerts(self):
+        out = self.run_mock([{"value": 1500, "unit": "mL", "reason": "r1"},
+                             {"value": 2000, "unit": "mL", "reason": "r2"}])
+        self.assertIn("  Latest NEWS2 8 (HIGH), qSOFA 2, lactate 2.8 mmol/L", out)
+        self.assertIn("  Latest NEWS2 3 (LOW-MEDIUM), qSOFA 0, lactate 1.4 mmol/L", out)
+        self.assertIn("  Latest NEWS2 17 (HIGH), qSOFA 3, lactate 4.6 mmol/L", out)
+        self.assertIn("Alerts raised for beds: [2, 4]", out)
+        self.assertIn("ADMINISTERED 1500 mL (signed off by Dr. Owusu (sepsis team))", out)
+        joined = "\n".join(out)
+        self.assertIn("more than 30 mL/kg", joined)          # 2000 mL > 30 mL/kg x 48 kg
+        for name in ("Mensah", "Asante", "Boateng", "Owusu, Yaw", "KBTH"):
+            self.assertNotIn(name, joined)
+
+    def test_weight_based_ceiling_uses_patient_weight(self):
+        out = self.run_mock([{"value": 1.9, "unit": "L", "reason": "r1"},     # 1900 <= 1920 (64 kg)
+                             {"value": 1400, "unit": "mL", "reason": "r2"}])  # 1400 <= 1440 (48 kg)
+        self.assertEqual(sum("ADMINISTERED" in o for o in out), 2)
+
+    def test_prompt_has_no_phi(self):
+        from pulse.interpreter import Interpreter
+        path = os.path.join(EX, "sepsis", "sepsis_monitor.pulse")
+        prog, syms, _ = compile_source(read("sepsis", "sepsis_monitor.pulse"), path)
+        model = FakeModel({"value": 500, "unit": "mL", "reason": "r"}, {"value": 500, "unit": "mL", "reason": "r"})
+        Interpreter(syms, lambda *_: None, model=model).run(prog)
+        self.assertEqual(len(model.prompts), 2)
+        self.assertIn("weight 64 kg", model.prompts[0])
+        self.assertTrue(all("Asante" not in pr and "KBTH" not in pr for pr in model.prompts))
+
+    def test_news2_boundaries(self):
+        src = 'import "scores.pulse"\n' \
+              'let o = Observation(hour: 1, resp_rate: 25 breaths/min, spo2: 96 percent, systolic: 220 mmHg, ' \
+              'heart_rate: 131 bpm, temperature: 39.1 degC)\n' \
+              'print(news2_resp(o), news2_bp(o), news2_pulse(o), news2_temp(o), news2(o))\n'
+        path = os.path.join(EX, "sepsis", "_t.pulse")
+        out = []
+        run_source(src, out=out.append, path=path)
+        self.assertEqual(out, ["3 3 3 2 11"])
+
+
+class ContextConstraints(unittest.TestCase):
+    BASE = PATIENT + """
+agent A {
+    action dose(p: Deidentified<Patient>) -> mg {
+        return p.weight * 40 mg/kg because "40 mg/kg"
+    }
+    constraint per_kg(d: mg, p: Deidentified<Patient>) {
+        require d <= p.weight * 30 mg/kg else "over 30 mg/kg"
+    }
+}
+let pr = A().dose(p.deidentify())
+print(pr.status, pr.violations)
+"""
+
+    def test_constraint_sees_agent_input(self):
+        self.assertEqual(run(self.BASE), ["blocked [per_kg: over 30 mg/kg]"])
+
+    def test_unmatched_context_does_not_guard(self):
+        src = self.BASE.replace("constraint per_kg(d: mg, p: Deidentified<Patient>)",
+                                "constraint per_kg(d: mg, n: Text)")
+        self.assertIn("SafetyCage", [k for k, _ in errors(src)])
+
+    def test_context_cannot_be_raw_phi(self):
+        src = self.BASE.replace("constraint per_kg(d: mg, p: Deidentified<Patient>)",
+                                "constraint per_kg(d: mg, p: Patient)")
+        self.assertIn("PHILeak", [k for k, _ in errors(src)])
+
+    def test_breaths_unit(self):
+        self.assertEqual(run("let rr = 22 breaths/min\nprint(rr, rr.to(bpm) > 20 bpm)\n"), ["22 breaths/min true"])
 
 
 class Syntax(unittest.TestCase):

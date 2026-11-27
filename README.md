@@ -1,4 +1,4 @@
-# Pulse (v0.3 prototype)
+# Pulse (v0.4 prototype)
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
 
@@ -66,6 +66,8 @@ safety stop, such as a physiological limit or an unsigned proposal, exits with c
 | `Map<K, V>`, `while`, `break`, `continue` | Working |
 | `import "file.pulse"` | Working: shares declarations across files, with errors shown in the right file |
 | AI-backed agents: `consult(prompt, expect: mg)` | Working: asks Claude, gets a typed answer with a reason, which still has to pass constraints and sign-off. Prompts cannot contain PHI |
+| Context-aware constraints | A constraint can see the agent's inputs, e.g. cap fluids at 30 mL/kg of *this* patient's weight |
+| Flagship example: sepsis early warning | `examples/sepsis/`: NEWS2 + qSOFA scoring, trend alerts, an AI fluid-bolus agent in the safety cage |
 | Friendly errors | "did you mean" hints for names, fields, units and types; `pulse explain <ErrorKind>` |
 
 ## Language at a glance

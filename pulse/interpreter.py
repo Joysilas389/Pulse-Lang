@@ -273,7 +273,7 @@ class Interpreter:
             raise AssertionError(type(s))
 
     # ---- calls -------------------------------------------------------
-    def invoke(self, mi: MethodInfo, call: A.Call, env, self_val=None):
+    def invoke(self, mi: MethodInfo, call: A.Call, env, self_val=None, bound: dict | None = None):
         args = [self.eval(a, env) for a in call.args]
         kwargs = {k: self.eval(a, env) for k, a in call.kwargs.items()}
         frame = Env()
@@ -282,6 +282,8 @@ class Interpreter:
         for i, (pname, ptype) in enumerate(mi.params):
             v = args[i] if i < len(args) else kwargs[pname]
             frame.vars[pname] = self.coerce(v, ptype)
+        if bound is not None:
+            bound.update({pname: frame.vars[pname] for pname, _ in mi.params})
         try:
             self.exec_block(mi.decl.body, frame)
         except ReturnSignal as r:
@@ -289,13 +291,17 @@ class Interpreter:
         return None, None
 
     def call_agent(self, agent: AgentObj, mi: MethodInfo, call: A.Call, env) -> Proposal:
-        value, trace = self.invoke(mi, call, env, agent)
+        inputs: dict = {}
+        value, trace = self.invoke(mi, call, env, agent, bound=inputs)
         p = Proposal(value, trace, f"{agent.info.name}.{mi.name}")
         for c in agent.info.constraints:
-            if not self.resolver.assignable(c.type, mi.ret):
+            binding = self.resolver.constraint_binding(c, mi)
+            if binding is None:
                 continue
             frame = Env()
             frame.vars[c.param] = self.coerce(value, c.type)
+            for cname, aname in binding.items():
+                frame.vars[cname] = inputs[aname]
             saved, self.violations = self.violations, []
             try:
                 self.exec_block(c.decl.body, frame)

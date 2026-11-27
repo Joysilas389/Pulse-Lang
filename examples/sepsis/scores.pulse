@@ -1,0 +1,111 @@
+// Early-warning scores used by the sepsis monitor.
+//
+// NEWS2: Royal College of Physicians National Early Warning Score 2 (2017), SpO2 scale 1.
+// qSOFA: quick Sequential Organ Failure Assessment (Sepsis-3, 2016).
+//
+// Teaching example only: not validated for clinical use.
+
+type RespRate   = breaths/min
+type HeartRate  = bpm
+type SystolicBP = mmHg
+
+class Observation {
+    hour: Number
+    resp_rate: RespRate      limit 4 breaths/min .. 70 breaths/min
+    spo2: percent            limit 50 percent .. 100 percent
+    on_oxygen: Bool = false
+    systolic: SystolicBP     limit 40 mmHg .. 300 mmHg
+    heart_rate: HeartRate    limit 20 bpm .. 250 bpm
+    consciousness: Text = "A"            // A = alert; C, V, P, U = new confusion or worse
+    temperature: degC        limit 30 degC .. 44 degC
+}
+
+class Patient {
+    confidential name: Text
+    confidential hospital_number: Text
+    age: Number
+    bed: Number
+    weight: kg               limit 0.3 kg .. 400 kg
+    lactate: mmol/L
+    observations: List<Observation>
+}
+
+// ---- NEWS2: one score per parameter ---------------------------------------
+action news2_resp(o: Observation) -> Number {
+    if o.resp_rate <= 8 breaths/min { return 3 }
+    if o.resp_rate <= 11 breaths/min { return 1 }
+    if o.resp_rate <= 20 breaths/min { return 0 }
+    if o.resp_rate <= 24 breaths/min { return 2 }
+    return 3
+}
+
+action news2_spo2(o: Observation) -> Number {
+    if o.spo2 <= 91 percent { return 3 }
+    if o.spo2 <= 93 percent { return 2 }
+    if o.spo2 <= 95 percent { return 1 }
+    return 0
+}
+
+action news2_oxygen(o: Observation) -> Number {
+    if o.on_oxygen { return 2 }
+    return 0
+}
+
+action news2_bp(o: Observation) -> Number {
+    if o.systolic <= 90 mmHg { return 3 }
+    if o.systolic <= 100 mmHg { return 2 }
+    if o.systolic <= 110 mmHg { return 1 }
+    if o.systolic <= 219 mmHg { return 0 }
+    return 3
+}
+
+action news2_pulse(o: Observation) -> Number {
+    if o.heart_rate <= 40 bpm { return 3 }
+    if o.heart_rate <= 50 bpm { return 1 }
+    if o.heart_rate <= 90 bpm { return 0 }
+    if o.heart_rate <= 110 bpm { return 1 }
+    if o.heart_rate <= 130 bpm { return 2 }
+    return 3
+}
+
+action news2_consciousness(o: Observation) -> Number {
+    if o.consciousness == "A" { return 0 }
+    return 3
+}
+
+action news2_temp(o: Observation) -> Number {
+    if o.temperature <= 35 degC { return 3 }
+    if o.temperature <= 36 degC { return 1 }
+    if o.temperature <= 38 degC { return 0 }
+    if o.temperature <= 39 degC { return 1 }
+    return 2
+}
+
+action news2(o: Observation) -> Number {
+    return news2_resp(o) + news2_spo2(o) + news2_oxygen(o) + news2_bp(o)
+         + news2_pulse(o) + news2_consciousness(o) + news2_temp(o)
+}
+
+// A score of 3 in any single parameter needs an urgent ward-based review.
+action has_red_score(o: Observation) -> Bool {
+    let parts = [news2_resp(o), news2_spo2(o), news2_bp(o), news2_pulse(o),
+                 news2_consciousness(o), news2_temp(o)]
+    return parts.contains(3)
+}
+
+action news2_band(o: Observation) -> Text {
+    let score = news2(o)
+    if score >= 7 { return "HIGH" }
+    if score >= 5 { return "MEDIUM" }
+    if has_red_score(o) { return "LOW-MEDIUM" }
+    return "LOW"
+}
+
+// ---- qSOFA ------------------------------------------------------------------
+action qsofa(o: Observation) -> Number {
+    let score = 0
+    if o.resp_rate >= 22 breaths/min { score = score + 1 }
+    if o.systolic <= 100 mmHg { score = score + 1 }
+    if o.consciousness != "A" { score = score + 1 }
+    return score
+}

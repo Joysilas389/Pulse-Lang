@@ -152,9 +152,10 @@ class Parser:
                 c = self.next()
                 cname = self.ident("constraint name").value
                 ps = self.params()
-                if len(ps) != 1:
-                    raise PulseError("SyntaxError", "a constraint takes exactly one parameter", c.line, c.col)
-                constraints.append(A.ConstraintDecl(c.line, c.col, cname, ps[0], self.block()))
+                if not ps:
+                    raise PulseError("SyntaxError", "a constraint needs a parameter for the proposed value",
+                                     c.line, c.col, "e.g. constraint ceiling(dose: mg) { ... }")
+                constraints.append(A.ConstraintDecl(c.line, c.col, cname, ps[0], self.block(), ps[1:]))
             elif self.at_kw("action"):
                 methods.append(self.action_decl())
             else:

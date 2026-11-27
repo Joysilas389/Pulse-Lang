@@ -82,6 +82,7 @@ class ConstraintDecl(Node):
     name: str
     param: Param
     body: list
+    context: list = field(default_factory=list)   # extra params, bound from the agent action's inputs
 
 
 @dataclass
