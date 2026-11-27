@@ -17,6 +17,8 @@ from . import ast as A
 from .checker import AgentInfo, Checker, ClassInfo, MethodInfo, Symbols
 from .errors import PulseError
 from .types import NumT, T
+from .model import AnthropicProvider, Expect, ModelError, to_pulse_value
+from .types import BoolT, TextT
 from .units import Quantity, combine, dims_of
 
 
@@ -25,6 +27,13 @@ class Instance:
     cls: ClassInfo
     fields: dict
     deid: bool = False
+
+
+@dataclass
+class ModelAnswer:
+    value: object
+    reason: str
+    model: str
 
 
 @dataclass
@@ -111,12 +120,15 @@ def fmt(v) -> str:
         return s + ")"
     if isinstance(v, AgentObj):
         return f"<agent {v.info.name}>"
+    if isinstance(v, ModelAnswer):
+        return f"ModelAnswer({fmt(v.value)}, reason: \"{v.reason}\")"
     return str(v)
 
 
 class Interpreter:
-    def __init__(self, syms: Symbols, out=print):
+    def __init__(self, syms: Symbols, out=print, model=None):
         self.syms = syms
+        self.model = model          # provider for consult(); created on first use
         self.out = out
         self.resolver = Checker()
         self.resolver.syms = syms
@@ -464,6 +476,8 @@ class Interpreter:
             obj = self.eval(e.obj, env)
             if isinstance(obj, Instance):
                 return obj.fields[e.name]
+            if isinstance(obj, ModelAnswer):
+                return obj.value if e.name == "value" else obj.reason
             if isinstance(obj, Proposal):
                 return {"value": obj.value, "trace": obj.trace, "status": obj.status,
                         "approved": obj.approved, "violations": list(obj.violations)}[e.name]
@@ -484,7 +498,30 @@ class Interpreter:
             return lst[int(i)]
         if isinstance(e, A.Call):
             return self.eval_call(e, env)
+        if isinstance(e, A.Consult):
+            return self.consult(e, env)
         raise AssertionError(type(e))
+
+    def consult(self, e: A.Consult, env) -> ModelAnswer:
+        prompt = self.eval(e.prompt, env)
+        t = self.resolver.resolve(e.expect)
+        if isinstance(t, NumT):
+            expect = Expect("quantity", dict(t.units)) if t.units else Expect("number")
+        elif isinstance(t, TextT):
+            expect = Expect("text")
+        else:
+            expect = Expect("bool")
+        try:
+            if self.model is None:
+                self.model = AnthropicProvider()
+            raw = self.model.ask(prompt, expect)
+            value, reason = to_pulse_value(raw, expect)
+        except ModelError as err:
+            self.fail(e, "ModelError", str(err))
+        name = self.model.name()
+        self.record("consult", {"model": name, "prompt": prompt, "answer": fmt(value),
+                                "reason": reason, "line": e.line})
+        return ModelAnswer(value, reason, name)
 
     def binary(self, e: A.Binary, env):
         op = e.op

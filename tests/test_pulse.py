@@ -334,6 +334,95 @@ class FriendlyErrors(unittest.TestCase):
         self.assertIn("4000 mg", buf.getvalue())
 
 
+class FakeModel:
+    """Test double for consult(): returns canned answers and records prompts."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.prompts = []
+
+    def name(self):
+        return "fake"
+
+    def ask(self, prompt, expect):
+        self.prompts.append(prompt)
+        return self.answers.pop(0)
+
+
+AGENT = PATIENT + """
+agent A {
+    action dose(p: Deidentified<Patient>) -> mg {
+        let a = consult("Dose for weight {p.weight}?", expect: mg)
+        return a.value because a.reason
+    }
+    constraint ceiling(d: mg) { require d <= 2 g else "too high" }
+}
+let pr = A().dose(p.deidentify())
+print(pr.value, pr.status, pr.trace)
+"""
+
+
+class Consult(unittest.TestCase):
+    def run_with(self, src, model):
+        from pulse.interpreter import Interpreter
+        prog, syms, _ = compile_source(src)
+        out = []
+        Interpreter(syms, out.append, model=model).run(prog)
+        return out
+
+    def test_answer_flows_through_cage(self):
+        model = FakeModel({"value": 1.05, "unit": "g", "reason": "15 mg/kg"})
+        self.assertEqual(self.run_with(AGENT, model), ["1050 mg pending_signoff 15 mg/kg"])
+        self.assertEqual(model.prompts, ["Dose for weight 70 kg?"])
+
+    def test_constraint_blocks_model_answer(self):
+        model = FakeModel({"value": 5000, "unit": "mg", "reason": "big"})
+        self.assertEqual(self.run_with(AGENT, model), ["5000 mg blocked big"])
+
+    def test_wrong_unit_from_model_is_refused(self):
+        model = FakeModel({"value": 5, "unit": "mL", "reason": "oops"})
+        with self.assertRaises(PulseError) as cm:
+            self.run_with(AGENT, model)
+        self.assertEqual(cm.exception.diag.kind, "ModelError")
+
+    def test_answer_without_reason_is_refused(self):
+        model = FakeModel({"value": 500, "unit": "mg", "reason": ""})
+        with self.assertRaises(PulseError) as cm:
+            self.run_with(AGENT, model)
+        self.assertEqual(cm.exception.diag.kind, "ModelError")
+
+    def test_phi_in_prompt(self):
+        src = AGENT.replace("Dose for weight {p.weight}?", "Dose for {x}?").replace(
+            "action dose(p: Deidentified<Patient>)", "action dose(p: Deidentified<Patient>, x: Text)").replace(
+            "A().dose(p.deidentify())", "A().dose(p.deidentify(), p.name)")
+        self.assertEqual([k for k, _ in errors(src)], ["PHILeak"])
+
+    def test_consult_outside_agent(self):
+        self.assertEqual(errors('let a = consult("dose?", expect: mg)\n'), [("SafetyCage", 1)])
+
+    def test_consult_bad_expect(self):
+        self.assertIn("TypeError", [k for k, _ in errors(AGENT.replace("expect: mg)", "expect: Patient)"))])
+
+    def test_schema_restricts_units_to_dimension(self):
+        from pulse.model import Expect
+        schema = Expect("quantity", {"mg": 1}).schema()
+        self.assertEqual(schema["properties"]["unit"]["enum"], ["kg", "g", "mg", "mcg", "ng"])
+        self.assertFalse(schema["additionalProperties"])
+
+    def test_ai_example_with_mock(self):
+        from pulse.model import ScriptedProvider
+        path = os.path.join(EX, "ai", "05_ai_dosing.pulse")
+        out = self.run_with(read("ai", "05_ai_dosing.pulse"),
+                            ScriptedProvider(os.path.join(EX, "ai", "05_answers.json")))
+        self.assertIn("ADMINISTERED 1750 mg (signed off by Dr. Owusu)", out)
+        self.assertFalse(any("Mensah" in o for o in out))
+        del path
+
+    def test_ai_errors_example(self):
+        kinds = sorted(k for k, _ in errors(read("errors", "ai_errors.pulse")))
+        self.assertEqual(kinds, ["PHILeak", "SafetyCage"])
+
+
 class Syntax(unittest.TestCase):
     def test_syntax_error_has_position(self):
         errs = errors("let x = (1 + \n")

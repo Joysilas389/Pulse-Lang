@@ -1,6 +1,6 @@
 # The Pulse Language Specification
 
-**Version 0.2 (draft).** This document defines what a valid Pulse program is and what it
+**Version 0.3 (draft).** This document defines what a valid Pulse program is and what it
 means. When the implementation and this document disagree, that is a bug in one of them.
 
 Pulse runs a program in two phases:
@@ -211,6 +211,28 @@ signoff(proposal, by: "Dr. Owusu")
 administer(proposal)
 ```
 
+### 8.1 Consulting an AI model
+
+Inside an agent action, `consult(prompt, expect: T)` asks an AI model a question.
+
+```pulse
+let answer = consult("Suggest a loading dose for an adult weighing {p.weight}.", expect: mg)
+return answer.value because answer.reason
+```
+
+* `T` is a unit type, `Number`, `Text` or `Bool`. The result has `.value: T` and `.reason: Text`.
+* The model must answer in a unit of the same dimension as `T`. The answer is converted to `T`.
+  An answer that is missing, in the wrong dimension, or has no reason stops with `ModelError`.
+* `consult` is allowed **only inside agent actions**, so every model answer passes through the
+  agent's constraints and clinician sign-off (`SafetyCage` otherwise).
+* The prompt must not carry PHI (`PHILeak`): data sent to a model leaves the program.
+* Every call is recorded in the audit log: model, prompt, answer and reason.
+* By default the model is Claude Opus 5.5 through the Anthropic API (`ANTHROPIC_API_KEY`,
+  optional `PULSE_MODEL` and `PULSE_EFFORT`). `pulse run --mock answers.json` answers from a
+  JSON list instead, for offline use and tests.
+
+### 8.2 Rules
+
 Verification rules:
 
 1. An agent action must declare a return type `T`. Calling it returns `Proposal<T>`.
@@ -285,10 +307,11 @@ Verification errors stop the program before it runs. Runtime errors stop it wher
 | `Explainability` | agent output without `because` |
 | `LimitError` | literal value outside a field's `limit` |
 | `ImportError` | missing file, or statements in an imported file |
+| runtime: `ModelError` | a `consult()` call failed or returned an unusable answer |
 | runtime: `PhysiologicalLimit`, `SafetyViolation`, `SafetyCage`, `KeyError`, `IndexError`, `ArithmeticError`, `LoopLimit` | |
 
 ## 12. Not yet specified
 
 Reserved for later versions: native compilation, `@realtime` timing bounds, memory regions,
-capability tokens, `VitalStream` streaming types, model-backed agents, multi-agent
+capability tokens, `VitalStream` streaming types, multi-agent
 consultation, FHIR serialization, and signed packages.

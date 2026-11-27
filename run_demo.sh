@@ -7,3 +7,7 @@ for f in examples/*.pulse examples/errors/*.pulse examples/runtime/*.pulse; do
   PYTHONPATH=. python3 -m pulse run "$f" 2>&1
   echo "(exit code $?)"
 done
+echo "================================================================"
+echo "\$ pulse run --mock examples/ai/05_answers.json examples/ai/05_ai_dosing.pulse"
+PYTHONPATH=. python3 -m pulse run --mock examples/ai/05_answers.json examples/ai/05_ai_dosing.pulse 2>&1
+echo "(exit code $?)"

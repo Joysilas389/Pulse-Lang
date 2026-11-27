@@ -1,0 +1,43 @@
+// An AI-backed dosing agent. The model suggests; Pulse checks; a clinician decides.
+//
+// Real model:  export ANTHROPIC_API_KEY=sk-ant-...   (and: pip install anthropic)
+//              pulse run examples/ai/05_ai_dosing.pulse
+// Offline:     pulse run --mock examples/ai/05_answers.json examples/ai/05_ai_dosing.pulse
+
+class Patient {
+    confidential name: Text
+    age: Number
+    weight: kg limit 0.3 kg .. 400 kg
+    egfr: mL/min
+}
+
+agent VancomycinAgent {
+    action loading_dose(p: Deidentified<Patient>) -> mg {
+        // Only de-identified data can go into the prompt; the verifier checks this.
+        let answer = consult(
+            "Suggest an intravenous vancomycin loading dose for an adult aged {p.age}, weighing {p.weight}, with eGFR {p.egfr}.",
+            expect: mg
+        )
+        return answer.value because answer.reason
+    }
+
+    // Deterministic rules the model cannot talk its way past.
+    constraint single_dose_ceiling(dose: mg) {
+        require dose <= 3 g else "above the 3 g single-dose ceiling"
+        require dose >= 500 mg else "below a therapeutic loading dose"
+    }
+}
+
+let ama = Patient(name: "Ama Mensah", age: 54, weight: 71 kg, egfr: 48 mL/min)
+let agent_answer = VancomycinAgent().loading_dose(ama.deidentify())
+print(agent_answer)
+
+if agent_answer.status == "pending_signoff" {
+    signoff(agent_answer, by: "Dr. Owusu")
+    administer(agent_answer)
+} else {
+    print("Blocked by the safety cage: {agent_answer.violations}")
+}
+
+print("Audit trail:")
+audit_log()

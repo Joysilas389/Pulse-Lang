@@ -45,7 +45,7 @@ def _read(path: str) -> str | None:
         return None
 
 
-def cmd_run(path: str, check_only: bool) -> int:
+def cmd_run(path: str, check_only: bool, mock: str | None = None) -> int:
     src = _read(path)
     if src is None:
         return 1
@@ -65,8 +65,16 @@ def cmd_run(path: str, check_only: bool) -> int:
     if check_only:
         print(f"{path}: verified OK (units, PHI flow, safety cage)")
         return 0
+    model = None
+    if mock:
+        from .model import ModelError, ScriptedProvider
+        try:
+            model = ScriptedProvider(mock)
+        except ModelError as e:
+            print(f"pulse: {e}", file=sys.stderr)
+            return 1
     try:
-        Interpreter(syms).run(prog)
+        Interpreter(syms, model=model).run(prog)
     except PulseError as e:
         sys.stdout.flush()
         print(e.diag.render(src, path, sources).replace(" error ", " runtime error ", 1), file=sys.stderr)
@@ -124,6 +132,10 @@ e.g. heart_rate: bpm limit 20 bpm .. 250 bpm, given 400 bpm.""",
 stops rather than store an impossible clinical value (often a sensor glitch).""",
     "SafetyViolation": """A 'require' rule failed while running. 'require cond else "reason"'
 stops the program when cond is false.""",
+    "ModelError": """A consult() call to the AI model failed: no internet, no API key
+(set ANTHROPIC_API_KEY), the 'anthropic' package isn't installed (pip install anthropic),
+or the model's answer was unusable, e.g. a dose in mL when mg was expected.
+To practise without a key, run:  pulse run --mock answers.json file.pulse""",
     "ImportError": """An 'import "file.pulse"' failed: the file wasn't found, or it contains
 statements. Imported files may only hold declarations (class, agent, action, type).""",
     "KeyError": """A map was read with a key it doesn't have. Check first with map.has(key),
@@ -149,6 +161,8 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="command", required=True, metavar="command")
     p_run = sub.add_parser("run", help="verify a .pulse file, then run it")
     p_run.add_argument("file")
+    p_run.add_argument("--mock", metavar="ANSWERS.json",
+                       help="answer consult() calls from a JSON file instead of calling a real AI model")
     p_check = sub.add_parser("check", help="verify a .pulse file without running it")
     p_check.add_argument("file")
     p_new = sub.add_parser("new", help="create a new project folder with a starter program")
@@ -158,7 +172,7 @@ def main(argv=None) -> int:
     sub.add_parser("version", help="print the Pulse version")
     ns = ap.parse_args(argv)
     if ns.command == "run":
-        return cmd_run(ns.file, False)
+        return cmd_run(ns.file, False, ns.mock)
     if ns.command == "check":
         return cmd_run(ns.file, True)
     if ns.command == "new":

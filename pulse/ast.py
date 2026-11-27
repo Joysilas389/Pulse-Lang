@@ -240,3 +240,9 @@ class Continue(Node):
 @dataclass
 class FileImport(Node):
     path: str
+
+
+@dataclass
+class Consult(Node):
+    prompt: Any
+    expect: TypeRef

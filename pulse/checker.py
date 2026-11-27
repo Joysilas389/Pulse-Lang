@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from . import ast as A
 from .errors import Diagnostic, did_you_mean
-from .types import (ANY, BOOL, NONE, NUMBER, TEXT, AgentT, AnyT, BoolT, ClassRefT, FuncT,
+from .types import (AnswerT, ANY, BOOL, NONE, NUMBER, TEXT, AgentT, AnyT, BoolT, ClassRefT, FuncT,
                     InstT, ListT, MapT, NoneT, NumT, ProposalT, T, TextT)
 from .units import UNITS, Quantity, combine, dims_of, dim_name, format_units
 
@@ -25,7 +25,7 @@ KNOWN_MODULES = {"security.privacy", "anatomy.oncology", "anatomy.cardiology",
 
 CONSTANTS = {"HIPAA_SAFE_HARBOR": TEXT, "GDPR": TEXT}
 
-BUILTINS = {"print", "text", "pseudonymize", "signoff", "administer", "round", "min", "max",
+BUILTINS = {"consult", "print", "text", "pseudonymize", "signoff", "administer", "round", "min", "max",
             "abs", "audit_log", "verify_audit"}
 
 
@@ -674,6 +674,26 @@ class Checker:
                 self.mismatch(v, vt0, vt, "map value")
         return MapT(kt0, vt0), taint
 
+    def e_Consult(self, e: A.Consult):
+        pt, ptaint = self.expr(e.prompt)
+        expect = self.resolve(e.expect)
+        if not isinstance(pt, (TextT, AnyT)):
+            self.err(e.prompt, "TypeError", f"consult() prompt must be Text, got {pt}")
+        if ptaint:
+            self.err(e.prompt, "PHILeak", "confidential data would be sent to an external AI model",
+                     "only de-identified data may appear in a consult() prompt")
+        if not self.ctx.in_agent:
+            self.err(e, "SafetyCage", "consult() can only be used inside an agent action",
+                     "model answers must pass through the agent's constraints and clinician sign-off")
+        if isinstance(expect, NumT) and expect.tag:
+            expect = NumT(expect.dims, expect.units)
+        if not (isinstance(expect, (NumT, TextT, BoolT, AnyT))):
+            self.err(e.expect, "TypeError", f"consult() can expect a unit, Number, Text or Bool, not {expect}")
+            expect = ANY
+        if isinstance(expect, NumT) and expect.dims and not expect.units:
+            expect = ANY
+        return AnswerT(expect), False
+
     def e_Unary(self, e: A.Unary):
         t, taint = self.expr(e.expr)
         if e.op == "not":
@@ -777,6 +797,9 @@ class Checker:
             self.err(e, "NameError", f"{t} has no field '{e.name}'",
                      did_you_mean(e.name, list(ci.fields) + list(ci.methods)))
             return ANY, taint
+        if isinstance(t, AnswerT):
+            if e.name in ("value", "reason"):
+                return (t.inner if e.name == "value" else TEXT), False
         if isinstance(t, ProposalT):
             fields = {"value": t.inner, "trace": TEXT, "status": TEXT, "approved": BOOL,
                       "violations": ListT(TEXT)}
@@ -1079,6 +1102,9 @@ class Checker:
                 if not (isinstance(t0, NumT) and isinstance(t, NumT)) or t0.dims != t.dims:
                     self.err(a, "UnitError", f"{name}() of {t0} and {t}: units must have the same dimension")
             return t0, taint
+        if name == "consult":
+            self.err(e, "SyntaxError", "write consult(\"prompt\", expect: <type>)")
+            return ANY, False
         if name == "audit_log":
             return NONE, False
         if name == "verify_audit":

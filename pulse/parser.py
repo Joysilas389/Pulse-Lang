@@ -413,6 +413,8 @@ class Parser:
         if self.at_kw("self"):
             self.next()
             return A.SelfRef(t.line, t.col)
+        if t.kind == "IDENT" and t.value == "consult" and self.peek().kind == "SYMBOL" and self.peek().value == "(":
+            return self.consult()
         if t.kind == "IDENT":
             self.next()
             return A.Name(t.line, t.col, t.value)
@@ -433,6 +435,22 @@ class Parser:
         got = "end of file" if t.kind == "EOF" else repr(t.value)
         raise PulseError("SyntaxError", f"expected an expression, found {got}", t.line, t.col)
 
+
+    def consult(self) -> A.Consult:
+        """consult(<prompt>, expect: <type>)"""
+        t = self.next()
+        self.sym("(")
+        prompt = self.expression()
+        self.sym(",")
+        k = self.tok
+        if not (k.kind == "IDENT" and k.value == "expect"):
+            raise PulseError("SyntaxError", "consult() needs 'expect: <type>' after the prompt", k.line, k.col,
+                             'e.g. consult("Suggest a dose for {p.weight}", expect: mg)')
+        self.next()
+        self.sym(":")
+        expect = self.type_ref()
+        self.sym(")")
+        return A.Consult(t.line, t.col, prompt, expect)
 
     def interpolation(self, t: Token) -> A.Interp:
         parts = []

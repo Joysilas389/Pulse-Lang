@@ -117,3 +117,12 @@ class MapT(T):
 
     def __str__(self) -> str:
         return f"Map<{self.key}, {self.value}>"
+
+
+@dataclass(eq=False)
+class AnswerT(T):
+    """Result of consult(): .value (the expected type) and .reason (Text)."""
+    inner: T
+
+    def __str__(self) -> str:
+        return f"ModelAnswer<{self.inner}>"

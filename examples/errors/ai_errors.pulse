@@ -1,0 +1,17 @@
+// Mistakes the verifier catches when using an AI model.
+class Patient {
+    confidential name: Text
+    weight: kg
+}
+
+agent LeakyAgent {
+    action dose(p: Deidentified<Patient>, full_name: Text) -> mg {
+        let a = consult("Dose for {full_name}, {p.weight}?", expect: mg)
+        return a.value because a.reason
+    }
+    constraint ceiling(d: mg) { require d <= 2 g else "too high" }
+}
+
+let p = Patient(name: "Ama", weight: 70 kg)
+let r = LeakyAgent().dose(p.deidentify(), p.name)                    // PHI into an agent
+let direct = consult("What dose for 70 kg?", expect: mg)             // model used outside the safety cage

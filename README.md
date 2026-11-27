@@ -1,4 +1,4 @@
-# Pulse (v0.2 prototype)
+# Pulse (v0.3 prototype)
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
 
@@ -18,6 +18,20 @@ sh install.sh            # adds a `pulse` command (Termux: $PREFIX/bin, else ~/.
 ```
 
 Or with pip: `pip install .`
+
+### Using a real AI model (optional)
+
+`consult()` calls Claude through the Anthropic SDK. Everything else works without it.
+
+```sh
+pip install anthropic
+export ANTHROPIC_API_KEY=sk-ant-...      # from console.anthropic.com
+pulse run examples/ai/05_ai_dosing.pulse
+```
+
+To practise without a key or internet: `pulse run --mock examples/ai/05_answers.json examples/ai/05_ai_dosing.pulse`.
+Settings: `PULSE_MODEL` (default `claude-opus-5-5`), `PULSE_EFFORT` (default `medium`).
+If a safety classifier declines a request, the API retries it on a fallback model automatically.
 
 ## Use
 
@@ -51,6 +65,7 @@ safety stop, such as a physiological limit or an unsigned proposal, exits with c
 | String interpolation `"Dose: {dose}"` | Working; PHI taint flows through it |
 | `Map<K, V>`, `while`, `break`, `continue` | Working |
 | `import "file.pulse"` | Working: shares declarations across files, with errors shown in the right file |
+| AI-backed agents: `consult(prompt, expect: mg)` | Working: asks Claude, gets a typed answer with a reason, which still has to pass constraints and sign-off. Prompts cannot contain PHI |
 | Friendly errors | "did you mean" hints for names, fields, units and types; `pulse explain <ErrorKind>` |
 
 ## Language at a glance
@@ -93,8 +108,7 @@ memory, PulseHub signed packages (`import` is accepted and ignored), zero-knowle
 proofs, SGX/TrustZone enclaves, k-anonymity and differential privacy, capability
 tokens (`ClinicianToken`), GPU offload and molecular types, the anatomy library,
 the multi-agent consultation bus, `VitalStream` forecasting, FHIR/DICOM export,
-`@realtime` timing proofs, and the Pulse Studio IDE/LSP. Agents here run
-deterministic Pulse code; there is no LLM binding yet.
+`@realtime` timing proofs, and the Pulse Studio IDE/LSP.
 
 ## Known limits of the checker
 
@@ -117,6 +131,7 @@ pulse/units.py        unit table, dimensional algebra, Quantity
 pulse/types.py        static types
 pulse/checker.py      verification engine (units, PHI taint, safety cage, types)
 pulse/interpreter.py  runtime (conversion, limits, constraints, sign-off, audit chain)
+pulse/model.py        AI model providers for consult() (Anthropic SDK, offline mock)
 examples/             passing programs, lib/ (imported), errors/ (rejected), runtime/ (safety stops)
 docs/SPEC.md          language specification
 tests/test_pulse.py   unit + end-to-end tests
