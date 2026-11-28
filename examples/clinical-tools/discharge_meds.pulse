@@ -1,0 +1,25 @@
+// Discharge medicines: reconcile with the medicines taken at home, check interactions and
+// high-alert medicines, then work out times and quantities to dispense.
+//
+//   pulse run discharge_meds.pulse
+//
+// Built on the meds library (which uses ehr's MedicationOrder). Teaching example only.
+
+import meds;
+
+List<Text> at_home = ["metformin", "amlodipine", "warfarin"];
+List<Text> on_discharge = ["metformin", "warfarin", "metronidazole", "insulin"];
+
+echo "started: " + started(at_home, on_discharge).join(", ");
+echo "stopped (document why): " + stopped(at_home, on_discharge).join(", ");
+foreach (interactions_in(on_discharge) as $i) {
+    echo "INTERACTION " + i.describe();
+}
+foreach ($on_discharge as $d) {
+    if (is_high_alert(d)) { echo "high-alert: {d} needs a second check"; }
+}
+
+MedicationOrder flagyl = MedicationOrder(patient: "rec-207", drug: "metronidazole", dose: 400 mg, route: "oral",
+                                         every: 8 hours, start: date("2026-03-01"), days: 7);
+echo "metronidazole at " + dose_times("TDS", 6).join(", ") + " until {order_last_day(flagyl)}";
+echo "dispense {tablets_to_dispense(flagyl, 400 mg)} tablets of 400 mg";

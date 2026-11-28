@@ -29,9 +29,9 @@ LIST_METHODS = [
     ("length", None, "Number"), ("contains", "x", "Bool"), ("append", "x", "None"), ("is_empty", "", "Bool"),
     ("first", "", "E"), ("last", "", "E"), ("index_of", "x", "Number"), ("remove_at", "index", "None"),
     ("insert", "index, x", "None"), ("sort", "", "None"), ("reverse", "", "None"), ("clear", "", "None"),
-    ("slice", "start, end", "L"), ("join", "separator", "Text"), ("filter", "x => test", "L"),
-    ("map", "x => value", "List"), ("any", "x => test", "Bool"), ("all", "x => test", "Bool"),
-    ("count", "x => test", "Number"), ("sort_by", "x => key", "None"),
+    ("slice", "start, end", "L"), ("join", "separator", "Text"), ("filter", "x -> test", "L"),
+    ("map", "x -> value", "List"), ("any", "x -> test", "Bool"), ("all", "x -> test", "Bool"),
+    ("count", "x -> test", "Number"), ("sort_by", "x -> key", "None"),
 ]
 MAP_METHODS = [
     ("length", None, "Number"), ("has", "key", "Bool"), ("get", "key, default", "V"), ("put", "key, value", "None"),

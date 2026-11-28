@@ -1,0 +1,46 @@
+import "oncology.pulse";
+
+test "performance status" {
+    assert ecog_meaning(0) == "fully active";
+    assert karnofsky_to_ecog(80) == 1;
+    assert karnofsky_to_ecog(40) == 3;
+    assert fit_for_chemotherapy(2);
+    assert !fit_for_chemotherapy(3);
+}
+
+test "TNM" {
+    TNM a = parse_tnm("pT2N1M0");
+    assert a.prefix == "p";
+    assert a.t == "2";
+    assert a.node_positive();
+    assert !a.metastatic();
+    TNM b = parse_tnm("ycT3 N2a M1b");
+    assert b.text() == "ycT3 N2a M1b";
+    assert b.metastatic();
+    assert parse_tnm("Tis N0 M0").t == "is";
+    assert throws "Thrown" { parse_tnm("stage 2"); }
+}
+
+test "dosing" {
+    // Cockcroft-Gault 77.8 mL/min for a 60-year-old man, 70 kg, creatinine 1.0 mg/dL
+    assert round(carboplatin_dose(5, 60, 70 kg, 1.0 mg/dL, false)) == 514 mg;
+    // a young patient with a low creatinine: the GFR is capped at 125
+    assert carboplatin_dose(5, 25, 80 kg, 0.6 mg/dL, false) == 750 mg;
+    assert capped_bsa(190 cm, 110 kg, 2 m^2) == 2 m^2;
+    assert reduced_dose(500 mg, 20 percent) == 400 mg;
+    assert band_dose(1030 mg, [900 mg, 1000 mg, 1100 mg]) == 1000 mg;
+    assert band_dose(1250 mg, [900 mg, 1000 mg, 1100 mg]) == 1250 mg;
+    assert anthracycline_check(380 mg/m^2, 450 mg/m^2) == "near limit";
+    List<Date> c = cycle_dates(date("2026-01-05"), 21 days, 3);
+    assert c == [date("2026-01-05"), date("2026-01-26"), date("2026-02-16")];
+}
+
+test "response and complications" {
+    assert recist_response(100 mm, 60 mm, 0 mm, false) == "CR";
+    assert recist_response(100 mm, 100 mm, 65 mm, false) == "PR";
+    assert recist_response(100 mm, 60 mm, 75 mm, false) == "PD";
+    assert recist_response(100 mm, 90 mm, 95 mm, false) == "SD";
+    assert recist_response(100 mm, 90 mm, 80 mm, true) == "PD";
+    assert febrile_neutropenia(38.4 degC, 1.2, 30 percent);
+    assert !febrile_neutropenia(37.6 degC, 1.2, 30 percent);
+}

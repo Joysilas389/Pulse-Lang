@@ -92,6 +92,27 @@ class ClinicalNote {
     confidential String text;
 }
 
+// A vaccine dose given (or refused).
+class Immunization {
+    String patient;
+    String vaccine;
+    int dose_number = 1;
+    Date given;
+    String batch = "";
+    String given_by = "";
+    String status = "given";
+}
+
+// A procedure done for a patient, coded where possible.
+class Procedure {
+    String patient;
+    String name;
+    SNOMED code;
+    Date done;
+    String performed_by = "";
+    String outcome = "";
+}
+
 // Drug families for allergy checks: an allergy to penicillin also rules out amoxicillin.
 // A small teaching table, not a complete drug-allergy database.
 const Map<Text, Text> DRUG_FAMILY = {
@@ -125,4 +146,39 @@ function List<Problem> active_problems(List<Problem> problems) {
         }
     }
     return out;
+}
+
+// WHO standard infant schedule (doses by age in weeks). Countries add and move vaccines:
+// check your national immunization schedule.
+// "vaccine dose" -> age in weeks
+const Map<Text, Number> WHO_SCHEDULE = {
+    "BCG 1": 0, "HepB 1": 0, "OPV 1": 0,
+    "Penta 1": 6, "OPV 2": 6, "PCV 1": 6, "Rota 1": 6,
+    "Penta 2": 10, "OPV 3": 10, "PCV 2": 10, "Rota 2": 10,
+    "Penta 3": 14, "OPV 4": 14, "PCV 3": 14, "IPV 1": 14,
+    "MR 1": 39, "MR 2": 65
+};
+
+function bool was_given(List<Immunization> history, String vaccine, int dose_number) {
+    foreach ($history as $i) {
+        if (i.vaccine.lower() == vaccine.lower() && i.dose_number == dose_number && i.status == "given") {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Vaccine doses due (or overdue) on a date for a child born on `born`, given what was already given.
+function List<Text> vaccines_due(Date born, Date on, List<Immunization> history) {
+    Number weeks = (on - born) / 7 days;
+    List<Text> due = [];
+    foreach ($WHO_SCHEDULE as $key => $age) {
+        if (age <= weeks) {
+            List<Text> parts = key.split(" ");
+            if (!was_given(history, parts[0], number(parts[1]))) {
+                due.append(key);
+            }
+        }
+    }
+    return due;
 }

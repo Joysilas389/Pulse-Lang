@@ -77,7 +77,7 @@ The libraries available today:
 
 | Library | Gives you |
 | :--- | :--- |
-| `fluids` | Holliday-Segar maintenance fluids and dehydration deficits |
+| `fluids` | maintenance fluids, deficits, WHO dehydration plans A/B/C, Parkland burns fluids, fluid balance |
 | `gcs` | Glasgow Coma Scale totals and severity |
 | `bmi` | adult body mass index and WHO categories |
 | `renal` | eGFR (adults and children), creatinine clearance, CKD and AKI stages |
@@ -86,8 +86,20 @@ The libraries available today:
 | `dosing` | body surface area, doses by weight or surface, infusion and drip rates |
 | `labs` | reference ranges and flags, unit conversion, anion gap, corrected calcium |
 | `terminology` | ICD-11, ICD-10, LOINC and SNOMED CT helpers |
+| `growth` | WHO z-scores and percentiles, MUAC, SAM and MAM, where to treat SAM |
+| `maternal` | due date, gestational age, antenatal checks, pre-eclampsia, Bishop score, partograph, PPH |
+| `meds` | dose times, quantities to dispense, high-alert medicines, interactions, reconciliation |
+| `oncology` | ECOG, TNM, carboplatin dose, dose banding, RECIST, febrile neutropenia |
 
-More libraries for clinical care, clinical trials (CDISC, MedDRA, OpenClinica-style
+Libraries build on each other instead of repeating each other: `scores` uses `gcs`,
+`maternal` uses `vitals`, and `oncology` uses `renal`, `dosing` and `labs`. Installing a
+library installs what it uses, and importing it gives you those functions too. No two
+libraries declare the same name, so one program can import them all.
+
+`examples/clinical-tools/` has small working tools built on these libraries: a nutrition
+clinic, an antenatal visit, discharge medicines and a pre-chemotherapy check.
+
+More libraries for clinical trials (CDISC, MedDRA, OpenClinica-style
 eCRFs), bioinformatics and data standards (FHIR, OMOP) are being built next.
 
 For example, with `renal` and `labs` installed:

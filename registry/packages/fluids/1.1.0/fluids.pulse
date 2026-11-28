@@ -1,0 +1,129 @@
+/// Fluids: maintenance (Holliday-Segar), deficits, WHO dehydration assessment and treatment
+/// plans A, B and C, ORS after each loose stool, resuscitation boluses, Parkland burns
+/// fluids, urine output and fluid balance.
+///
+/// Maintenance for children by the Holliday-Segar method.
+/// Hourly "4-2-1" rule: 4 mL/kg/h for the first 10 kg, 2 mL/kg/h for the next 10 kg,
+/// 1 mL/kg/h for each kg above 20 kg. Daily: 100, 50 and 20 mL/kg/day.
+/// Always check local guidelines: many units cap maintenance at 100 mL/h or reduce it
+/// (for example to two thirds) in conditions with fluid retention.
+
+/// Hourly maintenance rate (4-2-1 rule).
+function mL/h maintenance_rate(kg weight) {
+    if (weight <= 0 kg) { throw "weight must be more than 0 kg"; }
+    if (weight <= 10 kg) { return weight * 4 mL/kg/h; }
+    if (weight <= 20 kg) { return 40 mL/h + (weight - 10 kg) * 2 mL/kg/h; }
+    return 60 mL/h + (weight - 20 kg) * 1 mL/kg/h;
+}
+
+/// Hourly rate, never above `cap` (100 mL/h unless you choose another cap).
+function mL/h maintenance_rate_capped(kg weight, mL/h cap = 100 mL/h) {
+    mL/h rate = maintenance_rate(weight);
+    return rate > cap ? cap : rate;
+}
+
+/// Daily maintenance volume (100-50-20 rule).
+function mL maintenance_daily(kg weight) {
+    if (weight <= 0 kg) { throw "weight must be more than 0 kg"; }
+    if (weight <= 10 kg) { return weight * 100 mL/kg; }
+    if (weight <= 20 kg) { return 1000 mL + (weight - 10 kg) * 50 mL/kg; }
+    return 1500 mL + (weight - 20 kg) * 20 mL/kg;
+}
+
+/// Fluid deficit from estimated dehydration: weight x dehydration x 1000 mL/kg
+/// (5 percent dehydration in a 10 kg child is 500 mL).
+function mL deficit(kg weight, percent dehydration) {
+    if (dehydration < 0 percent || dehydration > 15 percent) {
+        throw "dehydration estimate must be between 0 and 15 percent";
+    }
+    return weight * dehydration * 1000 mL/kg;
+}
+
+/// A plan of fluids: what to give, how much, and over how long.
+class FluidPlan {
+    plan: Text;
+    first_volume: mL;
+    first_over: h;
+    second_volume: mL;
+    second_over: h;
+    route: Text;
+
+    action total() -> mL { return self.first_volume + self.second_volume; }
+
+    action describe() -> Text {
+        Text s = "Plan {self.plan} ({self.route}): {self.first_volume} over {self.first_over}";
+        if (self.second_volume > 0 mL) { s = s + ", then {self.second_volume} over {self.second_over}"; }
+        return s;
+    }
+}
+
+/// WHO dehydration assessment for a child with diarrhoea: "severe", "some" or "none".
+/// Severe needs two of: lethargic or unconscious, sunken eyes, not able to drink or drinking poorly,
+/// skin pinch goes back very slowly. Some needs two of: restless or irritable, sunken eyes,
+/// drinks eagerly, skin pinch goes back slowly.
+function Text dehydration_level(bool lethargic, bool sunken_eyes, bool drinks_poorly, bool pinch_very_slow,
+                                bool restless, bool drinks_eagerly, bool pinch_slow) {
+    int severe = (lethargic ? 1 : 0) + (sunken_eyes ? 1 : 0) + (drinks_poorly ? 1 : 0) + (pinch_very_slow ? 1 : 0);
+    if (severe >= 2) { return "severe"; }
+    int some = (restless ? 1 : 0) + (sunken_eyes ? 1 : 0) + (drinks_eagerly ? 1 : 0) + (pinch_slow ? 1 : 0)
+               + (pinch_very_slow ? 1 : 0);
+    if (some >= 2) { return "some"; }
+    return "none";
+}
+
+/// The WHO treatment plan for a dehydration level: A (none: fluids and zinc at home),
+/// B (some: ORS 75 mL/kg over 4 h) or C (severe: IV Ringer's lactate 100 mL/kg;
+/// infants under 12 months 30 mL/kg in 1 hour then 70 mL/kg in 5 h, older children
+/// 30 mL/kg in 30 minutes then 70 mL/kg in 2.5 h).
+function FluidPlan dehydration_plan(Text level, kg weight, Number age_months) {
+    switch (level) {
+        case "none" -> return FluidPlan(plan: "A", first_volume: 0 mL, first_over: 0 h, second_volume: 0 mL,
+                                        second_over: 0 h, route: "ORS after each loose stool, zinc, keep feeding");
+        case "some" -> return FluidPlan(plan: "B", first_volume: weight * 75 mL/kg, first_over: 4 h,
+                                        second_volume: 0 mL, second_over: 0 h, route: "ORS by mouth");
+        case "severe" -> {
+            h first = age_months < 12 ? 1 h : 0.5 h;
+            h second = age_months < 12 ? 5 h : 2.5 h;
+            return FluidPlan(plan: "C", first_volume: weight * 30 mL/kg, first_over: first,
+                             second_volume: weight * 70 mL/kg, second_over: second, route: "IV Ringer's lactate");
+        }
+        default -> throw "level is none, some or severe";
+    }
+}
+
+/// ORS to give after each loose stool (WHO): 50-100 mL under 2 years, 100-200 mL from 2 to 10 years;
+/// older children and adults drink as much as they want. Returns the lower amount.
+function mL ors_after_stool(Number age_months) {
+    if (age_months < 24) { return 50 mL; }
+    if (age_months < 120) { return 100 mL; }
+    return 200 mL;
+}
+
+/// A resuscitation bolus: 10 or 20 mL/kg (10 mL/kg in trauma, heart disease, DKA or newborns).
+function mL bolus(kg weight, mL/kg per_kg) {
+    if (per_kg != 10 mL/kg && per_kg != 20 mL/kg) { throw "boluses are usually 10 or 20 mL/kg"; }
+    return weight * per_kg;
+}
+
+/// Parkland formula for burns over 15 percent (adults) or 10 percent (children) of body surface:
+/// 4 mL x kg x %TBSA in 24 h from the time of the burn, half in the first 8 h.
+function FluidPlan parkland(kg weight, percent tbsa) {
+    if (tbsa <= 0 percent || tbsa > 100 percent) { throw "burn area is 1 to 100 percent"; }
+    mL total = 4 mL/kg * weight * (tbsa / 1 percent);
+    return FluidPlan(plan: "Parkland", first_volume: total / 2, first_over: 8 h, second_volume: total / 2,
+                     second_over: 16 h, route: "IV Hartmann's or Ringer's lactate");
+}
+
+/// Urine output in mL/kg/h (aim for 0.5 or more in adults, 1 or more in children).
+function mL/kg/h urine_output_rate(mL volume, kg weight, h time) {
+    if (time <= 0 h || weight <= 0 kg) { throw "time and weight must be more than 0"; }
+    return volume / weight / time;
+}
+
+/// Fluid balance: everything in minus everything out.
+function mL fluid_balance(List<mL> inputs, List<mL> outputs) {
+    mL total = 0 mL;
+    for (mL v : inputs) { total = total + v; }
+    for (mL v : outputs) { total = total - v; }
+    return total;
+}

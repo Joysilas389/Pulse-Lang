@@ -1,0 +1,12 @@
+{
+ "name": "fluids",
+ "version": "1.1.0",
+ "description": "Fluids: Holliday-Segar maintenance, deficits, WHO dehydration assessment and plans A/B/C, ORS, resuscitation boluses, Parkland burns fluids, urine output, fluid balance",
+ "main": "fluids.pulse",
+ "files": [
+  "fluids.pulse",
+  "fluids_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {}
+}

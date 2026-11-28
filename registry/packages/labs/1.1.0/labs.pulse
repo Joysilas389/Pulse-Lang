@@ -1,0 +1,298 @@
+/// Laboratory results: unit conversion (conventional and SI), adult reference ranges,
+/// result flags (L, H, and LL / HH for critical values), and the common derived values
+/// (anion gap, corrected calcium and sodium, osmolality, LDL, HbA1c, ANC).
+/// Reference ranges differ between laboratories: prefer the range printed on the report,
+/// and use flag() with it. Creatinine conversion and eGFR are in the renal library. Check results against your local guidelines.
+
+/// A result with its reference range and flag, ready to show or store.
+class LabFlag {
+    analyte: Text;
+    value: Number;
+    unit: Text;
+    low: Number;
+    high: Number;
+    flag: Text;
+
+    action describe() -> Text {
+        Text mark = self.flag == "N" ? "" : " " + self.flag;
+        return "{self.analyte} {self.value} {self.unit} ({self.low}-{self.high}){mark}";
+    }
+}
+
+// ---- flags -------------------------------------------------------------------------
+
+/// "L" below the range, "H" above it, "N" inside it (the limits count as normal).
+function Text flag(Number value, Number low, Number high) {
+    if (low > high) { throw "the low limit is above the high limit"; }
+    if (value < low) { return "L"; }
+    if (value > high) { return "H"; }
+    return "N";
+}
+
+/// Like flag(), with critical limits: "LL" at or below critical_low, "HH" at or above critical_high.
+function Text flag_critical(Number value, Number low, Number high, Number critical_low, Number critical_high) {
+    if (value <= critical_low) { return "LL"; }
+    if (value >= critical_high) { return "HH"; }
+    return flag(value, low, high);
+}
+
+/// Words for a flag.
+function Text flag_meaning(Text f) {
+    switch (f) {
+        case "N" -> return "within the reference range";
+        case "L" -> return "low";
+        case "H" -> return "high";
+        case "LL" -> return "critically low: act now";
+        case "HH" -> return "critically high: act now";
+        default -> throw "unknown flag: " + f;
+    }
+}
+
+/// True for a flag that needs urgent action.
+function bool is_critical(Text f) {
+    return f == "LL" || f == "HH";
+}
+
+/// A LabFlag for any result and range.
+function LabFlag lab_flag(Text analyte, Number value, Text unit, Number low, Number high) {
+    return LabFlag(analyte: analyte, value: value, unit: unit, low: low, high: high, flag: flag(value, low, high));
+}
+
+// ---- electrolytes and chemistry (adult serum, SI units) ---------------------------------
+
+/// Sodium 135-145 mmol/L; critical below 120 or above 160.
+function Text flag_sodium(mmol/L sodium) {
+    return flag_critical(sodium / (1 mmol/L), 135, 145, 120, 160);
+}
+
+/// Potassium 3.5-5.0 mmol/L; critical at 2.5 or below, 6.5 or above.
+function Text flag_potassium(mmol/L potassium) {
+    return flag_critical(potassium / (1 mmol/L), 3.5, 5.0, 2.5, 6.5);
+}
+
+/// Chloride 98-107 mmol/L.
+function Text flag_chloride(mmol/L chloride) {
+    return flag(chloride / (1 mmol/L), 98, 107);
+}
+
+/// Bicarbonate 22-29 mmol/L; critical below 10 or above 40.
+function Text flag_bicarbonate(mmol/L bicarbonate) {
+    return flag_critical(bicarbonate / (1 mmol/L), 22, 29, 10, 40);
+}
+
+/// Fasting glucose 3.9-5.5 mmol/L; critical at 2.5 or below, 25 or above.
+function Text flag_glucose(mmol/L glucose) {
+    return flag_critical(glucose / (1 mmol/L), 3.9, 5.5, 2.5, 25);
+}
+
+/// Total calcium 2.15-2.55 mmol/L; critical at 1.75 or below, 3.0 or above.
+function Text flag_calcium(mmol/L calcium) {
+    return flag_critical(calcium / (1 mmol/L), 2.15, 2.55, 1.75, 3.0);
+}
+
+/// Magnesium 0.7-1.0 mmol/L; critical at 0.4 or below.
+function Text flag_magnesium(mmol/L magnesium) {
+    return flag_critical(magnesium / (1 mmol/L), 0.7, 1.0, 0.4, 2.5);
+}
+
+/// Phosphate 0.8-1.5 mmol/L; critical at 0.3 or below.
+function Text flag_phosphate(mmol/L phosphate) {
+    return flag_critical(phosphate / (1 mmol/L), 0.8, 1.5, 0.3, 3.0);
+}
+
+/// Urea 2.5-7.8 mmol/L.
+function Text flag_urea(mmol/L urea) {
+    return flag(urea / (1 mmol/L), 2.5, 7.8);
+}
+
+/// Lactate 0.5-2.0 mmol/L; 4 or more is critical (Surviving Sepsis threshold).
+function Text flag_lactate(mmol/L lactate) {
+    return flag_critical(lactate / (1 mmol/L), 0.5, 2.0, 0, 4);
+}
+
+/// Albumin 35-50 g/L.
+function Text flag_albumin(g/L albumin) {
+    return flag(albumin / (1 g/L), 35, 50);
+}
+
+/// Total bilirubin 3-21 umol/L.
+function Text flag_bilirubin(umol/L bilirubin) {
+    return flag(bilirubin / (1 umol/L), 3, 21);
+}
+
+// ---- haematology ----------------------------------------------------------------------
+
+/// Haemoglobin, adults: men 13.0-17.0 g/dL, women 12.0-15.5 g/dL; critical below 7.
+function Text flag_haemoglobin(g/dL hb, bool female) {
+    Number v = hb / (1 g/dL);
+    return female ? flag_critical(v, 12.0, 15.5, 7, 20) : flag_critical(v, 13.0, 17.0, 7, 20);
+}
+
+/// WHO anaemia severity: "none", "mild", "moderate" or "severe".
+/// group: "child_6_59m", "child_5_11y", "child_12_14y", "woman", "pregnant" or "man".
+function Text anaemia_severity(g/dL hb, Text group) {
+    Number v = hb / (1 g/dL);
+    Number normal = 0;
+    Number mild = 0;
+    Number severe = 0;
+    switch (group) {
+        case "child_6_59m" -> { normal = 11.0; mild = 10.0; severe = 7.0; }
+        case "pregnant" -> { normal = 11.0; mild = 10.0; severe = 7.0; }
+        case "child_5_11y" -> { normal = 11.5; mild = 11.0; severe = 8.0; }
+        case "child_12_14y" -> { normal = 12.0; mild = 11.0; severe = 8.0; }
+        case "woman" -> { normal = 12.0; mild = 11.0; severe = 8.0; }
+        case "man" -> { normal = 13.0; mild = 11.0; severe = 8.0; }
+        default -> throw "unknown group: " + group;
+    }
+    if (v >= normal) { return "none"; }
+    if (v >= mild) { return "mild"; }
+    if (v >= severe) { return "moderate"; }
+    return "severe";
+}
+
+/// White cells 4.0-11.0 x10^9/L (give the count in x10^9/L).
+function Text flag_wbc(Number wbc) {
+    return flag_critical(wbc, 4.0, 11.0, 1.0, 30.0);
+}
+
+/// Platelets 150-400 x10^9/L; critical below 20.
+function Text flag_platelets(Number platelets) {
+    return flag_critical(platelets, 150, 400, 20, 1000);
+}
+
+/// Absolute neutrophil count (x10^9/L) from the white count and the neutrophil percentage.
+function Number anc(Number wbc, percent neutrophils) {
+    return wbc * (neutrophils / (100 percent));
+}
+
+/// Neutropenia grade from the ANC (x10^9/L): "none", "mild", "moderate" or "severe".
+function Text neutropenia(Number anc_value) {
+    if (anc_value >= 1.5) { return "none"; }
+    if (anc_value >= 1.0) { return "mild"; }
+    if (anc_value >= 0.5) { return "moderate"; }
+    return "severe";
+}
+
+/// INR: 0.8-1.2 without anticoagulation; above 5 is critical.
+function Text flag_inr(Number inr) {
+    return flag_critical(inr, 0.8, 1.2, 0, 5);
+}
+
+/// Whether an INR is in the target range for warfarin (2-3, or 2.5-3.5 for mechanical mitral valves).
+function bool inr_in_target(Number inr, bool high_target) {
+    return high_target ? (inr >= 2.5 && inr <= 3.5) : (inr >= 2.0 && inr <= 3.0);
+}
+
+// ---- unit conversion (conventional mg/dL <-> SI mmol/L or umol/L) ----------------------
+
+/// Any substance: mg/dL to mmol/L, given its molar mass in g/mol.
+function mmol/L mass_to_molar(mg/dL value, Number molar_mass) {
+    if (molar_mass <= 0) { throw "molar mass must be more than 0"; }
+    return value / (1 mg/dL) * 10 / molar_mass * 1 mmol/L;
+}
+
+/// Any substance: mmol/L to mg/dL, given its molar mass in g/mol.
+function mg/dL molar_to_mass(mmol/L value, Number molar_mass) {
+    if (molar_mass <= 0) { throw "molar mass must be more than 0"; }
+    return value / (1 mmol/L) * molar_mass / 10 * 1 mg/dL;
+}
+
+/// Glucose: 1 mmol/L = 18.016 mg/dL.
+function mmol/L glucose_to_mmol(mg/dL glucose) { return glucose / (1 mg/dL) / 18.016 * 1 mmol/L; }
+function mg/dL glucose_to_mg_dl(mmol/L glucose) { return glucose / (1 mmol/L) * 18.016 * 1 mg/dL; }
+
+/// Cholesterol (total, HDL, LDL): 1 mmol/L = 38.67 mg/dL.
+function mmol/L cholesterol_to_mmol(mg/dL c) { return c / (1 mg/dL) / 38.67 * 1 mmol/L; }
+function mg/dL cholesterol_to_mg_dl(mmol/L c) { return c / (1 mmol/L) * 38.67 * 1 mg/dL; }
+
+/// Triglycerides: 1 mmol/L = 88.57 mg/dL.
+function mmol/L triglycerides_to_mmol(mg/dL tg) { return tg / (1 mg/dL) / 88.57 * 1 mmol/L; }
+function mg/dL triglycerides_to_mg_dl(mmol/L tg) { return tg / (1 mmol/L) * 88.57 * 1 mg/dL; }
+
+/// Blood urea nitrogen (mg/dL) to urea (mmol/L): x 0.357.
+function mmol/L bun_to_urea(mg/dL bun) { return bun / (1 mg/dL) * 0.357 * 1 mmol/L; }
+function mg/dL urea_to_bun(mmol/L urea) { return urea / (1 mmol/L) / 0.357 * 1 mg/dL; }
+
+/// Bilirubin: 1 mg/dL = 17.1 umol/L.
+function umol/L bilirubin_to_umol(mg/dL b) { return b / (1 mg/dL) * 17.1 * 1 umol/L; }
+function mg/dL bilirubin_to_mg(umol/L b) { return b / (1 umol/L) / 17.1 * 1 mg/dL; }
+
+/// Calcium: 1 mmol/L = 4.008 mg/dL.
+function mmol/L calcium_to_mmol(mg/dL ca) { return ca / (1 mg/dL) / 4.008 * 1 mmol/L; }
+function mg/dL calcium_to_mg_dl(mmol/L ca) { return ca / (1 mmol/L) * 4.008 * 1 mg/dL; }
+
+/// Uric acid: 1 mg/dL = 59.48 umol/L.
+function umol/L uric_acid_to_umol(mg/dL u) { return u / (1 mg/dL) * 59.48 * 1 umol/L; }
+
+/// HbA1c: DCCT percent to IFCC mmol/mol, and back.
+function Number hba1c_to_ifcc(percent a1c) { return (a1c / (1 percent) - 2.15) * 10.929; }
+function percent hba1c_to_dcct(Number ifcc) { return (ifcc / 10.929 + 2.15) * 1 percent; }
+
+/// Average glucose estimated from HbA1c (ADAG): mmol/L = 1.59 x A1c - 2.59.
+function mmol/L estimated_average_glucose(percent a1c) {
+    return (1.59 * (a1c / (1 percent)) - 2.59) * 1 mmol/L;
+}
+
+/// Glycaemic category from HbA1c (ADA): "normal" below 5.7 %, "prediabetes" 5.7-6.4 %, "diabetes" 6.5 % or more.
+function Text hba1c_category(percent a1c) {
+    if (a1c >= 6.5 percent) { return "diabetes"; }
+    if (a1c >= 5.7 percent) { return "prediabetes"; }
+    return "normal";
+}
+
+// ---- derived values -----------------------------------------------------------------
+
+/// Anion gap = Na - (Cl + HCO3); usually 8-16 mmol/L.
+function mmol/L anion_gap(mmol/L sodium, mmol/L chloride, mmol/L bicarbonate) {
+    return sodium - (chloride + bicarbonate);
+}
+
+/// Anion gap corrected for low albumin: + 0.25 x (40 - albumin g/L).
+function mmol/L anion_gap_corrected(mmol/L gap, g/L albumin) {
+    return gap + 0.25 * (40 - albumin / (1 g/L)) * 1 mmol/L;
+}
+
+/// Calcium corrected for albumin (Payne): Ca + 0.02 x (40 - albumin g/L).
+function mmol/L corrected_calcium(mmol/L calcium, g/L albumin) {
+    return calcium + 0.02 * (40 - albumin / (1 g/L)) * 1 mmol/L;
+}
+
+/// Sodium corrected for high glucose (Katz, 1.6 mmol/L per 5.55 mmol/L of glucose above 5.55).
+function mmol/L corrected_sodium(mmol/L sodium, mmol/L glucose) {
+    Number above = max(glucose / (1 mmol/L) - 5.55, 0);
+    return sodium + above * 1.6 / 5.55 * 1 mmol/L;
+}
+
+/// Calculated serum osmolality (mmol/kg) = 2 x Na + glucose + urea; usually 275-295.
+function Number calculated_osmolality(mmol/L sodium, mmol/L glucose, mmol/L urea) {
+    return 2 * (sodium / (1 mmol/L)) + glucose / (1 mmol/L) + urea / (1 mmol/L);
+}
+
+/// Osmolar gap = measured - calculated; above 10 suggests unmeasured osmoles (such as toxic alcohols).
+function Number osmolar_gap(Number measured, Number calculated) {
+    return measured - calculated;
+}
+
+/// LDL cholesterol (Friedewald) in mmol/L: total - HDL - triglycerides / 2.2.
+/// Not valid when triglycerides are 4.5 mmol/L or more.
+function mmol/L ldl_friedewald(mmol/L total, mmol/L hdl, mmol/L triglycerides) {
+    if (triglycerides >= 4.5 mmol/L) { throw "Friedewald is not valid when triglycerides are 4.5 mmol/L or more"; }
+    return total - hdl - triglycerides / 2.2;
+}
+
+/// Non-HDL cholesterol = total - HDL.
+function mmol/L non_hdl(mmol/L total, mmol/L hdl) {
+    return total - hdl;
+}
+
+/// Urea-to-creatinine ratio (urea mmol/L, creatinine umol/L, x 1000); above 100 suggests a pre-renal cause.
+function Number urea_creatinine_ratio(mmol/L urea, umol/L creatinine) {
+    if (creatinine <= 0 umol/L) { throw "creatinine must be more than 0"; }
+    return (urea / (1 mmol/L)) / (creatinine / (1 umol/L)) * 1000;
+}
+
+/// AST/ALT ratio (De Ritis); above 2 is typical of alcohol-related liver disease.
+function Number de_ritis_ratio(Number ast, Number alt) {
+    if (alt <= 0) { throw "ALT must be more than 0"; }
+    return ast / alt;
+}

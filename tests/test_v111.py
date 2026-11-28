@@ -51,8 +51,11 @@ class FoundationLibraries(WithRegistry):
             self.assertTrue(index[name]["description"])
 
     def test_each_has_readme_and_passing_tests(self):
+        # tests run from an installed copy, so libraries that import others find them
+        P.init_project(self.dir)
         for name in NEW:
-            folder = os.path.join(REGISTRY, "packages", name, "1.0.0")
+            P.install(self.dir, name, out=quiet)
+            folder = os.path.join(self.dir, "pulse_modules", name)
             self.assertTrue(os.path.isfile(os.path.join(folder, "README.md")), name)
             path = os.path.join(folder, f"{name}_test.pulse")
             with open(path, encoding="utf-8") as fh:

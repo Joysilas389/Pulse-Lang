@@ -1,0 +1,37 @@
+import "fluids.pulse";
+test "4-2-1 rule" {
+    assert maintenance_rate(8 kg) == 32 mL/h;
+    assert maintenance_rate(14 kg) == 48 mL/h;
+    assert maintenance_rate(30 kg) == 70 mL/h;
+    assert maintenance_rate_capped(70 kg) == 100 mL/h;
+}
+test "100-50-20 rule" {
+    assert maintenance_daily(8 kg) == 800 mL;
+    assert maintenance_daily(14 kg) == 1200 mL;
+    assert maintenance_daily(30 kg) == 1700 mL;
+}
+test "deficit" {
+    assert deficit(10 kg, 5 percent) == 500 mL;
+    assert throws "Thrown" { deficit(10 kg, 20 percent); }
+}
+test "WHO dehydration" {
+    assert dehydration_level(true, true, false, false, false, false, false) == "severe";
+    assert dehydration_level(false, true, false, false, false, true, false) == "some";
+    assert dehydration_level(false, false, false, false, true, false, false) == "none";
+    FluidPlan b = dehydration_plan("some", 10 kg, 18);
+    assert b.first_volume == 750 mL;
+    FluidPlan c = dehydration_plan("severe", 8 kg, 9);
+    assert c.total() == 800 mL;
+    assert c.describe() == "Plan C (IV Ringer's lactate): 240 mL over 1 h, then 560 mL over 5 h";
+    assert dehydration_plan("severe", 20 kg, 60).first_over == 0.5 h;
+    assert ors_after_stool(12) == 50 mL;
+}
+test "boluses, burns and balance" {
+    assert bolus(15 kg, 20 mL/kg) == 300 mL;
+    assert throws "Thrown" { bolus(15 kg, 30 mL/kg); }
+    FluidPlan p = parkland(70 kg, 20 percent);
+    assert p.total() == 5600 mL;
+    assert p.first_volume == 2800 mL;
+    assert urine_output_rate(140 mL, 70 kg, 4 h) == 0.5 mL/kg/h;
+    assert fluid_balance([1000 mL, 500 mL], [800 mL, 200 mL]) == 500 mL;
+}

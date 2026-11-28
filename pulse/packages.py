@@ -334,7 +334,7 @@ def _verify_compiles(folder: str, meta: dict, root: str) -> None:
     except CompileErrors as ce:
         first = next((d for d in ce.diags if d.severity == "error"), ce.diags[0])
         raise PackageError(f"{meta['name']} {meta['version']} does not pass Pulse's checks "
-                           f"({first.kind}: {first.message}); not installed")
+                           f"({first.kind} at {os.path.basename(first.file or main)}:{first.line}: {first.message}); not installed")
     from . import ast as A
     for item in prog.items:
         if not isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.EnumDecl, A.ProtocolDecl,

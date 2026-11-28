@@ -109,7 +109,8 @@ def format_units(umap: dict[str, int]) -> str:
     if not den:
         return part(num)
     top = part(num) if num else "1"
-    return f"{top}/{part(den)}"
+    # mL/kg/h, not mL/kg*h (which reads as (mL/kg)*h); this is also how Pulse parses it
+    return top + "".join("/" + (n if e == 1 else f"{n}^{e}") for n, e in den)
 
 
 def combine(a: dict[str, int], b: dict[str, int], sign: int = 1) -> tuple[dict[str, int], float]:

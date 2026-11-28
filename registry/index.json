@@ -32,8 +32,8 @@
       }
     },
     "fluids": {
-      "description": "Holliday-Segar maintenance fluids (4-2-1 and 100-50-20 rules) and dehydration deficit for children",
-      "latest": "1.0.0",
+      "description": "Fluids: Holliday-Segar maintenance, deficits, WHO dehydration assessment and plans A/B/C, ORS, resuscitation boluses, Parkland burns fluids, urine output, fluid balance",
+      "latest": "1.1.0",
       "versions": {
         "1.0.0": {
           "dependencies": {},
@@ -41,6 +41,15 @@
             "README.md": "03b6354a78bb89784bd0ea5be760c047c4903894c8e873ad4b9a21ecf16e02ef",
             "fluids.pulse": "4ff0794263560ddce755cf3de32e5670f1375f20b655c20707cee6d1694c2e39",
             "fluids_test.pulse": "570cf3a11b5ba27654f93af084dc10fc192596994b0bad5a021244769cc94ec0"
+          },
+          "main": "fluids.pulse"
+        },
+        "1.1.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "dcbc2b1659e28cd723271c34c043ee3cef2a6dddb9c4a975371b6c02f0390a11",
+            "fluids.pulse": "db82244e12faac4622ff894a55640286e0e1f10f7240efa0e43840909a206b8a",
+            "fluids_test.pulse": "10606dd3d51a6b04c54a3a20bd9ff4e415b45ea0b8b49e547b61d26b40aa9cfa"
           },
           "main": "fluids.pulse"
         }
@@ -61,9 +70,24 @@
         }
       }
     },
+    "growth": {
+      "description": "Child growth and nutrition: WHO z-scores (LMS), percentiles, WHO growth categories, MUAC, SAM/MAM and where to treat, expected weight, mid-parental height",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "8e8424ceec55308717172ac8952154356e8091d11c4139784883b9fbf004e9ff",
+            "growth.pulse": "ce00bdc74a2805905584a4625d1d6fd3f3a54cc8e5925e7c207ca4fd54109f22",
+            "growth_test.pulse": "79ea512f22eb1329cf22a69cb5f52cfc2f4b796ee2a9e9713b7221f790ec1213"
+          },
+          "main": "growth.pulse"
+        }
+      }
+    },
     "labs": {
       "description": "Laboratory results: reference ranges, L/H/LL/HH flags, WHO anaemia grades, conventional/SI unit conversion, HbA1c, anion gap, corrected calcium and sodium, osmolality, LDL",
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": {
         "1.0.0": {
           "dependencies": {},
@@ -73,6 +97,66 @@
             "labs_test.pulse": "c0a78b757153bace9d0747c615a348dc2058396d2c8f3da96e43540ca761fbad"
           },
           "main": "labs.pulse"
+        },
+        "1.1.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "0202c9abfcc1988d6e73b9d113c69cf52946aaa923b56d0a825028255255eecc",
+            "labs.pulse": "f9a3a23daff0817f5157aeeae6ff7d655e48d870a88735b6844b54491eeb811c",
+            "labs_test.pulse": "b4f3849f055eb928846d8b275fb56fa86bfd1651d9ac9126d521531c8a98417d"
+          },
+          "main": "labs.pulse"
+        }
+      }
+    },
+    "maternal": {
+      "description": "Maternal and newborn care: gestational age and EDD, term categories, WHO ANC schedule, fundal height, hypertension in pregnancy, magnesium sulfate checks, Bishop score, partograph, PPH, obstetric shock index, birth-weight categories",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {
+            "vitals": "1.0.0"
+          },
+          "files": {
+            "README.md": "426b9139f285a3d76134ca951d37a8f9eacc44b46df6d22da031e24c0c056a11",
+            "maternal.pulse": "6ae734fde4a3ecb2308183027fdbad742ea3b6ef350ead8366e29525ae033f8e",
+            "maternal_test.pulse": "a84c33fb4f693ddda9f14ca5e988f16bf33128d9ee890a6385553963494fe450"
+          },
+          "main": "maternal.pulse"
+        }
+      }
+    },
+    "meds": {
+      "description": "Medicines: frequency abbreviations, dose times, active orders, tablets and liquid to dispense, best tablet strength, high-alert medicines, a starter set of serious interactions, medicine reconciliation (builds on ehr MedicationOrder)",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "d107f7ba4a85120a00f791a5e4134b3590872d140334c13950469c7a11b15dc1",
+            "meds.pulse": "9556575842f2a14324185095f8636731980863a80a03dd6c9b3cf6bba069f68b",
+            "meds_test.pulse": "0da6cb1d1e2150f396fea0e5bb54d59e73cf47ee54229fa3b2faae153c7caee4"
+          },
+          "main": "meds.pulse"
+        }
+      }
+    },
+    "oncology": {
+      "description": "Oncology: ECOG and Karnofsky, TNM parsing, carboplatin (Calvert), capped BSA, dose reduction and banding, anthracycline limits, cycle dates, RECIST 1.1, febrile neutropenia (builds on renal, dosing and labs)",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {
+            "dosing": "1.0.0",
+            "labs": "1.1.0",
+            "renal": "1.0.0"
+          },
+          "files": {
+            "README.md": "956f97f4392b91b37211a25bc6ff1f14191e1292511b7c3d397dcd29a267c14e",
+            "oncology.pulse": "c0dfcdefaca3b366647f476e2a499589487cda28059c2d267d43aa1c14abad8d",
+            "oncology_test.pulse": "a628a27e776a40f848e9a0153770372477f067f393e6d88089dfb413acf27cc0"
+          },
+          "main": "oncology.pulse"
         }
       }
     },
@@ -92,14 +176,25 @@
       }
     },
     "scores": {
-      "description": "Clinical scores: GCS, APGAR, CURB-65, CHA2DS2-VASc, HAS-BLED, Wells PE, McIsaac, Child-Pugh, MELD",
-      "latest": "1.0.0",
+      "description": "Clinical scores (GCS from the gcs library), APGAR, CURB-65, CHA2DS2-VASc, HAS-BLED, Wells PE, McIsaac, Child-Pugh, MELD",
+      "latest": "1.1.0",
       "versions": {
         "1.0.0": {
           "dependencies": {},
           "files": {
             "README.md": "143f8403dc1cb264fb95f9d9dc7408009a6363dfad6498d89178e1883dd6186f",
             "scores.pulse": "cb727b0c4f02984c6f89f0c181c39c899e7972facfc154b9ba78e7241d508886",
+            "scores_test.pulse": "8691592fc4a361020cdd759d448a8dbe206a6cbc21c773a59de40b8964d1a88d"
+          },
+          "main": "scores.pulse"
+        },
+        "1.1.0": {
+          "dependencies": {
+            "gcs": "1.0.0"
+          },
+          "files": {
+            "README.md": "6f74cec4ec3b344635c90441d23ab10b30336efd5ce28d48932b4829dcb9be1f",
+            "scores.pulse": "d7a19761be0b5cee6b432235323d4665710719831399953bf100572746e744bf",
             "scores_test.pulse": "8691592fc4a361020cdd759d448a8dbe206a6cbc21c773a59de40b8964d1a88d"
           },
           "main": "scores.pulse"

@@ -906,6 +906,16 @@ program with a throwaway file folder and database, no web or AI calls, nobody to
   `terminology` (see `docs/LIBRARIES.md`).
 * **Argon dot completion** (`docs/ARGON.md`).
 
+## 9m. Version 1.12 additions
+
+* **Clinical care libraries**: `growth`, `maternal`, `meds`, `oncology`, and `fluids` 1.1.0.
+  `scores` 1.1.0 takes GCS from `gcs`; `labs` 1.1.0 leaves creatinine conversion to `renal`.
+  A library's imports are visible to the program that imports it.
+* **ehr**: `Immunization`, `Procedure`, `WHO_SCHEDULE`, `was_given(...)` and
+  `vaccines_due(born, on, history)`.
+* **Units** with several units below the line print as `mL/kg/h` (formerly `mL/kg*h`).
+* An install that fails Pulse's checks names the file and line.
+
 ## 10. Privacy: PHI taint
 
 A value is **tainted** (contains PHI) if it comes from:
