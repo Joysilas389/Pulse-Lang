@@ -1,0 +1,14 @@
+{
+ "name": "safety",
+ "version": "1.1.0",
+ "description": "Trial safety: adverse events, CTCAE v5.0 grades (neutrophils, platelets, anaemia, fever, ALT/AST, creatinine, diarrhoea), ICH E2A seriousness, WHO-UMC causality, SUSARs and reporting deadlines, MedDRA code checks (no licensed terms), incidence rates",
+ "main": "safety.pulse",
+ "files": [
+  "safety.pulse",
+  "safety_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {
+  "epi": "1.0.0"
+ }
+}

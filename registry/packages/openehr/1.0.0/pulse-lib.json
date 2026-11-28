@@ -1,0 +1,12 @@
+{
+ "name": "openehr",
+ "version": "1.0.0",
+ "description": "openEHR: archetype ID checks and parsing, FLAT-format compositions (EHRbase) with DV_TEXT, DV_QUANTITY (allowed units), DV_CODED_TEXT and DV_DATE_TIME, and vital-sign helpers for the blood pressure, pulse and body temperature archetypes",
+ "main": "openehr.pulse",
+ "files": [
+  "openehr.pulse",
+  "openehr_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {}
+}

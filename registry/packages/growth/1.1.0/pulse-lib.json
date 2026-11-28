@@ -8,5 +8,7 @@
   "growth_test.pulse",
   "README.md"
  ],
- "dependencies": {}
+ "dependencies": {
+  "stats": "1.0.0"
+ }
 }

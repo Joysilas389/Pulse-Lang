@@ -1,0 +1,150 @@
+/// HL7 version 2 messages beyond the built-in hl7_field() and hl7_segments(): every repetition
+/// of a segment or field, lab results (OBX) as objects, message checks, escaping for building
+/// messages, and ACK replies.
+///
+/// Separators are never assumed: they are read from MSH-1 (field) and MSH-2 (component,
+/// repetition, escape, subcomponent) of each message, and the escape sequences \F\ \S\ \R\ \E\
+/// \T\ are decoded. All reading goes through the built-in parser, so values from segments that
+/// identify a person (PID, NK1, PV1 ...) stay confidential. Missing trailing fields read as "".
+
+/// One OBX observation.
+class Hl7Observation {
+    set_id: Text;
+    value_type: Text;
+    code: Text;
+    name: Text;
+    coding_system: Text;
+    value: Text;
+    unit: Text;
+    reference_range: Text;
+    flag: Text;
+    status: Text;
+
+    action describe() -> Text {
+        Text f = self.flag.is_empty() ? "" : " [{self.flag}]";
+        return "{self.name} ({self.code}): {self.value} {self.unit}{f}";
+    }
+}
+
+// ---- separators and header ------------------------------------------------------------------
+
+/// The message's separators, read from MSH: field, component, repetition, escape, subcomponent.
+function Map<Text, Text> separators(Text msg) {
+    Text enc = hl7_field(msg, "MSH-2");
+    if (hl7_segments(msg, "MSH").is_empty() || enc.length < 3) { throw "not an HL7 v2 message: it must start with an MSH segment"; }
+    return {"field": hl7_field(msg, "MSH-1"), "component": enc.substring(0, 1), "repetition": enc.substring(1, 2),
+            "escape": enc.substring(2, 3), "subcomponent": enc.length > 3 ? enc.substring(3, 4) : "&"};
+}
+
+/// The message type and trigger event, such as "ORU^R01" (always written with ^ here).
+function Text message_type(Text msg) { return hl7_field(msg, "MSH-9.1") + "^" + hl7_field(msg, "MSH-9.2"); }
+
+/// MSH-10, the message control ID.
+function Text control_id(Text msg) { return hl7_field(msg, "MSH-10"); }
+
+/// MSH-12, the HL7 version (2.3, 2.5.1 ...).
+function Text hl7_version(Text msg) { return hl7_field(msg, "MSH-12.1"); }
+
+/// Problems that make a message unsafe to process: no MSH first, missing type, control ID or
+/// version, separators that repeat, or segment names that aren't three letters or digits.
+function List<Text> message_problems(Text msg) {
+    List<Text> out = [];
+    List<Text> lines = msg.trim().replace("\r\n", "\n").replace("\r", "\n").split("\n");
+    if (lines.is_empty() || !lines[0].starts_with("MSH")) { return ["the message must start with an MSH segment"]; }
+    Map<Text, Text> s = separators(msg);
+    Set<Text> seen = set();
+    for (Text k : ["field", "component", "repetition", "escape", "subcomponent"]) {
+        if (seen.contains(s[k])) { out.append("separator '{s[k]}' is used twice in MSH-1/MSH-2"); }
+        seen.add(s[k]);
+    }
+    if (hl7_field(msg, "MSH-9.1").is_empty()) { out.append("MSH-9 (message type) is empty"); }
+    if (control_id(msg).is_empty()) { out.append("MSH-10 (control ID) is empty"); }
+    if (hl7_version(msg).is_empty()) { out.append("MSH-12 (version) is empty"); }
+    for (int i = 0; i < lines.length; i++) {
+        Text l = lines[i].trim();
+        if (l.is_empty()) { continue; }
+        if (!l.matches("[A-Z][A-Z0-9]{2}.*")) { out.append("line {i + 1} doesn't start with a segment name"); }
+    }
+    return out;
+}
+
+// ---- segments, fields and repetitions -------------------------------------------------------
+
+/// How many segments of a kind the message has (several OBX, NTE ...).
+function int segment_count(Text msg, Text name) { return hl7_segments(msg, name).length; }
+
+/// A field (optionally with component and subcomponent, "5" or "5.1" or "5.1.2") of the
+/// index-th segment of a kind, counting from 0. The built-in hl7_field() reads only the first.
+/// The segment name isn't written in the program here, so Pulse treats the value as
+/// confidential (it might be PID); observations() gives OBX values without that.
+function Text nth_field(Text msg, Text name, int index, Text position) {
+    List<Text> segs = hl7_segments(msg, name);
+    if (index < 0 || index >= segs.length) { throw "there is no {name} segment at that position (counting from 0)"; }
+    Text one = hl7_segments(msg, "MSH")[0] + "\r" + segs[index];
+    return hl7_field(one, name + "-" + position);
+}
+
+/// Every repetition of a field of the first segment of a kind (repetitions are separated by
+/// the repetition character, usually ~), each with its components. PID-3 often holds several
+/// identifiers.
+function List<Text> repetitions(Text msg, Text name, int field_number) {
+    Map<Text, Text> s = separators(msg);
+    List<Text> segs = hl7_segments(msg, name);
+    if (segs.is_empty()) { return []; }
+    List<Text> parts = segs[0].split(s["field"]);
+    int idx = name == "MSH" ? field_number - 1 : field_number;
+    if (idx < 1 || idx >= parts.length) { return []; }
+    List<Text> out = [];
+    for (Text rep : parts[idx].split(s["repetition"])) {
+        out.append(hl7_field(hl7_segments(msg, "MSH")[0] + "\r" + name + s["field"] + rep, name + "-1"));
+    }
+    return out;
+}
+
+/// Every OBX segment as an observation (values decoded, missing fields ""). OBX segments
+/// don't identify anyone, so these values are not confidential (fields of PID and other
+/// identifying segments always are).
+function List<Hl7Observation> observations(Text msg) {
+    List<Hl7Observation> out = [];
+    Text msh = hl7_segments(msg, "MSH")[0];
+    for (Text seg : hl7_segments(msg, "OBX")) {
+        Text one = msh + "\r" + seg;
+        out.append(Hl7Observation(set_id: hl7_field(one, "OBX-1"), value_type: hl7_field(one, "OBX-2"),
+            code: hl7_field(one, "OBX-3.1"), name: hl7_field(one, "OBX-3.2"), coding_system: hl7_field(one, "OBX-3.3"),
+            value: hl7_field(one, "OBX-5"), unit: hl7_field(one, "OBX-6.1"), reference_range: hl7_field(one, "OBX-7"),
+            flag: hl7_field(one, "OBX-8"), status: hl7_field(one, "OBX-11")));
+    }
+    return out;
+}
+
+// ---- building messages -------------------------------------------------------------------------
+
+/// Text made safe to put in a field: the message's own separators become escape sequences
+/// (\F\ \S\ \R\ \E\ \T\). The escape character is replaced first.
+function Text escape_text(Text text, Map<Text, Text> s) {
+    Text e = s["escape"];
+    return text.replace(e, e + "E" + e).replace(s["field"], e + "F" + e).replace(s["component"], e + "S" + e)
+               .replace(s["repetition"], e + "R" + e).replace(s["subcomponent"], e + "T" + e);
+}
+
+/// An OBX segment for a numeric result, with standard separators: set ID, LOINC code and name,
+/// value, UCUM unit, reference range and flag (H, L, HH, LL or "").
+function Text obx_numeric(int set_id, Text loinc, Text name, Number value, Text unit, Text range, Text flag) {
+    Map<Text, Text> s = {"field": "|", "component": "^", "repetition": "~", "escape": "\\", "subcomponent": "&"};
+    return "OBX|{set_id}|NM|" + escape_text(loinc, s) + "^" + escape_text(name, s) + "^LN||{value}|" + escape_text(unit, s)
+           + "|" + escape_text(range, s) + "|" + flag + "|||F";
+}
+
+/// An acknowledgement for a message: AA (accepted), AE (error) or AR (rejected), using the
+/// incoming message's separators and swapping sender and receiver. timestamp: YYYYMMDDHHMMSS.
+function Text ack(Text msg, Text code, Text note, Text timestamp) {
+    if (code != "AA" && code != "AE" && code != "AR") { throw "an ACK code is AA, AE or AR"; }
+    if (!timestamp.matches("[0-9]{8}([0-9]{4}([0-9]{2})?)?")) { throw "the timestamp is YYYYMMDD[HHMM[SS]]"; }
+    Map<Text, Text> s = separators(msg);
+    Text f = s["field"];
+    Text enc = hl7_field(msg, "MSH-2");
+    Text msh = "MSH" + f + enc + f + hl7_field(msg, "MSH-5") + f + hl7_field(msg, "MSH-6") + f + hl7_field(msg, "MSH-3") + f
+               + hl7_field(msg, "MSH-4") + f + timestamp + f + f + "ACK" + s["component"] + hl7_field(msg, "MSH-9.2") + f
+               + control_id(msg) + "-ACK" + f + hl7_field(msg, "MSH-11") + f + hl7_field(msg, "MSH-12");
+    return msh + "\r" + "MSA" + f + code + f + control_id(msg) + f + escape_text(note, s);
+}

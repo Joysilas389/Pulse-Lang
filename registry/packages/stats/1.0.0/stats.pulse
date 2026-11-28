@@ -1,0 +1,400 @@
+/// Statistics for clinical and public-health data: summaries (mean, median, quantiles as in R's
+/// default type 7, standard deviation), the normal, t, chi-square and binomial distributions,
+/// confidence intervals for proportions (Wilson, exact Clopper-Pearson) and counts (exact
+/// Poisson), Welch's t-test, chi-square and Fisher's exact tests for 2x2 tables, correlation,
+/// simple linear regression and Kaplan-Meier survival.
+///
+/// Results match R and SciPy to 1e-6 or better (see the tests). Exact intervals are used for
+/// small counts, where the normal approximation is wrong.
+
+/// One step of a Kaplan-Meier curve.
+class SurvivalStep {
+    time: Number;
+    at_risk: int;
+    events: int;
+    survival: Number;
+}
+
+/// A confidence interval.
+class Interval {
+    estimate: Number;
+    lower: Number;
+    upper: Number;
+    method: Text;
+
+    action text() -> Text { return "{round(self.estimate, 4)} ({round(self.lower, 4)} to {round(self.upper, 4)}, {self.method})"; }
+}
+
+// ---- summaries ------------------------------------------------------------------------------
+
+function void need_values(List<Number> xs, int at_least) {
+    if (xs.length < at_least) { throw "needs at least {at_least} value(s), got {xs.length}"; }
+}
+
+/// The arithmetic mean.
+function Number mean(List<Number> xs) {
+    need_values(xs, 1);
+    Number total = 0;
+    for (Number x : xs) { total = total + x; }
+    return total / xs.length;
+}
+
+/// Sample variance (divides by n - 1, as R's var()).
+function Number variance(List<Number> xs) {
+    need_values(xs, 2);
+    Number m = mean(xs);
+    Number ss = 0;
+    for (Number x : xs) { ss = ss + (x - m) * (x - m); }
+    return ss / (xs.length - 1);
+}
+
+/// Sample standard deviation (as R's sd()).
+function Number sd(List<Number> xs) { return sqrt(variance(xs)); }
+
+/// Standard error of the mean.
+function Number sem(List<Number> xs) { return sd(xs) / sqrt(xs.length); }
+
+/// The p-th quantile (p from 0 to 1), by linear interpolation: R's default (type 7).
+function Number quantile(List<Number> xs, Number p) {
+    need_values(xs, 1);
+    if (p < 0 || p > 1) { throw "p is from 0 to 1"; }
+    List<Number> s = xs.slice(0, xs.length);
+    s.sort();
+    Number h = (s.length - 1) * p;
+    int lo = floor(h);
+    if (lo >= s.length - 1) { return s[s.length - 1]; }
+    return s[lo] + (h - lo) * (s[lo + 1] - s[lo]);
+}
+
+/// The median.
+function Number median(List<Number> xs) { return quantile(xs, 0.5); }
+
+/// The interquartile range (Q3 - Q1).
+function Number iqr(List<Number> xs) { return quantile(xs, 0.75) - quantile(xs, 0.25); }
+
+// ---- the normal distribution -----------------------------------------------------------------
+
+/// P(Z <= z) for a standard normal Z.
+function Number normal_cdf(Number z) { return 0.5 * (1 + erf(z / sqrt(2))); }
+
+/// The z with P(Z <= z) = p (Acklam's approximation, polished with one Halley step: full
+/// double precision).
+function Number normal_quantile(Number p) {
+    if (p <= 0 || p >= 1) { throw "p must be between 0 and 1"; }
+    List<Number> a = [-39.69683028665376, 220.9460984245205, -275.9285104469687, 138.3577518672690, -30.66479806614716, 2.506628277459239];
+    List<Number> b = [-54.47609879822406, 161.5858368580409, -155.6989798598866, 66.80131188771972, -13.28068155288572];
+    List<Number> c = [-0.007784894002430293, -0.3223964580411365, -2.400758277161838, -2.549732539343734, 4.374664141464968, 2.938163982698783];
+    List<Number> d = [0.007784695709041462, 0.3224671290700398, 2.445134137142996, 3.754408661907416];
+    Number x = 0;
+    if (p < 0.02425) {
+        Number q = sqrt(-2 * ln(p));
+        x = (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+    } elseif (p > 1 - 0.02425) {
+        Number q = sqrt(-2 * ln(1 - p));
+        x = -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+    } else {
+        Number q = p - 0.5;
+        Number r = q * q;
+        x = (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+    }
+    Number e = normal_cdf(x) - p;
+    Number u = e * sqrt(2 * 3.141592653589793) * exp(x * x / 2);
+    return x - u / (1 + x * u / 2);
+}
+
+// ---- incomplete beta and gamma (for t, chi-square, binomial, Poisson) ---------------------------
+
+function Number beta_cf(Number a, Number b, Number x) {
+    Number tiny = 0.000000000000000000000000000001;
+    Number qab = a + b;
+    Number qap = a + 1;
+    Number qam = a - 1;
+    Number c = 1;
+    Number d = 1 - qab * x / qap;
+    if (abs(d) < tiny) { d = tiny; }
+    d = 1 / d;
+    Number h = d;
+    for (int m = 1; m <= 300; m++) {
+        int m2 = 2 * m;
+        Number aa = m * (b - m) * x / ((qam + m2) * (a + m2));
+        d = 1 + aa * d;
+        if (abs(d) < tiny) { d = tiny; }
+        c = 1 + aa / c;
+        if (abs(c) < tiny) { c = tiny; }
+        d = 1 / d;
+        h = h * d * c;
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
+        d = 1 + aa * d;
+        if (abs(d) < tiny) { d = tiny; }
+        c = 1 + aa / c;
+        if (abs(c) < tiny) { c = tiny; }
+        d = 1 / d;
+        Number del = d * c;
+        h = h * del;
+        if (abs(del - 1) < 0.000000000000001) { break; }
+    }
+    return h;
+}
+
+/// The regularized incomplete beta function I_x(a, b).
+function Number incomplete_beta(Number a, Number b, Number x) {
+    if (x < 0 || x > 1) { throw "x is from 0 to 1"; }
+    if (x == 0 || x == 1) { return x; }
+    Number front = exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * ln(x) + b * ln(1 - x));
+    if (x < (a + 1) / (a + b + 2)) { return front * beta_cf(a, b, x) / a; }
+    return 1 - front * beta_cf(b, a, 1 - x) / b;
+}
+
+/// The regularized lower incomplete gamma function P(a, x).
+function Number incomplete_gamma(Number a, Number x) {
+    if (x < 0 || a <= 0) { throw "incomplete_gamma needs a > 0 and x >= 0"; }
+    if (x == 0) { return 0; }
+    Number gln = lgamma(a);
+    if (x < a + 1) {
+        Number ap = a;
+        Number del = 1 / a;
+        Number total = del;
+        for (int n = 1; n <= 500; n++) {
+            ap = ap + 1;
+            del = del * x / ap;
+            total = total + del;
+            if (abs(del) < abs(total) * 0.000000000000001) { break; }
+        }
+        return total * exp(-x + a * ln(x) - gln);
+    }
+    Number tiny = 0.000000000000000000000000000001;
+    Number b = x + 1 - a;
+    Number c = 1 / tiny;
+    Number d = 1 / b;
+    Number h = d;
+    for (int i = 1; i <= 500; i++) {
+        Number an = -i * (i - a);
+        b = b + 2;
+        d = an * d + b;
+        if (abs(d) < tiny) { d = tiny; }
+        c = b + an / c;
+        if (abs(c) < tiny) { c = tiny; }
+        d = 1 / d;
+        Number del = d * c;
+        h = h * del;
+        if (abs(del - 1) < 0.000000000000001) { break; }
+    }
+    return 1 - exp(-x + a * ln(x) - gln) * h;
+}
+
+/// P(T <= t) for Student's t with df degrees of freedom.
+function Number t_cdf(Number t, Number df) {
+    if (df <= 0) { throw "degrees of freedom must be above 0"; }
+    Number tail = 0.5 * incomplete_beta(df / 2, 0.5, df / (df + t * t));
+    return t >= 0 ? 1 - tail : tail;
+}
+
+/// The t with P(T <= t) = p (found by bisection on t_cdf).
+function Number t_quantile(Number p, Number df) {
+    if (p <= 0 || p >= 1) { throw "p must be between 0 and 1"; }
+    Number lo = -1000;
+    Number hi = 1000;
+    for (int i = 0; i < 200; i++) {
+        Number mid = (lo + hi) / 2;
+        if (t_cdf(mid, df) < p) { lo = mid; } else { hi = mid; }
+    }
+    return (lo + hi) / 2;
+}
+
+/// P(X <= x) for chi-square with df degrees of freedom.
+function Number chi_square_cdf(Number x, Number df) {
+    if (x <= 0) { return 0; }
+    return incomplete_gamma(df / 2, x / 2);
+}
+
+// ---- proportions and counts ------------------------------------------------------------------
+
+function void check_counts(int successes, int n) {
+    if (n <= 0 || successes < 0 || successes > n) { throw "need 0 <= successes <= n and n > 0"; }
+}
+
+/// P(X <= k) for a binomial(n, p).
+function Number binomial_cdf(int k, int n, Number p) {
+    if (k < 0) { return 0; }
+    if (k >= n) { return 1; }
+    return 1 - incomplete_beta(k + 1, n - k, p);
+}
+
+/// Wilson score interval for a proportion (good for small n; 95 percent when level is 0.95).
+function Interval wilson_ci(int successes, int n, Number level) {
+    check_counts(successes, n);
+    Number z = normal_quantile(1 - (1 - level) / 2);
+    Number p = successes / n;
+    Number denom = 1 + z * z / n;
+    Number centre = (p + z * z / (2 * n)) / denom;
+    Number half = z * sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom;
+    return Interval(estimate: p, lower: max(0, centre - half), upper: min(1, centre + half), method: "Wilson");
+}
+
+/// Exact (Clopper-Pearson) interval for a proportion: always at least the stated coverage.
+function Interval exact_binomial_ci(int successes, int n, Number level) {
+    check_counts(successes, n);
+    Number alpha = 1 - level;
+    Number lower = 0;
+    Number upper = 1;
+    if (successes > 0) { lower = beta_quantile(alpha / 2, successes, n - successes + 1); }
+    if (successes < n) { upper = beta_quantile(1 - alpha / 2, successes + 1, n - successes); }
+    return Interval(estimate: successes / n, lower: lower, upper: upper, method: "Clopper-Pearson exact");
+}
+
+/// The x with I_x(a, b) = p (bisection).
+function Number beta_quantile(Number p, Number a, Number b) {
+    Number lo = 0;
+    Number hi = 1;
+    for (int i = 0; i < 100; i++) {
+        Number mid = (lo + hi) / 2;
+        if (incomplete_beta(a, b, mid) < p) { lo = mid; } else { hi = mid; }
+    }
+    return (lo + hi) / 2;
+}
+
+/// The x with chi-square cdf p (bisection).
+function Number chi_square_quantile(Number p, Number df) {
+    if (p <= 0 || p >= 1) { throw "p must be between 0 and 1"; }
+    Number lo = 0;
+    Number hi = df + 100 * sqrt(2 * df) + 100;
+    for (int i = 0; i < 200; i++) {
+        Number mid = (lo + hi) / 2;
+        if (chi_square_cdf(mid, df) < p) { lo = mid; } else { hi = mid; }
+    }
+    return (lo + hi) / 2;
+}
+
+/// Exact interval for a Poisson count (events in a period), from the chi-square distribution.
+function Interval exact_poisson_ci(int count, Number level) {
+    if (count < 0) { throw "a count can't be negative"; }
+    Number alpha = 1 - level;
+    Number lower = count == 0 ? 0 : chi_square_quantile(alpha / 2, 2 * count) / 2;
+    Number upper = chi_square_quantile(1 - alpha / 2, 2 * count + 2) / 2;
+    return Interval(estimate: count, lower: lower, upper: upper, method: "exact Poisson");
+}
+
+// ---- tests -----------------------------------------------------------------------------------
+
+/// Welch's two-sample t-test (unequal variances), two-sided p-value.
+function Number welch_t_test(List<Number> a, List<Number> b) {
+    need_values(a, 2);
+    need_values(b, 2);
+    Number va = variance(a) / a.length;
+    Number vb = variance(b) / b.length;
+    if (va + vb == 0) { throw "both groups have no spread: the test is undefined"; }
+    Number t = (mean(a) - mean(b)) / sqrt(va + vb);
+    Number df = (va + vb) * (va + vb) / (va * va / (a.length - 1) + vb * vb / (b.length - 1));
+    return 2 * (1 - t_cdf(abs(t), df));
+}
+
+/// Chi-square test of a 2x2 table [[a, b], [c, d]] without continuity correction; two-sided p.
+/// Use fisher_exact when any expected count is below 5.
+function Number chi_square_2x2(int a, int b, int c, int d) {
+    int n = a + b + c + d;
+    if (a < 0 || b < 0 || c < 0 || d < 0 || n == 0) { throw "counts must be 0 or more, not all 0"; }
+    Number den = (a + b) * (c + d) * (a + c) * (b + d);
+    if (den == 0) { throw "a row or column total is 0: the test is undefined"; }
+    Number chi = n * pow(a * d - b * c, 2) / den;
+    return 1 - chi_square_cdf(chi, 1);
+}
+
+/// Smallest expected count of a 2x2 table (chi-square needs it to be 5 or more).
+function Number min_expected_2x2(int a, int b, int c, int d) {
+    int n = a + b + c + d;
+    return min(min((a + b) * (a + c), (a + b) * (b + d)), min((c + d) * (a + c), (c + d) * (b + d))) / n;
+}
+
+function Number hypergeometric_p(int a, int r1, int c1, int n) {
+    return exp(lgamma(r1 + 1) + lgamma(n - r1 + 1) + lgamma(c1 + 1) + lgamma(n - c1 + 1)
+               - lgamma(n + 1) - lgamma(a + 1) - lgamma(r1 - a + 1) - lgamma(c1 - a + 1) - lgamma(n - r1 - c1 + a + 1));
+}
+
+/// Fisher's exact test for a 2x2 table [[a, b], [c, d]]: two-sided p (sum of tables no more
+/// likely than the one seen, as R's fisher.test).
+function Number fisher_exact(int a, int b, int c, int d) {
+    if (a < 0 || b < 0 || c < 0 || d < 0) { throw "counts must be 0 or more"; }
+    int r1 = a + b;
+    int c1 = a + c;
+    int n = a + b + c + d;
+    Number seen = hypergeometric_p(a, r1, c1, n);
+    Number p = 0;
+    for (int x = max(0, r1 + c1 - n); x <= min(r1, c1); x++) {
+        Number px = hypergeometric_p(x, r1, c1, n);
+        if (px <= seen * (1 + 0.0000001)) { p = p + px; }
+    }
+    return min(1, p);
+}
+
+// ---- association --------------------------------------------------------------------------------
+
+/// Pearson's correlation coefficient.
+function Number pearson_r(List<Number> x, List<Number> y) {
+    if (x.length != y.length) { throw "x and y need the same number of values"; }
+    need_values(x, 3);
+    Number mx = mean(x);
+    Number my = mean(y);
+    Number sxy = 0;
+    Number sxx = 0;
+    Number syy = 0;
+    for (int i = 0; i < x.length; i++) {
+        sxy = sxy + (x[i] - mx) * (y[i] - my);
+        sxx = sxx + (x[i] - mx) * (x[i] - mx);
+        syy = syy + (y[i] - my) * (y[i] - my);
+    }
+    if (sxx == 0 || syy == 0) { throw "a variable has no spread"; }
+    return sxy / sqrt(sxx * syy);
+}
+
+/// Least-squares line y = intercept + slope x: [intercept, slope].
+function List<Number> linear_fit(List<Number> x, List<Number> y) {
+    if (x.length != y.length) { throw "x and y need the same number of values"; }
+    need_values(x, 2);
+    Number mx = mean(x);
+    Number my = mean(y);
+    Number sxy = 0;
+    Number sxx = 0;
+    for (int i = 0; i < x.length; i++) {
+        sxy = sxy + (x[i] - mx) * (y[i] - my);
+        sxx = sxx + (x[i] - mx) * (x[i] - mx);
+    }
+    if (sxx == 0) { throw "x has no spread"; }
+    Number slope = sxy / sxx;
+    return [my - slope * mx, slope];
+}
+
+// ---- survival ------------------------------------------------------------------------------------
+
+/// Kaplan-Meier survival from follow-up times and whether each ended in the event (true) or
+/// was censored (false). One step per time with at least one event.
+function List<SurvivalStep> kaplan_meier(List<Number> times, List<bool> events) {
+    if (times.length != events.length) { throw "times and events need the same length"; }
+    need_values(times, 1);
+    List<Number> distinct = [];
+    for (int i = 0; i < times.length; i++) {
+        if (times[i] < 0) { throw "follow-up times can't be negative"; }
+        if (events[i] && !distinct.contains(times[i])) { distinct.append(times[i]); }
+    }
+    distinct.sort();
+    List<SurvivalStep> out = [];
+    Number s = 1;
+    for (Number t : distinct) {
+        int at_risk = 0;
+        int d = 0;
+        for (int i = 0; i < times.length; i++) {
+            if (times[i] >= t) { at_risk++; }
+            if (times[i] == t && events[i]) { d++; }
+        }
+        s = s * (1 - d / at_risk);
+        out.append(SurvivalStep(time: t, at_risk: at_risk, events: d, survival: s));
+    }
+    return out;
+}
+
+/// Median survival: the first time survival falls to 0.5 or below, or -1 if it never does.
+function Number median_survival(List<SurvivalStep> curve) {
+    for (SurvivalStep st : curve) {
+        if (st.survival <= 0.5) { return st.time; }
+    }
+    return -1;
+}

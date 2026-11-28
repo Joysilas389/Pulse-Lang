@@ -1,0 +1,153 @@
+/// DICOM metadata: tags, UIDs, reading the text dump of a DICOM file (DCMTK's dcmdump, or
+/// pydicom printed the same way), and de-identification following the DICOM PS3.15 Basic
+/// Application Level Confidentiality Profile: identifying attributes removed or replaced,
+/// every private (odd-group) tag stripped, and burned-in annotation flagged.
+///
+/// Pixel data is never loaded: Pulse works on the metadata dump, so a large CT or MRI series
+/// costs only its header. An image whose pixels may show names (BurnedInAnnotation YES, or
+/// unknown for ultrasound and secondary capture) needs a person to check or mask it: no
+/// metadata tool can clean pixels.
+
+/// One data element.
+class DicomElement {
+    group: Text;
+    element: Text;
+    vr: Text;
+    value: Text;
+    keyword: Text = "";
+
+    action tag() -> Text { return "({self.group},{self.element})"; }
+}
+
+/// The result of de-identifying a header.
+class DicomDeidentified {
+    elements: List<DicomElement>;
+    removed: List<Text>;
+    warnings: List<Text>;
+
+    action safe_to_share() -> bool { return self.warnings.is_empty(); }
+}
+
+/// Attributes the Basic Profile removes or replaces (a common subset; check PS3.15 table E.1-1
+/// for your data): tag -> keyword.
+const PHI_TAGS = {
+    "(0008,0050)": "AccessionNumber", "(0008,0080)": "InstitutionName", "(0008,0081)": "InstitutionAddress",
+    "(0008,0090)": "ReferringPhysicianName", "(0008,0092)": "ReferringPhysicianAddress",
+    "(0008,0094)": "ReferringPhysicianTelephoneNumbers", "(0008,1010)": "StationName",
+    "(0008,1040)": "InstitutionalDepartmentName", "(0008,1048)": "PhysiciansOfRecord",
+    "(0008,1050)": "PerformingPhysicianName", "(0008,1060)": "NameOfPhysiciansReadingStudy",
+    "(0008,1070)": "OperatorsName", "(0010,0010)": "PatientName", "(0010,0020)": "PatientID",
+    "(0010,0030)": "PatientBirthDate", "(0010,0032)": "PatientBirthTime", "(0010,1000)": "OtherPatientIDs",
+    "(0010,1001)": "OtherPatientNames", "(0010,1040)": "PatientAddress", "(0010,1060)": "PatientMotherBirthName",
+    "(0010,2154)": "PatientTelephoneNumbers", "(0010,21B0)": "AdditionalPatientHistory",
+    "(0010,4000)": "PatientComments", "(0018,1000)": "DeviceSerialNumber", "(0020,0010)": "StudyID",
+    "(0032,1032)": "RequestingPhysician", "(0040,0006)": "ScheduledPerformingPhysicianName",
+    "(0040,A123)": "PersonName"
+};
+
+// ---- tags and UIDs -------------------------------------------------------------------------------
+
+/// Whether a tag is written (gggg,eeee) in hexadecimal.
+function bool tag_valid(Text tag) { return tag.matches("\\([0-9A-Fa-f]{4},[0-9A-Fa-f]{4}\\)"); }
+
+/// Private tags have an odd group number. They can hold anything, names included.
+function bool is_private_group(Text group) {
+    Text last = group.substring(3, 4).upper();
+    return ["1", "3", "5", "7", "9", "B", "D", "F"].contains(last);
+}
+
+/// Whether a UID is valid: at most 64 characters, digits in dot-separated parts, no part with a
+/// leading zero (except a part that is just 0).
+function bool dicom_uid_valid(Text uid) {
+    if (uid.length == 0 || uid.length > 64) { return false; }
+    return uid.matches("(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*))*");
+}
+
+// ---- reading a header dump ---------------------------------------------------------------------------
+
+/// Read the text dump of a DICOM header (dcmdump style), one element per line:
+///   (0010,0010) PN [Owusu^Ama]   #  10, 1 PatientName
+/// Pixel data (7FE0,0010) is listed without its value; sequence items and lines that aren't
+/// elements are skipped.
+function List<DicomElement> parse_dump(Text dump) {
+    List<DicomElement> out = [];
+    for (Text raw : dump.split("\n")) {
+        Text line = raw.trim();
+        if (line.length < 14 || !tag_valid(line.substring(0, 11))) { continue; }
+        Text group = line.substring(1, 5).upper();
+        Text element = line.substring(6, 10).upper();
+        Text vr = line.substring(12, 14);
+        Text value = "";
+        Text keyword = "";
+        int hash = line.index_of("#");
+        if (hash >= 0) {
+            List<Text> after = line.substring(hash + 1, line.length).trim().split(" ");
+            keyword = after[after.length - 1];
+        }
+        if (group == "7FE0" && element == "0010") {
+            value = "";                                    // pixel data: never loaded
+        } else {
+            int open = line.index_of("[");
+            int close = line.index_of("]");
+            if (open >= 0 && close > open) { value = line.substring(open + 1, close); }
+            elseif (open < 0) {
+                Text rest = hash >= 0 ? line.substring(14, hash) : line.substring(14, line.length);
+                value = rest.trim();
+            }
+        }
+        out.append(DicomElement(group: group, element: element, vr: vr, value: value, keyword: keyword));
+    }
+    return out;
+}
+
+/// The value of a tag in a header, or "" when it isn't there.
+function Text value_of(List<DicomElement> elements, Text tag) {
+    for (DicomElement e : elements) {
+        if (e.tag() == tag.upper()) { return e.value; }
+    }
+    return "";
+}
+
+// ---- de-identification --------------------------------------------------------------------------------
+
+/// De-identify a header: identifying attributes are removed, PatientName and PatientID become the
+/// pseudonym you give (from pseudonymize() or your study's subject ID), every private tag is
+/// stripped, UIDs are kept (map them with your PACS if they must change), and warnings say what
+/// still needs a person: burned-in annotation, modalities known to burn in text, missing pseudonym.
+function DicomDeidentified deidentify_header(List<DicomElement> elements, Text pseudonym) {
+    List<DicomElement> kept = [];
+    List<Text> removed = [];
+    List<Text> warnings = [];
+    if (pseudonym.trim().is_empty()) { warnings.append("no pseudonym given: PatientName and PatientID are left empty"); }
+    for (DicomElement e : elements) {
+        Text t = e.tag();
+        if (is_private_group(e.group)) { removed.append(t + " private"); continue; }
+        if (PHI_TAGS.has(t)) {
+            removed.append(t + " " + PHI_TAGS[t]);
+            if (t == "(0010,0010)" || t == "(0010,0020)") {
+                kept.append(DicomElement(group: e.group, element: e.element, vr: e.vr, value: pseudonym, keyword: e.keyword));
+            }
+            continue;
+        }
+        kept.append(e);
+    }
+    Text burned = value_of(elements, "(0028,0301)").upper();
+    Text modality = value_of(elements, "(0008,0060)").upper();
+    if (burned == "YES") { warnings.append("BurnedInAnnotation is YES: names may be in the pixels; mask or exclude the image"); }
+    elseif (burned.is_empty() && (modality == "US" || modality == "OT" || modality == "SC" || modality == "XC")) {
+        warnings.append("modality " + modality + " often has text burned into the pixels and BurnedInAnnotation is missing: check the image");
+    }
+    kept.append(DicomElement(group: "0012", element: "0062", vr: "CS", value: "YES", keyword: "PatientIdentityRemoved"));
+    kept.append(DicomElement(group: "0012", element: "0063", vr: "LO", value: "DICOM PS3.15 E.1 Basic Profile (Pulse dicom library)",
+                             keyword: "DeidentificationMethod"));
+    return DicomDeidentified(elements: kept, removed: removed, warnings: warnings);
+}
+
+/// A header back as dump lines.
+function Text to_dump(List<DicomElement> elements) {
+    List<Text> out = [];
+    for (DicomElement e : elements) {
+        out.append(e.tag() + " " + e.vr + " [" + e.value + "]  # " + e.keyword);
+    }
+    return out.join("\n");
+}

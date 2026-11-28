@@ -1,0 +1,129 @@
+/// openEHR: archetype IDs, and compositions in the FLAT (simplified) JSON format that openEHR
+/// servers such as EHRbase accept, with typed values (DV_QUANTITY, DV_CODED_TEXT, DV_TEXT,
+/// DV_DATE_TIME) and vital-sign helpers for the international archetypes (blood pressure,
+/// pulse, body temperature).
+///
+/// FLAT paths depend on your template: pass the path prefix your template uses (for example
+/// "vital_signs/blood_pressure:0/any_event:0"). The template itself is made in a modelling tool
+/// (Archetype Designer) and uploaded to the server.
+
+/// The parts of an archetype ID such as openEHR-EHR-OBSERVATION.blood_pressure.v2.
+class ArchetypeId {
+    originator: Text;
+    rm_name: Text;
+    rm_entity: Text;
+    concept: Text;
+    version: int;
+}
+
+/// A composition being filled in, as FLAT paths and JSON values.
+class FlatComposition {
+    template_id: Text;
+    values: Map<Text, Text> = {};
+
+    action count() -> int { return self.values.keys().length; }
+}
+
+// ---- archetype IDs -------------------------------------------------------------------------------
+
+/// Whether an archetype ID is well formed: originator-RM-ENTITY.concept(-specialisation).vN
+/// (optionally vN.minor.patch).
+function bool archetype_id_valid(Text id) {
+    return id.matches("[A-Za-z][A-Za-z0-9_]*-[A-Za-z][A-Za-z0-9_]*-[A-Z][A-Z0-9_]*\\.[a-z][a-z0-9_]*(-[a-z0-9_]+)*\\.v[0-9]+(\\.[0-9]+\\.[0-9]+)?");
+}
+
+/// The parts of an archetype ID.
+function ArchetypeId parse_archetype_id(Text id) {
+    if (!archetype_id_valid(id)) { throw "'" + id + "' is not an archetype ID like openEHR-EHR-OBSERVATION.blood_pressure.v2"; }
+    List<Text> dot = id.split(".");
+    List<Text> head = dot[0].split("-");
+    Text v = dot[2].substring(1, dot[2].length);
+    return ArchetypeId(originator: head[0], rm_name: head[1], rm_entity: head[2], concept: dot[1], version: number(v));
+}
+
+// ---- compositions --------------------------------------------------------------------------------
+
+/// A new FLAT composition with the context every composition needs: language and territory
+/// (ISO codes such as "en" and "GH") and the composer's name.
+function FlatComposition flat_composition(Text template_id, Text language, Text territory, Text composer) {
+    if (template_id.trim().is_empty()) { throw "a composition needs its template ID"; }
+    if (!language.matches("[a-z]{2}")) { throw "language is a two-letter ISO 639-1 code, e.g. en"; }
+    if (!territory.matches("[A-Z]{2}")) { throw "territory is a two-letter ISO 3166 code, e.g. GH"; }
+    if (composer.trim().is_empty()) { throw "a composition needs the composer's name"; }
+    FlatComposition c = FlatComposition(template_id: template_id);
+    c.values["ctx/language"] = to_json(language);
+    c.values["ctx/territory"] = to_json(territory);
+    c.values["ctx/composer_name"] = to_json(composer);
+    return c;
+}
+
+function void check_path(Text path) {
+    if (!path.matches("[a-z][a-z0-9_]*(:[0-9]+)?(/[a-z][a-z0-9_]*(:[0-9]+)?)*")) {
+        throw "'" + path + "' is not a FLAT path like vital_signs/blood_pressure:0/any_event:0/systolic";
+    }
+}
+
+/// A DV_TEXT value.
+function void set_text(FlatComposition c, Text path, Text value) {
+    check_path(path);
+    c.values[path] = to_json(value);
+}
+
+/// A DV_QUANTITY value: magnitude and UCUM unit, which must be one the archetype allows.
+function void set_quantity(FlatComposition c, Text path, Number magnitude, Text unit, List<Text> allowed_units) {
+    check_path(path);
+    if (!allowed_units.contains(unit)) { throw "unit '" + unit + "' is not allowed here: use " + allowed_units.join(" or "); }
+    c.values[path + "|magnitude"] = to_json(magnitude);
+    c.values[path + "|unit"] = to_json(unit);
+}
+
+/// A DV_CODED_TEXT value: code, display value and terminology (local codes are at0... or
+/// "local"; external terminologies such as SNOMED-CT).
+function void set_coded(FlatComposition c, Text path, Text code, Text value, Text terminology) {
+    check_path(path);
+    c.values[path + "|code"] = to_json(code);
+    c.values[path + "|value"] = to_json(value);
+    c.values[path + "|terminology"] = to_json(terminology);
+}
+
+/// A DV_DATE_TIME value (ISO 8601 with a time zone).
+function void set_datetime(FlatComposition c, Text path, Text when) {
+    check_path(path);
+    if (!when.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2})")) {
+        throw "a DV_DATE_TIME is ISO 8601 with a time zone, e.g. 2026-11-28T08:30:00Z";
+    }
+    c.values[path] = to_json(when);
+}
+
+// ---- vital signs (international archetypes) -------------------------------------------------------
+
+/// Blood pressure (openEHR-EHR-OBSERVATION.blood_pressure.v2): systolic and diastolic in mm[Hg].
+/// prefix: the event path in your template, e.g. "vital_signs/blood_pressure:0/any_event:0".
+function void add_blood_pressure(FlatComposition c, Text prefix, Number systolic, Number diastolic) {
+    if (systolic <= diastolic) { throw "systolic must be above diastolic"; }
+    if (systolic > 300 || diastolic < 10) { throw "blood pressure outside 10-300 mm[Hg]: check the entry"; }
+    set_quantity(c, prefix + "/systolic", systolic, "mm[Hg]", ["mm[Hg]"]);
+    set_quantity(c, prefix + "/diastolic", diastolic, "mm[Hg]", ["mm[Hg]"]);
+}
+
+/// Pulse rate (openEHR-EHR-OBSERVATION.pulse.v2) in /min.
+function void add_pulse_rate(FlatComposition c, Text prefix, Number rate) {
+    if (rate < 0 || rate > 350) { throw "pulse outside 0-350 /min: check the entry"; }
+    set_quantity(c, prefix + "/rate", rate, "/min", ["/min"]);
+}
+
+/// Body temperature (openEHR-EHR-OBSERVATION.body_temperature.v2) in Cel or [degF].
+function void add_body_temperature(FlatComposition c, Text prefix, Number temperature, Text unit) {
+    if (unit == "Cel" && (temperature < 25 || temperature > 45)) { throw "temperature outside 25-45 Cel: check the entry"; }
+    set_quantity(c, prefix + "/temperature", temperature, unit, ["Cel", "[degF]"]);
+}
+
+/// The composition as FLAT JSON, paths sorted. Post it to the server with the template ID
+/// (EHRbase: POST /ehr/{ehr_id}/composition?templateId=...&format=FLAT).
+function Text flat_json(FlatComposition c) {
+    List<Text> keys = c.values.keys();
+    keys.sort();
+    List<Text> parts = [];
+    for (Text k : keys) { parts.append(to_json(k) + ":" + c.values[k]); }
+    return '{' + parts.join(",") + '}';
+}

@@ -1,0 +1,63 @@
+import "hl7.pulse";
+
+function Text oru() {
+    return "MSH|^~\\&|LAB|KBTH|EHR|KBTH|20261128083000||ORU^R01|MSG0001|P|2.5\r" +
+           "PID|1||KBTH-001234^^^KBTH^MR~GHA-778^^^NIA^NI||Owusu^Ama||20220314|F\r" +
+           "OBR|1|||CBC^Full blood count\r" +
+           "OBX|1|NM|718-7^Hemoglobin^LN||7.9|g/dL|11.0-14.0|L|||F\r" +
+           "OBX|2|NM|6690-2^Leukocytes^LN||14.2|10*9/L|4.0-11.0|H|||F\r" +
+           "OBX|3|ST|8251-1^Comment^LN||Sample \\T\\ smear\\F\\ reviewed||||||F";
+}
+
+test "header and separators" {
+    Text m = oru();
+    assert message_type(m) == "ORU^R01";
+    assert control_id(m) == "MSG0001" && hl7_version(m) == "2.5";
+    Map<Text, Text> s = separators(m);
+    assert s["field"] == "|" && s["component"] == "^" && s["repetition"] == "~" && s["escape"] == "\\" && s["subcomponent"] == "&";
+    assert message_problems(m).is_empty();
+    assert throws "Thrown" { separators("PID|1"); }
+}
+
+test "unusual separators are read from MSH, never assumed" {
+    Text m = "MSH*@#!$*LAB*KBTH*EHR*KBTH*20261128**ORU@R01*X9*P*2.3\nOBX*1*NM*718-7@Hemoglobin@LN**8.1*g/dL*11-14*L***F";
+    assert separators(m)["component"] == "@" && separators(m)["repetition"] == "#";
+    assert message_type(m) == "ORU^R01";
+    List<Hl7Observation> obs = observations(m);
+    assert obs.length == 1 && obs[0].code == "718-7" && obs[0].value == "8.1" && obs[0].flag == "L";
+}
+
+test "every OBX, escapes decoded, missing trailing fields" {
+    List<Hl7Observation> obs = observations(oru());
+    assert obs.length == 3;
+    assert obs[0].describe() == "Hemoglobin (718-7): 7.9 g/dL [L]";
+    assert obs[1].reference_range == "4.0-11.0" && obs[1].flag == "H";
+    assert obs[2].value == "Sample & smear| reviewed";
+    assert obs[2].unit == "" && obs[2].flag == "";
+    assert segment_count(oru(), "OBX") == 3;
+}
+
+test "repetitions and identifying segments" {
+    List<Text> ids = repetitions(oru(), "PID", 3);
+    assert ids.length == 2;
+    assert ids[0] == "KBTH-001234^^^KBTH^MR" && ids[1].starts_with("GHA-778^");
+    assert repetitions(oru(), "ZZZ", 1).is_empty();
+}
+
+test "problems that make a message unsafe" {
+    List<Text> p = message_problems("MSH|^~\\&|LAB|KBTH|EHR|KBTH|20261128||||P|\rOBX|1");
+    assert p.contains("MSH-9 (message type) is empty");
+    assert p.contains("MSH-10 (control ID) is empty");
+    assert p.contains("MSH-12 (version) is empty");
+    assert message_problems("PID|1")[0] == "the message must start with an MSH segment";
+}
+
+test "building: escaping, OBX and ACK" {
+    Map<Text, Text> s = separators(oru());
+    assert escape_text("a|b^c&d\\e~f", s) == "a\\F\\b\\S\\c\\T\\d\\E\\e\\R\\f";
+    assert obx_numeric(1, "718-7", "Hemoglobin", 7.9, "g/dL", "11.0-14.0", "L") == "OBX|1|NM|718-7^Hemoglobin^LN||7.9|g/dL|11.0-14.0|L|||F";
+    Text a = ack(oru(), "AA", "received", "20261128083005");
+    assert a == "MSH|^~\\&|EHR|KBTH|LAB|KBTH|20261128083005||ACK^R01|MSG0001-ACK|P|2.5\rMSA|AA|MSG0001|received";
+    assert message_type(a) == "ACK^R01";
+    assert throws "Thrown" { ack(oru(), "OK", "", "20261128"); }
+}

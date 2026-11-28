@@ -1,0 +1,14 @@
+{
+ "name": "dhis2",
+ "version": "1.0.0",
+ "description": "DHIS2: UID checks and generation, period codes for every period type (ISO Weekly vs Sunday/epi weeks kept apart), value-type checks, aggregate data value sets with duplicate merging, stable ordering and sync IDs for offline clinics (uses epi)",
+ "main": "dhis2.pulse",
+ "files": [
+  "dhis2.pulse",
+  "dhis2_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {
+  "epi": "1.0.0"
+ }
+}

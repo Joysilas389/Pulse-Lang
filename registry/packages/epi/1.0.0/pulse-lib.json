@@ -1,0 +1,14 @@
+{
+ "name": "epi",
+ "version": "1.0.0",
+ "description": "Epidemiology: 2x2 tables (risk ratio, odds ratio with Haldane-Anscombe correction, risk difference, NNT), diagnostic accuracy, incidence rates, proportions and SMR with exact intervals, vaccine effectiveness, direct standardisation, ISO and MMWR epidemiological weeks (uses stats)",
+ "main": "epi.pulse",
+ "files": [
+  "epi.pulse",
+  "epi_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {
+  "stats": "1.0.0"
+ }
+}

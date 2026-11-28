@@ -42,6 +42,14 @@ echo maintenance_rate(14 kg);      // 48 mL/h
 | `genomics` | genome builds (GRCh37/38), chromosome names and order, regions, genes, HGVS parsing, depth and breadth of coverage, FASTQ reads and Phred scores, trimming (uses `sequence`) |
 | `variants` | VCF parsing (multi-allelic split, INFO, genotypes), variant types, Ti/Tv, frameshifts, zygosity, allele frequency, Hardy-Weinberg, carrier frequency, ACMG/AMP 2015 combining rules (uses `genomics`) |
 | `pharmacogenomics` | star-allele diplotypes, CPIC activity scores and phenotypes for CYP2D6, CYP2C19, CYP2B6, TPMT, DPYD, with advice for codeine, clopidogrel, efavirenz, thiopurines, fluoropyrimidines |
+| `stats` | summaries, normal/t/chi-square/binomial distributions, Wilson and exact intervals, Welch t, chi-square, Fisher exact, correlation, linear fit, Kaplan-Meier survival |
+| `epi` | 2x2 tables, risk and odds ratios, NNT, diagnostic accuracy and likelihood ratios, incidence rates, SMR, vaccine effectiveness, direct standardisation, ISO and epidemiological (MMWR) weeks (uses `stats`) |
+| `hl7` | HL7 v2: separators read from MSH, header checks, OBX observations, repetitions, escaping, OBX and ACK building; PID values stay confidential |
+| `fhir` | FHIR R4 Patient, Observation and Condition resources and Bundles, with ID, code, date, LOINC and reference checks (uses `terminology`) |
+| `omop` | OMOP CDM v5.4 person, visit, condition and measurement rows as CSV, standard concepts for sex, visit type, common LOINC tests and UCUM units (uses `terminology`) |
+| `openehr` | archetype IDs and openEHR FLAT compositions with checked paths, units and vital signs |
+| `dicom` | DICOM headers from dcmdump text, tag and UID checks, Basic Profile header de-identification with burned-in text warnings (no pixels loaded) |
+| `dhis2` | DHIS2 UIDs, period strings (ISO and epidemiological weeks), value type checks, duplicate merging, data value set JSON (uses `epi`) |
 | `terminology` | ICD-11 and ICD-10 chapters, ICD-11 stems and extension codes, an ICD-10 to ICD-11 starter map, LOINC and SNOMED CT check digits and common codes |
 
 **1.1.0 versions (Pulse 1.14.1).** After an outside review: `sequence` (IUPAC codes, soft-masked
@@ -54,6 +62,12 @@ the WHO 0.7 cm rule), `oncology` (`calvert_dose` with or without the 125 mL/min 
 warnings, full RECIST 1.1), `maternal` (45-week limit, LMP versus ultrasound dating), `meds`
 (`InteractionReport` that is never "exhaustive"), `ecrf` (hash-chained audit trail, audited
 unlock) and `cdisc` (ISO 8601 partial dates and times, SDTM name checks, pinned CT version).
+
+**Pulse 1.15: one formula, one place.** Statistics now live only in `stats` and epidemiology only
+in `epi`. `growth` 1.1.0 takes `normal_cdf` from `stats`, `genomics` 1.1.0 takes `mean` from
+`stats`, and `safety` 1.1.0 works out incidence and rates per 100 patient-years with `epi`
+(`cdisc` 1.1.0 now uses `safety` 1.1.0). A test checks that the libraries never import each
+other in a circle.
 Each README has a "New in 1.1.0" list. The 1.0.0 versions stay in the registry unchanged.
 
 **No overlaps.** Each formula lives in one library. A library that needs another's formula

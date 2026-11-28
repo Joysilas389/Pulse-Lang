@@ -1,0 +1,14 @@
+{
+ "name": "fhir",
+ "version": "1.0.0",
+ "description": "FHIR R4 (4.0.1): primitive type checks (id, code, date, dateTime, instant), Patient, Observation and Condition builders, Bundles with fullUrl and reference-integrity checks, version pinned in every Bundle (uses terminology)",
+ "main": "fhir.pulse",
+ "files": [
+  "fhir.pulse",
+  "fhir_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {
+  "terminology": "1.0.0"
+ }
+}

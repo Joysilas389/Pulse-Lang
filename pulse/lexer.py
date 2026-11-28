@@ -130,7 +130,7 @@ def tokenize(src: str) -> list[Token]:
                 if ch == "\\" and i + 1 < n:
                     esc = src[i + 1]
                     # like PHP: an unknown escape such as \d keeps its backslash (handy in patterns)
-                    buf.append({"n": "\n", "t": "\t", '"': '"', "\\": "\\", "{": "{", "}": "}", "$": "$"}.get(esc, "\\" + esc))
+                    buf.append({"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\", "{": "{", "}": "}", "$": "$"}.get(esc, "\\" + esc))
                     advance(2)
                     continue
                 if ch == "{" and src.startswith("{{", i):

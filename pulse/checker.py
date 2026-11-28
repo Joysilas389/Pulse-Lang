@@ -32,7 +32,7 @@ BUILTINS = {"consult", "panel", "resolve", "print", "text", "pseudonymize", "dec
             "extract", "mentions", "redact", "records", "save", "find", "id_of", "has_consent",
             "choose", "pick", "given_doses",
             # everyday tools (v1.1)
-            "number", "is_number", "range", "sum", "sqrt", "pow", "ln", "exp", "log10",
+            "number", "is_number", "range", "sum", "sqrt", "pow", "ln", "exp", "log10", "erf", "lgamma",
             "read_text", "write_text", "append_text", "file_exists",
             "to_json", "from_json", "read_json", "write_json", "sha256",
             # dates and codes (v1.3)
@@ -62,7 +62,7 @@ METHOD_ALIASES = {"startsWith": "starts_with", "endsWith": "ends_with", "indexOf
                   "isEmpty": "is_empty", "removeAt": "remove_at", "toLowerCase": "lower",
                   "toUpperCase": "upper", "toUpper": "upper", "toLower": "lower",
                   "replaceAll": "replace_all", "findAll": "find_all"}
-STDLIB_FUNCS = {"number", "is_number", "range", "sum", "sqrt", "pow", "ln", "exp", "log10", "read_text", "write_text",
+STDLIB_FUNCS = {"number", "is_number", "range", "sum", "sqrt", "pow", "ln", "exp", "log10", "erf", "lgamma", "read_text", "write_text",
                 "append_text", "file_exists", "to_json", "from_json", "read_json", "write_json", "sha256",
                 "date", "today", "age_years", "age_months", "age_days",
                 "format", "random_int", "shuffle", "random_seed", "log", "http_get", "http_post",
@@ -1851,7 +1851,7 @@ class Checker:
                     if not plain_number(t):
                         self.err(a, "TypeError", f"pow() works on plain Numbers, got {t}")
             return NUMBER, taint
-        if name in ("ln", "exp", "log10"):
+        if name in ("ln", "exp", "log10", "erf", "lgamma"):
             if need(1, f"{name}() takes one plain Number, e.g. {name}(2)"):
                 if not plain_number(args[0][0]):
                     self.err(e.args[0], "TypeError", f"{name}() works on plain Numbers, got {args[0][0]}",

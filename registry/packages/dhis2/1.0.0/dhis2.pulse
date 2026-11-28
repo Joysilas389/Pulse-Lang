@@ -1,0 +1,150 @@
+/// DHIS2 (used by Ghana's health service and most national health information systems):
+/// UIDs, period codes for every period type, value-type checks, and aggregate data value sets
+/// ready for POST /api/dataValueSets, built to be safe on clinics with poor connectivity:
+/// duplicates are merged and each payload has a stable sync ID, so sending it twice can be
+/// detected and does no harm.
+///
+/// Weeks: DHIS2 "Weekly" periods are ISO 8601 weeks (2026W48); "WeeklySunday" periods start on
+/// Sunday (2026SunW47) and are numbered like MMWR epidemiological weeks. Both come from the epi
+/// library (imported), so the two are never confused.
+
+import epi;
+
+/// One aggregate value: data element, period, organisation unit, category option combo, value.
+class DataValue {
+    data_element: Text;
+    period: Text;
+    org_unit: Text;
+    category_option_combo: Text = "";
+    value: Text;
+    comment: Text = "";
+
+    action key() -> Text { return "{self.data_element}/{self.period}/{self.org_unit}/{self.category_option_combo}"; }
+}
+
+// ---- UIDs ----------------------------------------------------------------------------------------
+
+/// Whether a DHIS2 UID is valid: 11 letters and digits, starting with a letter.
+function bool dhis2_uid_valid(Text uid) { return uid.matches("[A-Za-z][A-Za-z0-9]{10}"); }
+
+/// A new random UID (call random_seed() first for repeatable tests).
+function Text generate_uid() {
+    Text letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    Text all = letters + "0123456789";
+    int first = random_int(0, letters.length - 1);
+    Text out = letters.substring(first, first + 1);
+    for (int i = 0; i < 10; i++) {
+        int k = random_int(0, all.length - 1);
+        out = out + all.substring(k, k + 1);
+    }
+    return out;
+}
+
+// ---- periods -------------------------------------------------------------------------------------
+
+function Text two_digits(int n) { return n < 10 ? "0{n}" : "{n}"; }
+
+/// The DHIS2 period code that holds a date: Daily (20261128), Weekly (ISO week, 2026W48),
+/// WeeklySunday (2026SunW47), Monthly (202611), Quarterly (2026Q4) or Yearly (2026).
+function Text period_for(Date d, Text period_type) {
+    switch (period_type) {
+        case "Daily" -> return "{d.year}" + two_digits(d.month) + two_digits(d.day);
+        case "Weekly" -> {
+            List<int> w = iso_week(d);
+            return "{w[0]}W{w[1]}";
+        }
+        case "WeeklySunday" -> {
+            List<int> w = epi_week(d);
+            return "{w[0]}SunW{w[1]}";
+        }
+        case "Monthly" -> return "{d.year}" + two_digits(d.month);
+        case "Quarterly" -> return "{d.year}Q" + ceil(d.month / 3);
+        case "Yearly" -> return "{d.year}";
+        default -> throw "period type is Daily, Weekly, WeeklySunday, Monthly, Quarterly or Yearly";
+    }
+}
+
+/// The period type of a period code, or "" when it isn't one.
+function Text period_type_of(Text p) {
+    if (p.matches("[0-9]{4}(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])")) { return "Daily"; }
+    if (p.matches("[0-9]{4}W([1-9]|[1-4][0-9]|5[0-3])")) { return "Weekly"; }
+    if (p.matches("[0-9]{4}SunW([1-9]|[1-4][0-9]|5[0-3])")) { return "WeeklySunday"; }
+    if (p.matches("[0-9]{4}(0[1-9]|1[0-2])")) { return "Monthly"; }
+    if (p.matches("[0-9]{4}Q[1-4]")) { return "Quarterly"; }
+    if (p.matches("[0-9]{4}")) { return "Yearly"; }
+    return "";
+}
+
+// ---- values --------------------------------------------------------------------------------------
+
+/// Whether a value fits a DHIS2 value type: NUMBER, INTEGER, INTEGER_POSITIVE,
+/// INTEGER_ZERO_OR_POSITIVE, PERCENTAGE, BOOLEAN, TRUE_ONLY, TEXT, DATE.
+function bool value_fits(Text value, Text value_type) {
+    Text v = value.trim();
+    switch (value_type) {
+        case "NUMBER" -> return v.matches("-?[0-9]+(\\.[0-9]+)?");
+        case "INTEGER" -> return v.matches("-?[0-9]+");
+        case "INTEGER_POSITIVE" -> return v.matches("[0-9]+") && number(v) > 0;
+        case "INTEGER_ZERO_OR_POSITIVE" -> return v.matches("[0-9]+");
+        case "PERCENTAGE" -> return v.matches("[0-9]+(\\.[0-9]+)?") && number(v) <= 100;
+        case "BOOLEAN" -> return v == "true" || v == "false";
+        case "TRUE_ONLY" -> return v == "true";
+        case "TEXT" -> return v.length <= 50000;
+        case "DATE" -> return v.matches("[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])");
+        default -> throw "unknown DHIS2 value type " + value_type;
+    }
+}
+
+/// What is wrong with a data value before it is sent: bad UIDs or period.
+function List<Text> value_problems(DataValue v) {
+    List<Text> out = [];
+    if (!dhis2_uid_valid(v.data_element)) { out.append(v.key() + ": data element is not a DHIS2 UID"); }
+    if (!dhis2_uid_valid(v.org_unit)) { out.append(v.key() + ": org unit is not a DHIS2 UID"); }
+    if (!v.category_option_combo.is_empty() && !dhis2_uid_valid(v.category_option_combo)) {
+        out.append(v.key() + ": category option combo is not a DHIS2 UID");
+    }
+    if (period_type_of(v.period).is_empty()) { out.append(v.key() + ": '" + v.period + "' is not a DHIS2 period"); }
+    return out;
+}
+
+/// The values with duplicates merged: one value per data element, period, org unit and
+/// category option combo, the last one entered winning (a re-entry corrects the first).
+function List<DataValue> merge_duplicates(List<DataValue> values) {
+    Map<Text, int> at = {};
+    List<DataValue> out = [];
+    for (DataValue v : values) {
+        if (at.has(v.key())) { out[at[v.key()]] = v; }
+        else {
+            at[v.key()] = out.length;
+            out.append(v);
+        }
+    }
+    return out;
+}
+
+/// A data value set as JSON for POST /api/dataValueSets. Values are checked and duplicates
+/// merged first; values are sorted so the same data always gives the same text.
+function Text data_value_set_json(Text data_set, Text complete_date, List<DataValue> values) {
+    if (!dhis2_uid_valid(data_set)) { throw "data set is not a DHIS2 UID"; }
+    if (!complete_date.is_empty() && !value_fits(complete_date, "DATE")) { throw "completeDate is YYYY-MM-DD"; }
+    List<Text> problems = [];
+    for (DataValue v : values) { for (Text p : value_problems(v)) { problems.append(p); } }
+    if (!problems.is_empty()) { throw "not sent: " + problems.join("; "); }
+    List<DataValue> merged = merge_duplicates(values);
+    List<Text> rows = [];
+    for (DataValue v : merged) {
+        Text coc = v.category_option_combo.is_empty() ? "" : ',"categoryOptionCombo":' + to_json(v.category_option_combo);
+        Text note = v.comment.is_empty() ? "" : ',"comment":' + to_json(v.comment);
+        rows.append('{"dataElement":' + to_json(v.data_element) + ',"period":' + to_json(v.period) + ',"orgUnit":' + to_json(v.org_unit)
+                    + coc + ',"value":' + to_json(v.value) + note + '}');
+    }
+    rows.sort();
+    Text done = complete_date.is_empty() ? "" : ',"completeDate":' + to_json(complete_date);
+    return '{"dataSet":' + to_json(data_set) + done + ',"dataValues":[' + rows.join(",") + ']}';
+}
+
+/// A stable ID for a payload (SHA-256 of its text). Keep it with the payload in the clinic's
+/// send queue: after a dropped connection, a payload whose ID the server already confirmed is
+/// not sent again, and one that is sent twice only repeats the same values (DHIS2 imports
+/// with CREATE_AND_UPDATE, keyed on data element, period, org unit and option combo).
+function Text sync_id(Text payload) { return sha256(payload); }

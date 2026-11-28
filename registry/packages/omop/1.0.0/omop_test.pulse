@@ -1,0 +1,36 @@
+import "omop.pulse";
+
+test "concepts" {
+    assert gender_concept("F") == 8532 && gender_concept("male") == 8507 && gender_concept("U") == 0;
+    assert visit_concept("Inpatient") == 9201 && visit_concept("ER") == 9203 && visit_concept("home") == 0;
+    assert measurement_concept("8310-5") == 3020891 && measurement_concept("718-7") == 3000963;
+    assert measurement_concept("1975-2") == 0;
+    assert throws "Thrown" { measurement_concept("8310-4"); }
+    assert unit_concept("mm[Hg]") == 8876 && unit_concept("furlong") == 0;
+}
+
+test "rows and CSV files" {
+    OmopPerson p = person(1, "F", date("2022-03-14"), "a1b2c3");
+    assert p.year_of_birth == 2022 && p.month_of_birth == 3;
+    OmopPerson q = person_from_dm(2, {"USUBJID": "MAL301-GH01-0001", "SEX": "M", "BRTHDTC": "2019-06"});
+    assert q.gender_concept_id == 8507 && q.year_of_birth == 2019 && q.month_of_birth == 6 && q.day_of_birth == 0;
+    assert throws "Thrown" { person_from_dm(3, {"SEX": "F"}); }
+    Text csv = person_csv([p, q]);
+    List<Text> lines = csv.split("\n");
+    assert lines[0].starts_with("person_id,gender_concept_id,year_of_birth");
+    assert lines[1] == "1,8532,2022,3,14,0,0,a1b2c3,F";
+    assert lines[2] == "2,8507,2019,6,,0,0,MAL301-GH01-0001,M";
+    OmopMeasurement m = measurement(10, 1, "718-7", 7.9, "g/dL", date("2026-11-28"));
+    assert measurement_csv([m]).split("\n")[1] == "10,1,3000963,2026-11-28,32817,7.9,8713,,718-7,g/dL";
+    OmopMeasurement odd = measurement(11, 1, "1975-2", 1.2, "mg/dL", date("2026-11-28"));
+    assert unmapped_measurements([m, odd]) == ["measurement 11: no standard concept for 1975-2"];
+    OmopVisit v = OmopVisit(visit_occurrence_id: 5, person_id: 1, visit_concept_id: 9201, visit_start_date: date("2026-11-20"),
+                            visit_end_date: date("2026-11-25"), visit_source_value: "ward, A");
+    assert visit_csv([v]).split("\n")[1] == "5,1,9201,2026-11-20,2026-11-25,32817,\"ward, A\"";
+    OmopVisit bad = OmopVisit(visit_occurrence_id: 6, person_id: 1, visit_concept_id: 9201, visit_start_date: date("2026-11-20"),
+                              visit_end_date: date("2026-11-19"));
+    assert throws "Thrown" { visit_csv([bad]); }
+    OmopCondition c = OmopCondition(condition_occurrence_id: 7, person_id: 1, condition_concept_id: 0,
+                                    condition_start_date: date("2026-11-20"), condition_source_value: "B50.9", visit_occurrence_id: 5);
+    assert condition_csv([c]).split("\n")[1] == "7,1,0,2026-11-20,32817,5,B50.9";
+}

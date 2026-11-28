@@ -1,0 +1,50 @@
+import "dicom.pulse";
+
+function Text dump() {
+    return "# Dicom-File-Format\n" +
+        "(0008,0018) UI [1.2.826.0.1.3680043.8.498.1]          #  28, 1 SOPInstanceUID\n" +
+        "(0008,0060) CS [US]                                    #   2, 1 Modality\n" +
+        "(0008,0080) LO [Korle Bu Teaching Hospital]            #  26, 1 InstitutionName\n" +
+        "(0010,0010) PN [Owusu^Ama]                             #  10, 1 PatientName\n" +
+        "(0010,0020) LO [KBTH-001234]                           #  12, 1 PatientID\n" +
+        "(0010,0030) DA [20220314]                              #   8, 1 PatientBirthDate\n" +
+        "(0010,0040) CS [F]                                     #   2, 1 PatientSex\n" +
+        "(0009,1001) LO [vendor note: Ama O.]                   #  20, 1 PrivateCreator\n" +
+        "(0028,0010) US 480                                     #   2, 1 Rows\n" +
+        "(7fe0,0010) OB 00\\00\\00\\00...                         # 921600, 1 PixelData\n";
+}
+
+test "tags, private groups and UIDs" {
+    assert tag_valid("(0010,0010)") && tag_valid("(7fe0,0010)") && !tag_valid("0010,0010") && !tag_valid("(0010,001G)");
+    assert is_private_group("0009") && is_private_group("0029") && !is_private_group("0010");
+    assert dicom_uid_valid("1.2.840.10008.5.1.4.1.1.2") && dicom_uid_valid("1.0.3");
+    assert !dicom_uid_valid("1.02.3") && !dicom_uid_valid("1..2") && !dicom_uid_valid("1.2.a");
+    Text long = "1";
+    for (int i = 0; i < 33; i++) { long = long + ".1"; }
+    assert !dicom_uid_valid(long);
+}
+
+test "reading a header dump without the pixels" {
+    List<DicomElement> h = parse_dump(dump());
+    assert h.length == 10;
+    assert value_of(h, "(0010,0010)") == "Owusu^Ama" && value_of(h, "(0028,0010)") == "480";
+    assert h[3].keyword == "PatientName" && h[3].vr == "PN";
+    assert value_of(h, "(7FE0,0010)") == "";
+    assert value_of(h, "(0020,000D)") == "";
+}
+
+test "de-identification: Basic Profile, private tags, burned-in text" {
+    DicomDeidentified d = deidentify_header(parse_dump(dump()), "SUBJ-017");
+    Text out = to_dump(d.elements);
+    assert !out.contains("Owusu") && !out.contains("KBTH-001234") && !out.contains("20220314") && !out.contains("Korle Bu");
+    assert !out.contains("vendor note");
+    assert value_of(d.elements, "(0010,0010)") == "SUBJ-017" && value_of(d.elements, "(0010,0020)") == "SUBJ-017";
+    assert value_of(d.elements, "(0010,0040)") == "F";
+    assert value_of(d.elements, "(0012,0062)") == "YES";
+    assert d.removed.contains("(0009,1001) private");
+    assert !d.safe_to_share() && d.warnings[0].starts_with("modality US");
+    List<DicomElement> ct = parse_dump("(0008,0060) CS [CT]  # Modality\n(0028,0301) CS [YES]  # BurnedInAnnotation\n");
+    assert deidentify_header(ct, "S1").warnings[0].starts_with("BurnedInAnnotation is YES");
+    List<DicomElement> clean = parse_dump("(0008,0060) CS [CT]  # Modality\n(0028,0301) CS [NO]  # BurnedInAnnotation\n");
+    assert deidentify_header(clean, "S1").safe_to_share();
+}

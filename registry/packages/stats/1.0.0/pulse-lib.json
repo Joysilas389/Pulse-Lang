@@ -1,0 +1,12 @@
+{
+ "name": "stats",
+ "version": "1.0.0",
+ "description": "Statistics: mean, median, R-type quantiles, SD; normal, t, chi-square and binomial distributions; Wilson, exact Clopper-Pearson and exact Poisson intervals; Welch t-test, chi-square and Fisher exact tests; correlation, linear fit, Kaplan-Meier",
+ "main": "stats.pulse",
+ "files": [
+  "stats.pulse",
+  "stats_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {}
+}

@@ -947,6 +947,15 @@ program with a throwaway file folder and database, no web or AI calls, nobody to
 * Libraries: `sequence`, `genomics`, `variants`, `pharmacogenomics`, `standardize`, `dosing`,
   `growth`, `oncology`, `maternal`, `meds`, `ecrf` and `cdisc` 1.1.0 (see LIBRARIES.md).
 
+## 9q. Version 1.15 additions
+
+* Built-ins `erf(x)` (error function) and `lgamma(x)` (log of the gamma function).
+* The escape `\r` (carriage return) in strings, used as the HL7 v2 segment separator.
+* Libraries: `stats`, `epi` (imports `stats`), `hl7`, `fhir` (imports `terminology`), `omop`
+  (imports `terminology`), `openehr`, `dicom`, `dhis2` (imports `epi`), and `safety` 1.1.0
+  (imports `epi`). `growth` 1.1.0 and `genomics` 1.1.0 now import `stats`. The dependency graph of
+  the latest library versions must have no cycles.
+
 ## 10. Privacy: PHI taint
 
 A value is **tainted** (contains PHI) if it comes from:
