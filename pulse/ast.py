@@ -121,6 +121,7 @@ class For(Node):
     var: str
     iter: Any
     body: list
+    value_var: str | None = None     # foreach (map as key => value)
 
 
 @dataclass
@@ -257,3 +258,33 @@ class Consult(Node):
     prompt: Any
     expect: TypeRef
     tools: list = field(default_factory=list)   # Name nodes of top-level actions the model may call
+
+
+# ---- Java / PHP style statements (v1.0) ---------------------------------
+@dataclass
+class ForC(Node):
+    """for (init; cond; update) { body }"""
+    init: Any
+    cond: Any
+    update: Any
+    body: list
+
+
+@dataclass
+class Try(Node):
+    body: list
+    var: str | None
+    handler: list | None
+    final: list | None
+
+
+@dataclass
+class Throw(Node):
+    expr: Any
+
+
+@dataclass
+class Ternary(Node):
+    cond: Any
+    then: Any
+    els: Any

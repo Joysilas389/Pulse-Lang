@@ -25,7 +25,7 @@ KNOWN_MODULES = {"security.privacy", "anatomy.oncology", "anatomy.cardiology",
 
 CONSTANTS = {"HIPAA_SAFE_HARBOR": TEXT, "GDPR": TEXT}
 
-BUILTINS = {"consult", "panel", "resolve", "print", "text", "pseudonymize", "signoff", "administer", "round", "min", "max",
+BUILTINS = {"consult", "panel", "resolve", "print", "text", "pseudonymize", "signoff", "administer", "round", "floor", "ceil", "min", "max",
             "abs", "audit_log", "verify_audit", "now", "wait", "doses_given", "total_given",
             "load", "form", "confirm", "load_fhir", "export_fhir", "same_patient",
             "extract", "mentions", "redact", "records", "save", "find", "id_of", "has_consent",
@@ -420,7 +420,7 @@ class Checker:
                 for s in stmts:
                     if isinstance(s, A.Object):
                         has_object = True
-                    for sub in ("then", "els", "body"):
+                    for sub in ("then", "els", "body", "handler", "final"):
                         if isinstance(getattr(s, sub, None), list):
                             walk(getattr(s, sub))
             walk(r.decl.body)
@@ -469,6 +469,13 @@ class Checker:
             if isinstance(s, A.If) and s.els is not None:
                 if self.always_returns(s.then) and self.always_returns(s.els):
                     return True
+            if isinstance(s, A.Try):
+                if s.final is not None and self.always_returns(s.final):
+                    return True
+                if self.always_returns(s.body) and (s.handler is None or self.always_returns(s.handler)):
+                    return True
+            if isinstance(s, A.Throw):
+                return True
         return False
 
     def block(self, stmts: list) -> None:
@@ -609,16 +616,77 @@ class Checker:
             elem = it.key
         elif not isinstance(it, AnyT):
             self.err(s.iter, "TypeError", f"can only loop over a List or Map, got {it}")
+        value_t: T | None = None
+        if s.value_var is not None:
+            if isinstance(it, MapT):
+                value_t = it.value
+            elif not isinstance(it, AnyT):
+                self.err(s, "TypeError", f"'key => value' needs a Map, got {it}",
+                         "for a list write: foreach (list as item) { ... }")
+            value_t = value_t or ANY
         self.ctx.loop_depth += 1
         for silent in (True, False):
             mark = len(self.diags)
             self.push()
             self.declare(s, s.var, elem, taint or self.phi_type(elem))
+            if value_t is not None:
+                self.declare(s, s.value_var, value_t, taint or self.phi_type(value_t))
             self.block(s.body)
             self.pop()
             if silent:
                 del self.diags[mark:]
         self.ctx.loop_depth -= 1
+
+    def s_ForC(self, s: A.ForC) -> None:
+        self.push()
+        if s.init is not None:
+            self.stmt(s.init)
+        ctaint = False
+        if s.cond is not None:
+            ct, ctaint = self.expr(s.cond)
+            if not isinstance(ct, (BoolT, AnyT)):
+                self.err(s.cond, "TypeError", f"for condition must be Bool, got {ct}")
+        saved = self.ctx.pc_taint
+        self.ctx.pc_taint = saved or ctaint
+        self.ctx.loop_depth += 1
+        for silent in (True, False):
+            mark = len(self.diags)
+            self.push()
+            self.block(s.body)
+            self.pop()
+            if s.update is not None:
+                self.stmt(s.update)
+            if silent:
+                del self.diags[mark:]
+        self.ctx.loop_depth -= 1
+        self.ctx.pc_taint = saved
+        self.pop()
+
+    def s_Throw(self, s: A.Throw) -> None:
+        t, taint = self.expr(s.expr)
+        if not isinstance(t, (TextT, AnyT)):
+            self.err(s.expr, "TypeError", f"throw needs a Text message, got {t}",
+                     'e.g. throw "weight is missing";')
+        if taint:
+            self.err(s.expr, "PHILeak", "error message contains confidential data")
+
+    def s_Try(self, s: A.Try) -> None:
+        self.push()
+        self.block(s.body)
+        self.pop()
+        if s.handler is not None:
+            self.push()
+            if s.var is not None:
+                self.declare(s, s.var, TEXT, False)
+            self.block(s.handler)
+            self.pop()
+        if s.final is not None:
+            self.push()
+            self.block(s.final)
+            self.pop()
+
+    def s_ActionDecl(self, s) -> None:
+        self.err(s, "SyntaxError", "functions are declared at the top level, not inside a block")
 
     def s_Return(self, s: A.Return) -> None:
         if self.ctx.ret is None:
@@ -810,6 +878,20 @@ class Checker:
             self.err(e, "TypeError", f"cannot negate {t}")
             return ANY, taint
         return t, taint
+
+    def e_Ternary(self, e: A.Ternary):
+        ct, ctaint = self.expr(e.cond)
+        if not isinstance(ct, (BoolT, AnyT)):
+            self.err(e.cond, "TypeError", f"condition before '?' must be Bool, got {ct}")
+        at, ataint = self.expr(e.then)
+        bt, btaint = self.expr(e.els)
+        taint = ctaint or ataint or btaint
+        if self.assignable(at, bt):
+            return at, taint
+        if self.assignable(bt, at):
+            return bt, taint
+        self.err(e, "TypeError", f"both sides of ':' must have the same type, got {at} and {bt}")
+        return ANY, taint
 
     def e_Binary(self, e: A.Binary):
         lt, ltaint = self.expr(e.left)
@@ -1239,7 +1321,7 @@ class Checker:
                         self.err(e.kwargs["role"], "SafetyCage", f"{pt.source.owner} proposals must be signed off by "
                                                                  f"{' or '.join(roles)}, not {e.kwargs['role'].value}")
             return NONE, False
-        if name in ("round", "abs"):
+        if name in ("round", "abs", "floor", "ceil"):
             if not args or not isinstance(args[0][0], (NumT, AnyT)):
                 self.err(e, "TypeError", f"{name}() needs a quantity")
                 return ANY, taint
