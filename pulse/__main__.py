@@ -286,6 +286,45 @@ def cmd_test(path: str, mock, engine: str = "auto") -> int:
     return 0 if failed == 0 else 2
 
 
+def cmd_fmt(paths: list, check: bool, stdout: bool) -> int:
+    """Tidy the layout of .pulse files (pulse fmt)."""
+    from .errors import PulseError as _PE
+    from .fmt import format_source, same_tokens
+    changed = 0
+    for path in paths:
+        src = _read(path)
+        if src is None:
+            return 1
+        try:
+            new = format_source(src)
+            ok = same_tokens(src, new)
+        except _PE as e:
+            print(e.diag.render(src, path, {}), file=sys.stderr)
+            return 1
+        if not ok:
+            print(f"pulse fmt: {path}: left unchanged (tidying would change its tokens; please report this)",
+                  file=sys.stderr)
+            return 1
+        if stdout:
+            print(new, end="")
+            continue
+        if new != src:
+            changed += 1
+            if check:
+                print(f"{path}: would be tidied")
+            else:
+                with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(new)
+                print(f"tidied {path}")
+    if check:
+        if changed == 0:
+            print("all files are tidy")
+        return 1 if changed else 0
+    if not stdout and changed == 0:
+        print("already tidy")
+    return 0
+
+
 def cmd_doc(path: str, out: str | None) -> int:
     """Write a Markdown clinical safety summary of a program."""
     compiled = _compile(path)
@@ -528,6 +567,11 @@ def main(argv=None) -> int:
     p_test.add_argument("--engine", choices=["auto", "python", "rust"], default="auto",
                         help="auto (default): the Rust engine if it is built, else Python; python or rust to choose")
     p_test.add_argument("--mock", metavar="ANSWERS.json")
+    sub.add_parser("repl", help="try Pulse one line at a time")
+    p_fmt = sub.add_parser("fmt", help="tidy the layout of .pulse files (indentation, spaces, blank lines)")
+    p_fmt.add_argument("files", nargs="+")
+    p_fmt.add_argument("--check", action="store_true", help="only report files that would change (exit 1 if any)")
+    p_fmt.add_argument("--stdout", action="store_true", help="print the tidied code instead of writing the file")
     p_doc = sub.add_parser("doc", help="write a Markdown clinical safety summary of a .pulse file")
     p_doc.add_argument("file")
     p_doc.add_argument("-o", "--out", metavar="FILE.md", help="where to write it (default: <file>_safety.md; - for screen)")
@@ -564,6 +608,11 @@ def main(argv=None) -> int:
         return cmd_test(ns.file, ns.mock, ns.engine)
     if ns.command == "check":
         return cmd_run(ns.file, True)
+    if ns.command == "repl":
+        from .repl import main as repl_main
+        return repl_main()
+    if ns.command == "fmt":
+        return cmd_fmt(ns.files, ns.check, ns.stdout)
     if ns.command == "doc":
         return cmd_doc(ns.file, ns.out)
     if ns.command == "audit":

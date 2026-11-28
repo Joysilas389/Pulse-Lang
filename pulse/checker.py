@@ -138,6 +138,7 @@ class Symbols:
     top_vars: dict = field(default_factory=dict)   # name -> (type text, confidential?) after top level
     decls: list = field(default_factory=list)      # (name, T, line, file) of every variable, for Argon's completion
     declassified: list = field(default_factory=list)  # (file, line, col, reason) of every declassify(), for pulse audit
+    tainted: set = field(default_factory=set)      # (name, line, file) of variables holding confidential data, for Argon
 
 
 @dataclass
@@ -505,6 +506,8 @@ class Checker:
             self.err(node, "NameError", f"'{name}' is already declared in this scope")
         self.scopes[-1][name] = Var(t, taint)
         self.syms.decls.append((name, t, getattr(node, "line", 0), getattr(node, "file", None)))
+        if taint:
+            self.syms.tainted.add((name, getattr(node, "line", 0), getattr(node, "file", None)))
 
     def lookup(self, name: str) -> Var | None:
         for s in reversed(self.scopes):
