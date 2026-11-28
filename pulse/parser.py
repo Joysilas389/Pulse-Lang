@@ -1074,7 +1074,12 @@ class Parser:
                 parts.append(seg[1])
                 continue
             _, src, line, col = seg
-            toks = tokenize(src)
+            try:
+                toks = tokenize(src)
+            except PulseError as e:      # report it where the {...} is, with a hint
+                raise PulseError("SyntaxError", f"{e.diag.message} inside {{...}} in a string", line,
+                                 col + e.diag.col - 1 if e.diag.line == 1 else e.diag.col,
+                                 "{ starts interpolation in double quotes; for a literal { use single quotes: '{x}'")
             for tk in toks:          # map positions back into the enclosing file
                 if tk.line == 1:
                     tk.col += col - 1

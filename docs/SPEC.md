@@ -923,6 +923,14 @@ program with a throwaway file folder and database, no web or AI calls, nobody to
   guarded by a codelist constraint.
 * `examples/clinical-trial/` runs the whole pipeline with `--mock answers.json`.
 
+## 9o. Version 1.14 additions
+
+* **Bioinformatics libraries**: `sequence`, `genomics` (imports `sequence`), `variants`
+  (imports `genomics`), `pharmacogenomics`. Positions are 1-based and inclusive, as in HGVS.
+  `examples/genomics/` reads FASTA and VCF files and gives pharmacogenomic advice.
+* A character that can't be lexed inside `{...}` in a double-quoted string is reported at its
+  own line and column, with the hint that a literal `{` needs a single-quoted string.
+
 ## 10. Privacy: PHI taint
 
 A value is **tainted** (contains PHI) if it comes from:

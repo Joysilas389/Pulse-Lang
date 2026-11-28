@@ -38,6 +38,10 @@ echo maintenance_rate(14 kg);      // 48 mL/h
 | `safety` | adverse events, CTCAE v5.0 grades, ICH E2A seriousness, WHO-UMC causality, SUSARs and reporting deadlines, MedDRA code checks (no licensed terms), incidence rates |
 | `cdisc` | SDTM DM, AE, VS, LB, CM and ADaM ADSL, controlled terminology, study days, conformance checks, Dataset-JSON 1.1 and CSV (uses `trials`, `safety`, `terminology`) |
 | `standardize` | standardization agents: rules map raw values to CDISC terms and ISO dates; `StandardizationAgent` proposes the rest inside the safety cage (uses `cdisc`) |
+| `sequence` | DNA, RNA and protein checks, complements, GC content, melting temperature, translation with the standard genetic code, ORFs, motifs, k-mers, Hamming distance, FASTA |
+| `genomics` | genome builds (GRCh37/38), chromosome names and order, regions, genes, HGVS parsing, depth and breadth of coverage, FASTQ reads and Phred scores, trimming (uses `sequence`) |
+| `variants` | VCF parsing (multi-allelic split, INFO, genotypes), variant types, Ti/Tv, frameshifts, zygosity, allele frequency, Hardy-Weinberg, carrier frequency, ACMG/AMP 2015 combining rules (uses `genomics`) |
+| `pharmacogenomics` | star-allele diplotypes, CPIC activity scores and phenotypes for CYP2D6, CYP2C19, CYP2B6, TPMT, DPYD, with advice for codeine, clopidogrel, efavirenz, thiopurines, fluoropyrimidines |
 | `terminology` | ICD-11 and ICD-10 chapters, ICD-11 stems and extension codes, an ICD-10 to ICD-11 starter map, LOINC and SNOMED CT check digits and common codes |
 
 **No overlaps.** Each formula lives in one library. A library that needs another's formula

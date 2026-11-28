@@ -104,6 +104,23 @@
         }
       }
     },
+    "genomics": {
+      "description": "Genomics: genome builds, chromosome names and order, regions and overlaps, genes, HGVS parsing (c., g., p.), depth and breadth of coverage, FASTQ reads, Phred qualities and 3-prime trimming (uses sequence)",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {
+            "sequence": "1.0.0"
+          },
+          "files": {
+            "README.md": "c114c3188dc21221065e7ff044c96383195d2813f5e8d654bf772b3acbc2431f",
+            "genomics.pulse": "7d68e18a21dead5ac706ac7e0ee576a0a9615b1ea236f0b9326ca25cce23ac66",
+            "genomics_test.pulse": "4ac168099f8b61af28ea3aa92d827fcd35a230fa3858decb51dfc52480cca216"
+          },
+          "main": "genomics.pulse"
+        }
+      }
+    },
     "growth": {
       "description": "Child growth and nutrition: WHO z-scores (LMS), percentiles, WHO growth categories, MUAC, SAM/MAM and where to treat, expected weight, mid-parental height",
       "latest": "1.0.0",
@@ -194,6 +211,21 @@
         }
       }
     },
+    "pharmacogenomics": {
+      "description": "Pharmacogenomics: star-allele diplotypes to activity scores and phenotypes (CYP2D6 incl. *17/*29, CYP2C19, CYP2B6 incl. *6/*18, TPMT, DPYD) and CPIC-style advice for codeine, clopidogrel, efavirenz, thiopurines and fluoropyrimidines",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "59280ff1a50129f34228f00dd8dab33746b5b2bd7d2d73cc2d4204c0ba79e67f",
+            "pharmacogenomics.pulse": "abac910c67d203d67281c3350f99f162b2ec1efd7d8b326ca07d68f240fe6f73",
+            "pharmacogenomics_test.pulse": "415145f0bcffa2713ee4dcd06d92290d426f1fad43e7188a3904516382b71a8f"
+          },
+          "main": "pharmacogenomics.pulse"
+        }
+      }
+    },
     "renal": {
       "description": "Kidney function: eGFR (CKD-EPI 2021, bedside Schwartz), Cockcroft-Gault creatinine clearance, KDIGO CKD, albuminuria and AKI stages, renal dose bands",
       "latest": "1.0.0",
@@ -250,6 +282,21 @@
         }
       }
     },
+    "sequence": {
+      "description": "Biological sequences: DNA/RNA/protein checks, complement and reverse complement, transcription, translation (standard code), ORFs, GC content, melting temperature, motifs, k-mers, Hamming distance, FASTA",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "3fbb8a1e325358f701c75e59c70939ca56b01cad8bd067ab0e5e1444ee55c26b",
+            "sequence.pulse": "1f8aa7aa6e2daa75f59cc8ca511d11b6ef250ecb6637d48139fe9491d9a0df47",
+            "sequence_test.pulse": "ab442504c4dd24399cea1e707ca489ebb4f4def3a4f61054449b213e8a05a365"
+          },
+          "main": "sequence.pulse"
+        }
+      }
+    },
     "standardize": {
       "description": "Clinical data standardization agents: rules map raw values (sex, yes/no, dates, units, vital-sign and lab test names, severity, outcome, route) to CDISC controlled terms and ISO 8601; an AI agent handles the rest inside the safety cage, blocked unless the answer is in the codelist, with human sign-off (builds on cdisc)",
       "latest": "1.0.0",
@@ -294,6 +341,23 @@
             "trials_test.pulse": "2437039950568b72165763bbeb91af027f8ba043af3c75e9bb1dd5d4320104a9"
           },
           "main": "trials.pulse"
+        }
+      }
+    },
+    "variants": {
+      "description": "Genetic variants: VCF parsing (multi-allelic split, INFO, genotypes), variant types, Ti/Tv, frameshifts, zygosity, allele frequency, Hardy-Weinberg, carrier frequency, ACMG/AMP 2015 classification rules (uses genomics)",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {
+            "genomics": "1.0.0"
+          },
+          "files": {
+            "README.md": "d5ea8a5452f582aa8cee329de70118b15641ec9900c8f27080a66d9605fdc5e3",
+            "variants.pulse": "f48b2ed1b249781fef2bec10a7e8e6c2107733070d8dafcbaef4f3ac23e1979d",
+            "variants_test.pulse": "ac1ca7ad2edb4ceb30e22806d405c7cceb8b66d12d701fabf4db32ba33b02cdc"
+          },
+          "main": "variants.pulse"
         }
       }
     },

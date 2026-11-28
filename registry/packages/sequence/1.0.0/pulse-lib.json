@@ -1,0 +1,12 @@
+{
+ "name": "sequence",
+ "version": "1.0.0",
+ "description": "Biological sequences: DNA/RNA/protein checks, complement and reverse complement, transcription, translation (standard code), ORFs, GC content, melting temperature, motifs, k-mers, Hamming distance, FASTA",
+ "main": "sequence.pulse",
+ "files": [
+  "sequence.pulse",
+  "sequence_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {}
+}

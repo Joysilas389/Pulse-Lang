@@ -1,0 +1,245 @@
+/// Biological sequences: DNA, RNA and protein checks, complements, GC content, transcription,
+/// translation with the standard genetic code, open reading frames, motifs, k-mers,
+/// Hamming distance, melting temperature, and FASTA reading and writing.
+/// Positions are 1-based, as in genome browsers and HGVS. Keep the person a sequence belongs to
+/// (name, record number) in confidential fields.
+
+/// One FASTA record.
+class FastaRecord {
+    id: Text;
+    description: Text;
+    sequence: Text;
+
+    action length() -> int { return self.sequence.length; }
+}
+
+const CODONS = {
+    "TTT": "F", "TTC": "F", "TTA": "L", "TTG": "L", "TCT": "S", "TCC": "S", "TCA": "S", "TCG": "S", "TAT": "Y",
+    "TAC": "Y", "TAA": "*", "TAG": "*", "TGT": "C", "TGC": "C", "TGA": "*", "TGG": "W", "CTT": "L", "CTC": "L",
+    "CTA": "L", "CTG": "L", "CCT": "P", "CCC": "P", "CCA": "P", "CCG": "P", "CAT": "H", "CAC": "H", "CAA": "Q",
+    "CAG": "Q", "CGT": "R", "CGC": "R", "CGA": "R", "CGG": "R", "ATT": "I", "ATC": "I", "ATA": "I", "ATG": "M",
+    "ACT": "T", "ACC": "T", "ACA": "T", "ACG": "T", "AAT": "N", "AAC": "N", "AAA": "K", "AAG": "K", "AGT": "S",
+    "AGC": "S", "AGA": "R", "AGG": "R", "GTT": "V", "GTC": "V", "GTA": "V", "GTG": "V", "GCT": "A", "GCC": "A",
+    "GCA": "A", "GCG": "A", "GAT": "D", "GAC": "D", "GAA": "E", "GAG": "E", "GGT": "G", "GGC": "G", "GGA": "G",
+    "GGG": "G"
+};
+
+const THREE_LETTER = {
+    "A": "Ala", "R": "Arg", "N": "Asn", "D": "Asp", "C": "Cys", "E": "Glu", "Q": "Gln", "G": "Gly", "H": "His",
+    "I": "Ile", "L": "Leu", "K": "Lys", "M": "Met", "F": "Phe", "P": "Pro", "S": "Ser", "T": "Thr", "W": "Trp",
+    "Y": "Tyr", "V": "Val", "*": "Ter", "X": "Xaa"
+};
+
+// ---- checks -------------------------------------------------------------------------
+
+/// Upper case, with spaces, line breaks and position numbers removed.
+function Text clean_sequence(Text s) {
+    return s.upper().replace_all("[^A-Z*]", "");
+}
+
+/// DNA: only A, C, G, T and N (unknown base).
+function bool is_dna(Text s) { return clean_sequence(s).matches("[ACGTN]+"); }
+
+/// RNA: only A, C, G, U and N.
+function bool is_rna(Text s) { return clean_sequence(s).matches("[ACGUN]+"); }
+
+/// Protein: the 20 amino acids, X (unknown) and * (stop).
+function bool is_protein(Text s) { return clean_sequence(s).matches("[ACDEFGHIKLMNPQRSTVWYX*]+"); }
+
+// ---- strands --------------------------------------------------------------------------
+
+/// The sequence backwards.
+function Text reverse(Text s) {
+    Text out = "";
+    for (int i = s.length - 1; i >= 0; i--) { out = out + s.substring(i, i + 1); }
+    return out;
+}
+
+/// The complementary DNA strand, base by base (A-T, C-G; N stays N).
+function Text complement(Text dna) {
+    Text s = clean_sequence(dna);
+    if (!is_dna(s)) { throw "not a DNA sequence"; }
+    Map<Text, Text> pair = {"A": "T", "T": "A", "C": "G", "G": "C", "N": "N"};
+    Text out = "";
+    for (int i = 0; i < s.length; i++) { out = out + pair[s.substring(i, i + 1)]; }
+    return out;
+}
+
+/// The reverse complement: the other strand, read 5' to 3'.
+function Text reverse_complement(Text dna) { return reverse(complement(dna)); }
+
+/// DNA to messenger RNA (T becomes U).
+function Text transcribe(Text dna) { return clean_sequence(dna).replace("T", "U"); }
+
+/// RNA to DNA (U becomes T).
+function Text back_transcribe(Text rna) { return clean_sequence(rna).replace("U", "T"); }
+
+// ---- composition ----------------------------------------------------------------------
+
+/// How many of each letter.
+function Map<Text, int> base_counts(Text s) {
+    Text c = clean_sequence(s);
+    Map<Text, int> counts = {};
+    for (int i = 0; i < c.length; i++) {
+        Text b = c.substring(i, i + 1);
+        counts[b] = counts.get(b, 0) + 1;
+    }
+    return counts;
+}
+
+/// GC content: G and C as a percentage of all bases.
+function percent gc_content(Text dna) {
+    Text s = clean_sequence(dna);
+    if (s.is_empty()) { throw "empty sequence"; }
+    Map<Text, int> c = base_counts(s);
+    return (c.get("G", 0) + c.get("C", 0)) / s.length * 100 percent;
+}
+
+/// Primer melting temperature: Wallace rule (2 x AT + 4 x GC) under 14 bases, otherwise
+/// 64.9 + 41 x (GC - 16.4) / length.
+function degC melting_temperature(Text primer) {
+    Text s = clean_sequence(primer);
+    Map<Text, int> c = base_counts(s);
+    int gc = c.get("G", 0) + c.get("C", 0);
+    int at = c.get("A", 0) + c.get("T", 0);
+    if (s.length < 14) { return (2 * at + 4 * gc) * 1 degC; }
+    return (64.9 + 41 * (gc - 16.4) / s.length) * 1 degC;
+}
+
+// ---- translation -------------------------------------------------------------------------
+
+/// The amino acid for a codon (DNA or RNA), "X" when it holds an unknown base.
+function Text codon_to_amino_acid(Text codon) {
+    Text c = back_transcribe(codon);
+    if (c.length != 3) { throw "a codon has 3 bases"; }
+    return CODONS.get(c, "X");
+}
+
+/// Translate DNA or RNA from a frame (0, 1 or 2), one letter per codon; "*" is a stop.
+/// With to_stop, translation ends at the first stop codon.
+function Text translate(Text seq, int frame, bool to_stop) {
+    Text s = back_transcribe(seq);
+    if (frame < 0 || frame > 2) { throw "frame is 0, 1 or 2"; }
+    Text protein = "";
+    for (int i = frame; i + 3 <= s.length; i = i + 3) {
+        Text aa = codon_to_amino_acid(s.substring(i, i + 3));
+        if (to_stop && aa == "*") { return protein; }
+        protein = protein + aa;
+    }
+    return protein;
+}
+
+/// A protein in three-letter codes: "MAK" gives "Met-Ala-Lys".
+function Text three_letter(Text protein) {
+    List<Text> out = [];
+    Text p = clean_sequence(protein);
+    for (int i = 0; i < p.length; i++) { out.append(THREE_LETTER.get(p.substring(i, i + 1), "Xaa")); }
+    return out.join("-");
+}
+
+/// Open reading frames on the given strand: ATG to the first stop, at least min_codons long
+/// (not counting the stop). Returns the proteins, in order of where they start.
+function List<Text> find_orfs(Text dna, int min_codons) {
+    Text s = clean_sequence(dna);
+    List<Text> found = [];
+    for (int frame = 0; frame < 3; frame++) {
+        int i = frame;
+        while (i + 3 <= s.length) {
+            if (s.substring(i, i + 3) == "ATG") {
+                Text protein = "";
+                int j = i;
+                bool closed = false;
+                while (j + 3 <= s.length) {
+                    Text aa = codon_to_amino_acid(s.substring(j, j + 3));
+                    if (aa == "*") { closed = true; break; }
+                    protein = protein + aa;
+                    j = j + 3;
+                }
+                if (closed && protein.length >= min_codons) { found.append(protein); }
+                i = j + 3;
+            } else {
+                i = i + 3;
+            }
+        }
+    }
+    return found;
+}
+
+// ---- searching and comparing ----------------------------------------------------------------
+
+/// Every 1-based position where a motif starts (overlaps count).
+function List<int> find_motif(Text seq, Text motif) {
+    Text s = clean_sequence(seq);
+    Text m = clean_sequence(motif);
+    List<int> at = [];
+    if (m.is_empty()) { return at; }
+    for (int i = 0; i + m.length <= s.length; i++) {
+        if (s.substring(i, i + m.length) == m) { at.append(i + 1); }
+    }
+    return at;
+}
+
+/// Positions where two sequences of the same length differ.
+function int hamming_distance(Text a, Text b) {
+    Text x = clean_sequence(a);
+    Text y = clean_sequence(b);
+    if (x.length != y.length) { throw "sequences must be the same length"; }
+    int d = 0;
+    for (int i = 0; i < x.length; i++) {
+        if (x.substring(i, i + 1) != y.substring(i, i + 1)) { d++; }
+    }
+    return d;
+}
+
+/// Every k-letter piece of a sequence, in order.
+function List<Text> kmers(Text seq, int k) {
+    Text s = clean_sequence(seq);
+    if (k < 1) { throw "k must be at least 1"; }
+    List<Text> out = [];
+    for (int i = 0; i + k <= s.length; i++) { out.append(s.substring(i, i + k)); }
+    return out;
+}
+
+/// How often each k-mer occurs.
+function Map<Text, int> kmer_counts(Text seq, int k) {
+    Map<Text, int> counts = {};
+    for (Text m : kmers(seq, k)) { counts[m] = counts.get(m, 0) + 1; }
+    return counts;
+}
+
+// ---- FASTA ---------------------------------------------------------------------------------
+
+/// Read FASTA text: records start with ">id description", sequence lines follow.
+function List<FastaRecord> parse_fasta(Text text) {
+    List<FastaRecord> out = [];
+    Text id = "";
+    Text desc = "";
+    Text seq = "";
+    bool open = false;
+    for (Text raw : text.split("\n")) {
+        Text line = raw.trim();
+        if (line.starts_with(">")) {
+            if (open) { out.append(FastaRecord(id: id, description: desc, sequence: seq)); }
+            Text head = line.substring(1, line.length).trim();
+            int space = head.index_of(" ");
+            id = space < 0 ? head : head.substring(0, space);
+            desc = space < 0 ? "" : head.substring(space + 1, head.length).trim();
+            seq = "";
+            open = true;
+        } elseif (!line.is_empty() && !line.starts_with(";")) {
+            if (!open) { throw "FASTA must start with a '>' header line"; }
+            seq = seq + clean_sequence(line);
+        }
+    }
+    if (open) { out.append(FastaRecord(id: id, description: desc, sequence: seq)); }
+    return out;
+}
+
+/// A record as FASTA text, with sequence lines of the given width (60 is usual).
+function Text to_fasta(FastaRecord r, int width) {
+    Text out = ">" + r.id + (r.description.is_empty() ? "" : " " + r.description) + "\n";
+    for (int i = 0; i < r.sequence.length; i = i + width) {
+        out = out + r.sequence.substring(i, min(i + width, r.sequence.length)) + "\n";
+    }
+    return out;
+}
