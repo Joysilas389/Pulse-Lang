@@ -163,8 +163,11 @@ class Store:
         return f"{cls}/{n}"
 
     def _put_record(self, rid, cls, stored, version, now):
-        self._x("INSERT OR REPLACE INTO records (id, class, data, version, updated) VALUES (?, ?, ?, ?, ?)",
-                (rid, cls, stored, version, now))
+        # an upsert keeps the row (and its rowid), so find() lists records in the order
+        # they were first saved, as with PostgreSQL
+        self._x("INSERT INTO records (id, class, data, version, updated) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT (id) DO UPDATE SET class = excluded.class, data = excluded.data, "
+                "version = excluded.version, updated = excluded.updated", (rid, cls, stored, version, now))
 
     def _current(self, rid):
         return self._x("SELECT version, data FROM records WHERE id = ?", (rid,)).fetchone()

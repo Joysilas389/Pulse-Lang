@@ -192,6 +192,12 @@ class SelfRef(Node):
 
 
 @dataclass
+class SuperRef(Node):
+    """`super` (Java) or `parent::` (PHP): the parent class's version of a method."""
+    pass
+
+
+@dataclass
 class ListLit(Node):
     items: list
 

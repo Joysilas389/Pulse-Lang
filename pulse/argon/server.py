@@ -427,21 +427,33 @@ class Argon:
     # docs
     def docs(self) -> dict:
         out = []
+        gdir = os.path.join(PULSE_ROOT, "docs", "guide")
+        if os.path.isdir(gdir):                 # the beginner guide, chapter by chapter
+            for n in sorted(os.listdir(gdir)):
+                if n.endswith(".md"):
+                    with open(os.path.join(gdir, n), encoding="utf-8") as fh:
+                        first = fh.readline().strip()
+                    out.append({"id": "guide/" + n, "group": "Guide",
+                                "title": first.lstrip("# ").strip() or n[:-3]})
         ddir = os.path.join(PULSE_ROOT, "docs")
         if os.path.isdir(ddir):
             for n in sorted(os.listdir(ddir)):
                 if n.endswith(".md"):
-                    out.append({"id": "docs/" + n, "title": n[:-3].replace("_", " ").title()})
+                    out.append({"id": "docs/" + n, "group": "Reference",
+                                "title": n[:-3].replace("_", " ").title()})
         from .. import packages as P
         root = P.library_root(self.root)
         for name in P.installed(root):
             if os.path.isfile(os.path.join(root, P.MODULES, name, "README.md")):
-                out.append({"id": f"lib/{name}", "title": f"Library: {name}"})
+                out.append({"id": f"lib/{name}", "group": "Installed libraries", "title": f"Library: {name}"})
         return {"docs": out}
 
     def doc_page(self, did: str) -> dict:
         from .. import packages as P
-        if did.startswith("docs/"):
+        if did.startswith("guide/"):
+            name = os.path.basename(did[6:])
+            p = os.path.join(PULSE_ROOT, "docs", "guide", name)
+        elif did.startswith("docs/"):
             name = os.path.basename(did[5:])
             p = os.path.join(PULSE_ROOT, "docs", name)
         elif did.startswith("lib/"):

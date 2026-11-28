@@ -1,6 +1,7 @@
 # The Pulse Language Specification
 
-**Version 1.9 (draft).** This document defines what a valid Pulse program is and what it
+**Version 1.10 (draft).** A beginner's guide to the whole language, with runnable examples,
+is in `docs/guide/`. This document defines what a valid Pulse program is and what it
 means. When the implementation and this document disagree, that is a bug in one of them.
 
 Pulse runs a program in two phases:
@@ -675,7 +676,7 @@ with `<`, `<=`, ... `age_years(born)`, `age_months(born)` and `age_days(born)` g
 ages as plain Numbers, today or `on: <date>`. New time units: `week(s)`, `month(s)` and
 `year(s)` (average lengths, for durations; use the age functions for ages).
 
-**Clinical codes.** Types `ICD10`, `LOINC` and `SNOMED`: `ICD10("J18.9")`, `LOINC("8310-5")`,
+**Clinical codes.** Types `ICD10`, `ICD11` (§9k), `LOINC` and `SNOMED`: `ICD10("J18.9")`, `LOINC("8310-5")`,
 `SNOMED("38341003")`. The shape of an ICD-10 code is checked, and LOINC (mod 10) and SNOMED CT
 (Verhoeff) check digits are verified, so a typing mistake is a `CodeError` at compile time
 (or a `DataError` at runtime for codes read from data). `.code`, `.system`, and `.display`
@@ -874,6 +875,25 @@ Installation, the registry format and the safety rules are described in `docs/LI
 The Argon IDE and its simulator are described in `docs/ARGON.md`. The simulator runs the
 program with a throwaway file folder and database, no web or AI calls, nobody to ask, and an
 8 second limit.
+
+## 9k. Version 1.10 additions
+
+* **`super` / `parent::`.** Inside a class method, `super.m(...)` (Java) or `parent::m(...)` (PHP)
+  calls the parent class's version of `m` on the same object. Using it in a class without a
+  parent, or for a method the parent doesn't have, is a `NameError`.
+* **ICD-11.** Type `ICD11`: `ICD11("1F40.0")`. A stem code is four characters (a digit or letter, a
+  letter, a digit, a digit or letter; never `I` or `O`) with an optional `.` part of one or two
+  characters; post-coordination with `&` (extension codes, starting with `X`) and `/` (stem codes)
+  is accepted. `.display` uses a small table and falls back to the stem's name. There is no check
+  digit. An ICD-10-shaped code is refused with a hint.
+* **Mixed lists.** A list literal whose items are different classes takes the nearest shared parent
+  class or protocol as its element type.
+* **Unit names.** A unit in a quantity literal that is also a variable in scope (`500 mL / h` with a
+  variable `h`) is a `NameError`: write `(500 mL) / h` or rename the variable.
+* **Rounding.** `round` and `format(..., decimals:)` round halves away from zero (244.5 → 245).
+* `find()` on SQLite returns records in the order they were first saved, as on PostgreSQL.
+* Answers piped into `form`, `choose`, `pick` and `confirm` are echoed, so a transcript reads like
+  the terminal session.
 
 ## 10. Privacy: PHI taint
 

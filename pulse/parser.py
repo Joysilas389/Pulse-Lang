@@ -581,7 +581,9 @@ class Parser:
                 msg = self.expression()
             return A.Assert(t.line, t.col, cond, msg)
         if (t.kind == "IDENT" and t.value == "echo" and self.peek().line == t.line
-                and not (self.peek().kind == "SYMBOL" and self.peek().value in ("=", ".", "[", ";"))):
+                and not (self.peek().kind == "SYMBOL" and self.peek().value in ("=", ".", ";"))
+                and not (self.peek().kind == "SYMBOL" and self.peek().value == "["
+                         and self.peek().col == t.col + 4)):   # echo[0] indexes; echo [1, 2] prints
             self.next()
             arg = self.expression()
             return A.ExprStmt(t.line, t.col, A.Call(t.line, t.col, A.Name(t.line, t.col, "print"), [arg], {}))
@@ -954,6 +956,16 @@ class Parser:
         if self.at_kw("self") or self.at_kw("this"):
             self.next()
             return A.SelfRef(t.line, t.col)
+        if (t.kind == "IDENT" and t.value == "super" and self.peek().kind == "SYMBOL"
+                and self.peek().value == "."):
+            self.next()
+            return A.SuperRef(t.line, t.col)
+        if (t.kind == "IDENT" and t.value == "parent" and self.peek().kind == "SYMBOL"
+                and self.peek().value == "::"):
+            self.next()
+            self.next()
+            name = self.ident("a method name after parent::")
+            return A.Member(t.line, t.col, A.SuperRef(t.line, t.col), name.value)
         if t.kind == "IDENT" and t.value == "consult" and self.peek().kind == "SYMBOL" and self.peek().value == "(":
             return self.consult()
         if t.kind == "IDENT":

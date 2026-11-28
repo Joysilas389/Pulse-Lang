@@ -1,10 +1,16 @@
-# Pulse (v1.9 prototype)
+# Pulse (v1.10 prototype)
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
 
 A first runnable implementation of the Pulse blueprint: a lexer, parser, static
 **verification engine** and tree-walking interpreter, written in plain Python 3.10+
 with no dependencies.
+
+## Learn Pulse
+
+**[The Pulse guide](docs/guide/00-start-here.md)** teaches the whole language from the first line, in 25
+chapters, with runnable medical examples (every example is run automatically by the test suite). It is
+also in Argon's Docs panel, where each example has **Copy** and **Try it** buttons.
 
 ## Install
 

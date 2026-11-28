@@ -55,7 +55,11 @@ def _compile(path: str):
         prog, syms, warnings = compile_source(src, path, sources)
     except CompileErrors as ce:
         errs = [d for d in ce.diags if d.severity == "error"]
+        err_lines = {(getattr(d, "file", None), d.line) for d in errs}
         for d in ce.diags:
+            # a warning on a line that already has an error is only noise
+            if d.severity != "error" and (getattr(d, "file", None), d.line) in err_lines:
+                continue
             print(d.render(src, path, sources), file=sys.stderr)
         kinds = sorted({d.kind for d in errs})
         print(f"\nverification failed: {len(errs)} error(s); nothing was executed", file=sys.stderr)
@@ -383,9 +387,10 @@ without 'queue'. Add the missing cases, or a 'default -> ...' case. Pulse insist
 forgotten case is a silent gap in care.""",
     "ConstError": """A 'const' was changed. Constants (const MAX_DAILY = 4 g;) can't be assigned
 again; use 'var' or 'let' for values that change.""",
-    "CodeError": """A clinical code is not valid: an ICD-10 code has the wrong shape, or a LOINC or
-SNOMED CT code fails its check digit (usually a typing mistake). Examples:
-  ICD10("J18.9")   LOINC("8310-5")   SNOMED("38341003")""",
+    "CodeError": """A clinical code is not valid: an ICD-10 or ICD-11 code has the wrong shape, or a
+LOINC or SNOMED CT code fails its check digit (usually a typing mistake). Examples:
+  ICD10("J18.9")   ICD11("1F40.0")   LOINC("8310-5")   SNOMED("38341003")
+ICD-11 codes never use the letters I or O.""",
     "AssertionFailed": """An 'assert' in a test (or in code) was false, or 'assert throws "Kind" { }'
 did not get that error. Run 'pulse test file.pulse' to see every failing test.""",
     "LoopLimit": """A while loop ran over 10 million times and was stopped. Check that its

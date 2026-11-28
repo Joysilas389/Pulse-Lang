@@ -19,7 +19,7 @@ from .errors import PulseError
 from .types import NumT, T
 from .model import AnthropicProvider, Expect, ModelError, ToolSpec, to_pulse_value
 from .types import BoolT, InstT, TextT
-from .units import Quantity, combine, dims_of, format_units
+from .units import Quantity, combine, dims_of, format_units, round_half_up
 from .codes import Code
 from datetime import date as _date
 
@@ -117,6 +117,16 @@ def parse_field_text(text: str, fi) -> object:
     return text
 
 
+def _ask(prompt: str) -> str:
+    """input(), but when answers come from a pipe or file, show them, so the screen reads
+    like a conversation (a terminal already shows what the person types)."""
+    import sys as _sys
+    answer = input(prompt)
+    if not _sys.stdin.isatty():
+        print(answer)
+    return answer
+
+
 class TerminalAsker:
     """Asks the person at the terminal for form() and confirm() answers."""
     retry = True       # on a bad value, explain and ask again
@@ -129,22 +139,22 @@ class TerminalAsker:
                 label = f["name"] + (f" ({f['unit']})" if f["unit"] else "") + (" [yes/no]" if f["kind"] == "bool" else "")
                 if f["optional"]:
                     label += " [Enter to skip]"
-                answers[f["name"]] = input(f"  {label}: ")
+                answers[f["name"]] = _ask(f"  {label}: ")
             return answers
         if kind in ("choose", "pick"):
             print(spec["question"])
             for i, o in enumerate(spec["options"], start=1):
                 print(f"  {i}. {o}")
             while True:
-                raw = input("  Number: ").strip()
+                raw = _ask("  Number: ").strip()
                 if raw.isdigit() and 1 <= int(raw) <= len(spec["options"]):
                     i = int(raw) - 1
                     return spec["options"][i] if kind == "choose" else str(i)
                 print("  Please type one of the numbers.")
         print(f"{spec['role']}, please review: {spec['proposal']}")
-        yes = input("  Approve? [yes/no]: ").strip().lower() in ("y", "yes")
-        name = spec["user"]["name"] if spec.get("user") else input("  Your name: ").strip()
-        note = "" if yes else input("  Why not? ").strip()
+        yes = _ask("  Approve? [yes/no]: ").strip().lower() in ("y", "yes")
+        name = spec["user"]["name"] if spec.get("user") else _ask("  Your name: ").strip()
+        note = "" if yes else _ask("  Why not? ").strip()
         return {"approve": yes, "name": name, "note": note}
 
 
@@ -856,6 +866,7 @@ class Interpreter:
         frame = Env()
         if self_val is not None:
             frame.vars["self"] = self_val
+            frame.vars[" owner"] = mi.owner      # for super.m(): the class this method is written in
         for i, ((pname, ptype), p) in enumerate(zip(mi.params, mi.decl.params)):
             if i < len(args):
                 v = args[i]
@@ -945,6 +956,9 @@ class Interpreter:
 
     def eval_call(self, e: A.Call, env):
         f = e.func
+        if isinstance(f, A.Member) and isinstance(f.obj, A.SuperRef):
+            parent = self.syms.classes[env.get(" owner")].parent
+            return self.invoke(self.syms.classes[parent].methods[f.name], e, env, env.get("self"))[0]
         if isinstance(f, A.Member):
             obj = self.eval(f.obj, env)
             name = f.name
@@ -1006,7 +1020,7 @@ class Interpreter:
                 return self.new_instance(ci, fields)
             if n in self.syms.agents:
                 return AgentObj(self.syms.agents[n])
-            if n in ("ICD10", "LOINC", "SNOMED") and not env.has(n):
+            if n in ("ICD10", "ICD11", "LOINC", "SNOMED") and not env.has(n):
                 from . import codes
                 text = self.eval(e.args[0], env)
                 try:
@@ -1448,7 +1462,7 @@ class Interpreter:
             places = d.value if isinstance(d, Quantity) else d
             if places != int(places) or not 0 <= places <= 10:
                 self.fail(e, "DataError", f"decimals: must be a whole number from 0 to 10, got {fmt(d)}")
-            num = f"{q.value:.{int(places)}f}"
+            num = f"{round_half_up(q.value, int(places)):.{int(places)}f}"
             u = format_units(q.units)
             return f"{num} {u}" if u else num
         if n == "random_seed":
@@ -1800,7 +1814,7 @@ class Interpreter:
         if n == "round":
             q: Quantity = args[0]
             digits = int(args[1].value) if len(args) > 1 else 0
-            return Quantity(round(q.value, digits), dict(q.units), q.tag)
+            return Quantity(round_half_up(q.value, digits), dict(q.units), q.tag)
         if n in ("floor", "ceil"):
             import math
             q = args[0]
