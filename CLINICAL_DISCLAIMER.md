@@ -21,4 +21,5 @@ clinical software, not a medical device and not a source of medical advice.
 - **Guidelines change.** CPIC, WHO, CTCAE, CDISC and other standards are revised. Check the
   current version before relying on any rule here.
 
-Pulse is provided "as is", without warranty of any kind.
+Pulse is provided "as is", without warranty of any kind, under the Apache License 2.0 (see
+LICENSE).
