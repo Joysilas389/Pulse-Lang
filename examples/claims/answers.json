@@ -1,0 +1,8 @@
+[
+  {"tool": "tariff", "input": {"product": "Paracetamol oral 240 mg"}},
+  {"tool": "tariff", "input": {"product": "Paediatric consultation"}},
+  {"value": "pay", "reason": "Both items match the tariff (6 GHS and 45 GHS), the medication was recorded as given, and the total adds up."},
+  {"value": "pay", "reason": "Prices match the tariff."},
+  {"tool": "tariff", "input": {"product": "Blood culture"}},
+  {"value": "query", "reason": "Blood culture is billed at 120 GHS against a tariff of 95 GHS, and the items do not add up to the 200 GHS total."}
+]

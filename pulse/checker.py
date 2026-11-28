@@ -27,7 +27,7 @@ CONSTANTS = {"HIPAA_SAFE_HARBOR": TEXT, "GDPR": TEXT}
 
 BUILTINS = {"consult", "panel", "resolve", "print", "text", "pseudonymize", "signoff", "administer", "round", "min", "max",
             "abs", "audit_log", "verify_audit", "now", "wait", "doses_given", "total_given",
-            "load", "form", "confirm"}
+            "load", "form", "confirm", "load_fhir", "export_fhir", "same_patient"}
 
 
 # ---- symbol tables (shared with the interpreter) ------------------------
@@ -1149,6 +1149,10 @@ class Checker:
         except Exception:
             pass
 
+    def check_fhir_class(self, e, ci) -> None:
+        for node, msg, hint in _fhir_problems(self, ci):
+            self.err(e, "FhirError", msg, hint)
+
     def builtin(self, e: A.Call, name: str):
         args = [self.expr(a) for a in e.args]
         kw = {k: self.expr(a) for k, a in e.kwargs.items()}
@@ -1276,6 +1280,24 @@ class Checker:
             if set(kw) != {"from"} or not isinstance(kw["from"][0], TextT):
                 self.err(e, "TypeError", 'load() needs \'from: "<file.csv>"\'')
             return ListT(InstT(args[0][0].name)), False
+        if name == "load_fhir":
+            if len(args) != 1 or not (isinstance(args[0][0], ClassRefT) and args[0][0].what == "class"):
+                self.err(e, "TypeError", 'load_fhir() needs a class first, e.g. load_fhir(Child, from: "ward.json")')
+                return ANY, False
+            if set(kw) != {"from"} or not isinstance(kw["from"][0], TextT):
+                self.err(e, "TypeError", 'load_fhir() needs \'from: "<bundle.json>"\'')
+            self.check_fhir_class(e, self.syms.classes[args[0][0].name])
+            return ListT(InstT(args[0][0].name)), False
+        if name == "export_fhir":
+            if args or set(kw) != {"to"} or not isinstance(kw["to"][0], TextT):
+                self.err(e, "TypeError", 'export_fhir() needs \'to: "<file.json>"\'')
+            if self.ctx.in_agent or self.ctx.in_constraint:
+                self.err(e, "SafetyCage", "export_fhir() cannot be used inside an agent")
+            return NONE, False
+        if name == "same_patient":
+            if len(args) != 2 or kw or not all(isinstance(t, (InstT, AnyT)) for t, _ in args):
+                self.err(e, "TypeError", "same_patient() needs two records, e.g. same_patient(claim, dose)")
+            return BOOL, False
         if name == "form":
             if len(args) != 1 or kw or not (isinstance(args[0][0], ClassRefT) and args[0][0].what == "class"):
                 self.err(e, "TypeError", "form() needs one class, e.g. form(Child)")
@@ -1296,6 +1318,55 @@ class Checker:
                          "a person must confirm, not the agent")
             return BOOL, False
         raise AssertionError(name)
+
+
+def _fhir_problems(checker, ci, item: bool = False) -> list:
+    """Static checks for load_fhir(): every field needs a known source of the right kind."""
+    import re
+    from . import fhir as F
+    problems = []
+    sources = {}
+    for fi in ci.fields.values():
+        src = F.source_of(fi)
+        sources[fi.name] = src
+        node = fi.decl
+        if src is None:
+            if fi.decl.default is None:
+                problems.append((node, f"field '{ci.name}.{fi.name}' has no FHIR source",
+                                 'add e.g. fhir "29463-7" (a LOINC code) or fhir "Patient.name", or a default value'))
+            continue
+        is_code = re.fullmatch(r"\d{1,7}-\d", src) is not None
+        if not is_code and src not in F.ALL_PATHS:
+            problems.append((node, f"'{src}' is not a FHIR source Pulse knows",
+                             "use a LOINC code like \"8310-5\", or one of: " + ", ".join(sorted(F.ALL_PATHS))))
+            continue
+        t = fi.type
+        if src == "Claim.item":
+            if not (isinstance(t, ListT) and isinstance(t.elem, InstT)):
+                problems.append((node, "a Claim.item field must be a List of a class, e.g. items: List<ClaimItem>", None))
+            else:
+                problems += _fhir_problems(checker, checker.syms.classes[t.elem.cls], item=True)
+            continue
+        numeric = is_code or src in ("Patient.age", "Claim.total", "item.quantity", "item.unitPrice",
+                                     "item.net", "MedicationAdministration.dose")
+        if numeric and not isinstance(t, (NumT, TextT)):
+            problems.append((node, f"'{src}' is a number or quantity, but '{fi.name}' is {t}", None))
+        if not numeric and not isinstance(t, TextT):
+            problems.append((node, f"'{src}' is text, but '{fi.name}' is {t}", None))
+        if src in ("Patient.name", "Patient.identifier", "Patient.birthDate", "Claim.patient",
+                   "MedicationAdministration.patient") and not fi.confidential:
+            problems.append((node, f"'{fi.name}' reads {src}, which identifies the patient: mark it confidential",
+                             f"write: confidential {fi.name}: Text"))
+    if not problems:
+        try:
+            kind = F.resource_kind(sources.values())
+            if item and kind != "item":
+                problems.append((ci.decl, f"{ci.name} is used for claim items, so its fields must read item.* sources", None))
+            if not item and kind == "item":
+                problems.append((ci.decl, f"{ci.name} reads claim item fields; load the Claim class instead", None))
+        except F.FhirError as err:
+            problems.append((ci.decl, f"{ci.name}: {err}", "a class is built from one kind of FHIR record"))
+    return problems
 
 
 def check(prog: A.Program) -> tuple[list[Diagnostic], Symbols]:

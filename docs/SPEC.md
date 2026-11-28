@@ -1,6 +1,6 @@
 # The Pulse Language Specification
 
-**Version 0.6 (draft).** This document defines what a valid Pulse program is and what it
+**Version 0.7 (draft).** This document defines what a valid Pulse program is and what it
 means. When the implementation and this document disagree, that is a bug in one of them.
 
 Pulse runs a program in two phases:
@@ -156,6 +156,8 @@ Arguments may be positional or named, positional first: `dose_for(70 kg)`,
 | `doses_given(c, within: d)`, `total_given(c, within: d)` | dose history, inside constraints only (§8.4) |
 | `load(Class, from: "file.csv")` | read objects from a CSV file (§8.5) |
 | `form(Class)`, `confirm(p, role: "Nurse")` | ask a person for an object, or for a decision (§8.6) |
+| `load_fhir(Class, from: "bundle.json")`, `export_fhir(to: "file.json")` | read FHIR records; save given doses as FHIR (§8.7) |
+| `same_patient(a, b)` | whether two records belong to the same patient, without revealing who (§8.7) |
 
 | On | Members |
 | :--- | :--- |
@@ -357,6 +359,53 @@ program as a web page on this device (`http://127.0.0.1:8000`): forms and approv
 buttons appear on the page, and the program reruns from the start after each answer, with
 model answers cached for the session.
 
+### 8.7 FHIR hospital records
+
+FHIR (R4) is the standard format hospital systems use to exchange records. A field says
+where `load_fhir` reads it with `fhir "..."` after its type and limit:
+
+```pulse
+class Child {
+    confidential name: Text  fhir "Patient.name"
+    age: Number              fhir "Patient.age"      // from birthDate, at the Bundle's timestamp
+    weight: kg limit 2 kg .. 80 kg   fhir "29463-7"  // a LOINC code: the latest such Observation
+    temperature: degC        fhir "8310-5"
+}
+let children = load_fhir(Child, from: "ward.json")
+```
+
+* Without an annotation, common field names have defaults: `name`, `age`, `sex`, `weight`,
+  `height`, `temperature`, `heart_rate`, `resp_rate`, `spo2`, `systolic`, `diastolic`, `egfr`,
+  `creatinine`, `potassium`, `sodium`, `glucose`, `lactate`. A field with no source needs a
+  default value (`FhirError` otherwise).
+* A class reads one kind of record, judged from its sources: **Patient** (`Patient.id`,
+  `.name`, `.age`, `.birthDate`, `.gender`, `.identifier`, plus LOINC codes, which read that
+  patient's most recent Observation, including blood-pressure components); **Claim**
+  (`Claim.id`, `.status`, `.use`, `.created`, `.patient`, `.provider`, `.insurer`,
+  `.diagnosis`, `.total`, and `Claim.item` for a `List<Item>` field whose class reads
+  `item.product`, `item.quantity`, `item.unitPrice`, `item.net`, `item.servicedDate`); or
+  **MedicationAdministration** (`.id`, `.status`, `.medication`, `.dose`, `.patient`,
+  `.effective`, `.performer`).
+* Quantities are converted from UCUM (`Cel`, `mm[Hg]`, `/min`, `%`, `[lb_av]`, `[degF]`, ...)
+  to the field's unit, and every object gets the usual `limit` checks. Errors name the file
+  and the record, e.g. `ward.json Patient/p3: weight is missing` (`DataError`).
+* Fields that identify a patient (`Patient.name`, `.identifier`, `.birthDate`,
+  `Claim.patient`, `MedicationAdministration.patient`) must be `confidential` (`FhirError`).
+* Each object remembers its FHIR reference (such as `Patient/p1`) outside its fields, so it
+  is never printed. `same_patient(a, b)` compares these references; it works on
+  de-identified objects and its result is not PHI.
+
+`export_fhir(to: "file.json")` writes every dose given with `administer` as a FHIR
+`MedicationAdministration` in a Bundle: the medicine (from the agent action's name, without
+`propose_`), the patient reference, the time (the loaded Bundle's timestamp plus the
+program clock), who signed it off, the agent's reason, and the dose in UCUM.
+
+### 8.8 Money
+
+`GHS`, `USD`, `EUR`, `GBP`, `NGN` and `KES` are units. Each currency is its own dimension, so
+`120 GHS + 5 USD` is a `UnitError`; there is no automatic exchange rate. Claim totals and
+item prices load as money.
+
 ## 9. Imports
 
 * `import "path/file.pulse"` includes the **declarations** of another file. The path is
@@ -412,6 +461,7 @@ Verification errors stop the program before it runs. Runtime errors stop it wher
 | `Explainability` | agent output without `because` |
 | `LimitError` | literal value outside a field's `limit` |
 | `ImportError` | missing file, or statements in an imported file |
+| `FhirError` | a class cannot be loaded from FHIR: a field with no source, an unknown source, or an identifying field that is not `confidential` |
 | runtime: `DataError` | a CSV file or form value could not be read into the class |
 | runtime: `ModelError` | a `consult()` call failed or returned an unusable answer |
 | runtime: `PhysiologicalLimit`, `SafetyViolation`, `SafetyCage`, `KeyError`, `IndexError`, `ArithmeticError`, `LoopLimit` | |

@@ -900,6 +900,157 @@ agent A {
         compile_source(read("fever", "fever_app.pulse"), path)
 
 
+# ---- v0.7: FHIR and claims ---------------------------------------------------
+FHIR_CHILD = """
+class Child {
+    confidential name: Text fhir "Patient.name"
+    age: Number
+    weight: kg limit 2 kg .. 80 kg
+    temperature: degC
+}
+"""
+
+
+def fhir_bundle(entries, ts="2026-11-28T08:00:00Z"):
+    return {"resourceType": "Bundle", "type": "collection", "timestamp": ts,
+            "entry": [{"resource": r} for r in entries]}
+
+
+def obs(pid, code, value, ucum, when):
+    return {"resourceType": "Observation", "status": "final", "subject": {"reference": f"Patient/{pid}"},
+            "code": {"coding": [{"system": "http://loinc.org", "code": code}]}, "effectiveDateTime": when,
+            "valueQuantity": {"value": value, "code": ucum}}
+
+
+FHIR_PATIENT = {"resourceType": "Patient", "id": "p1", "name": [{"given": ["Abena"], "family": "Owusu"}],
+           "birthDate": "2022-06-10"}
+
+
+class Fhir(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "main.pulse")
+
+    def write(self, name, data):
+        import json
+        with open(os.path.join(self.dir, name), "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+
+    def go(self, src):
+        out = []
+        run_source(src, out=out.append, path=self.path)
+        return out
+
+    def test_patient_with_latest_observations_and_ucum(self):
+        self.write("b.json", fhir_bundle([FHIR_PATIENT,
+            obs("p1", "29463-7", 35.27, "[lb_av]", "2026-11-27T09:00:00Z"),
+            obs("p1", "8310-5", 37.0, "Cel", "2026-11-28T02:00:00Z"),
+            obs("p1", "8310-5", 102.0, "[degF]", "2026-11-28T07:00:00Z")]))
+        out = self.go(FHIR_CHILD + 'let k = load_fhir(Child, from: "b.json")[0].deidentify()\n'
+                      'print(k.age, round(k.weight, 1), round(k.temperature, 1))\n')
+        self.assertEqual(out, ["4 16 kg 38.9 degC"])
+
+    def test_missing_observation_is_a_data_error(self):
+        self.write("b.json", fhir_bundle([FHIR_PATIENT, obs("p1", "29463-7", 16, "kg", "2026-11-27T09:00:00Z")]))
+        with self.assertRaises(PulseError) as cm:
+            self.go(FHIR_CHILD + 'let k = load_fhir(Child, from: "b.json")\n')
+        self.assertIn("Patient/p1", cm.exception.diag.message)
+        self.assertIn("temperature", cm.exception.diag.message)
+
+    def test_limits_apply(self):
+        self.write("b.json", fhir_bundle([FHIR_PATIENT, obs("p1", "29463-7", 160, "kg", "2026-11-27T09:00:00Z"),
+                                          obs("p1", "8310-5", 37, "Cel", "2026-11-27T09:00:00Z")]))
+        with self.assertRaises(PulseError) as cm:
+            self.go(FHIR_CHILD + 'let k = load_fhir(Child, from: "b.json")\n')
+        self.assertEqual(cm.exception.diag.kind, "PhysiologicalLimit")
+
+    def test_identifying_field_must_be_confidential(self):
+        src = FHIR_CHILD.replace("confidential name", "name") + 'let k = load_fhir(Child, from: "b.json")\n'
+        self.assertIn("FhirError", [k for k, _ in errors(src)])
+
+    def test_field_without_source(self):
+        src = FHIR_CHILD.replace("    temperature: degC\n", "    temperature: degC\n    ward: Text\n") + \
+            'let k = load_fhir(Child, from: "b.json")\n'
+        self.assertIn("FhirError", [k for k, _ in errors(src)])
+
+    def test_unknown_source(self):
+        src = FHIR_CHILD.replace('fhir "Patient.name"', 'fhir "Patient.nickname"') + \
+            'let k = load_fhir(Child, from: "b.json")\n'
+        self.assertIn("FhirError", [k for k, _ in errors(src)])
+
+    def test_export_round_trip(self):
+        import json
+        self.write("b.json", fhir_bundle([FHIR_PATIENT, obs("p1", "29463-7", 16, "kg", "2026-11-27T09:00:00Z"),
+                                          obs("p1", "8310-5", 39, "Cel", "2026-11-27T09:00:00Z")]))
+        src = FHIR_CHILD + """
+agent A {
+    action propose_paracetamol(c: Deidentified<Child>) -> mg {
+        return c.weight * 15 mg/kg because "15 mg/kg"
+    }
+    constraint ok(dose: mg) {
+        require dose <= 1 g else "too much"
+    }
+}
+class Given {
+    medication: Text fhir "MedicationAdministration.medication"
+    dose: mg fhir "MedicationAdministration.dose"
+    confidential patient: Text fhir "MedicationAdministration.patient"
+}
+let kids = load_fhir(Child, from: "b.json")
+wait(2 hours)
+let p = A().propose_paracetamol(kids[0].deidentify())
+signoff(p, by: "Nurse Akua")
+administer(p)
+export_fhir(to: "out.json")
+let back = load_fhir(Given, from: "out.json")
+print(back[0].medication, back[0].dose, same_patient(back[0], kids[0]))
+"""
+        out = self.go(src)
+        self.assertEqual(out[-1], "paracetamol 240 mg true")
+        with open(os.path.join(self.dir, "out.json"), encoding="utf-8") as fh:
+            res = json.load(fh)["entry"][0]["resource"]
+        self.assertEqual(res["subject"], {"reference": "Patient/p1"})
+        self.assertEqual(res["effectiveDateTime"], "2026-11-28T10:00:00+00:00")
+        self.assertEqual(res["dosage"]["dose"]["code"], "mg")
+
+    def test_money_units_do_not_mix(self):
+        self.assertIn("UnitError", [k for k, _ in errors("let a = 120 GHS + 5 USD\n")])
+        self.assertEqual(run("print(120 GHS + 30 GHS)\n"), ["150 GHS"])
+
+    def test_claims_audit_example(self):
+        from pulse.interpreter import Interpreter
+        from pulse.model import ScriptedProvider
+        path = os.path.join(EX, "claims", "claims_audit.pulse")
+        prog, syms, _ = compile_source(read("claims", "claims_audit.pulse"), path)
+        out = []
+        Interpreter(syms, out.append,
+                    model=ScriptedProvider(os.path.join(EX, "claims", "answers.json"))).run(prog)
+        self.assertIn("  Decision: pay, signed off", out)
+        self.assertIn("  Blocked: [evidence: cannot pay medication that was never recorded as given]", out)
+        self.assertIn("Claim c3: 200 GHS, unmatched medication: 0, gap: 29 GHS", out)
+        for secret in ("Patient/p", "Abena", "Kofi"):
+            self.assertNotIn(secret, "\n".join(out))
+
+    def test_fever_fhir_example(self):
+        import shutil
+        import tempfile
+        from pulse.interpreter import Interpreter
+        from pulse.model import ScriptedProvider
+        d = tempfile.mkdtemp()
+        for f in ("ward_fhir.pulse", "lib_fever.pulse", "ward_fhir.json"):
+            shutil.copy(os.path.join(EX, "fever", f), d)
+        path = os.path.join(d, "ward_fhir.pulse")
+        with open(path, encoding="utf-8") as fh:
+            src = fh.read()
+        prog, syms, _ = compile_source(src, path)
+        out = []
+        Interpreter(syms, out.append,
+                    model=ScriptedProvider(os.path.join(EX, "fever", "ward_fhir_answers.json"))).run(prog)
+        self.assertEqual(out[1], "age 6: no fever (37.4 degC)")
+        self.assertTrue(os.path.exists(os.path.join(d, "given_doses.json")))
+
+
 class Syntax(unittest.TestCase):
     def test_syntax_error_has_position(self):
         errs = errors("let x = (1 + \n")

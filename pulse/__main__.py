@@ -178,6 +178,11 @@ be turned into the class: a column or field is missing, a value is not a number,
 unit is the wrong kind. The message names the file and row, or the form field.
   weight
   16 stone                          <- unknown unit; write 16 kg""",
+    "FhirError": """A class can't be loaded from FHIR records as written. Each field needs a
+source: fhir "<LOINC code>" for a measurement, fhir "Patient.name" (and similar) for patient
+details, or a default value. Fields that identify a patient must be confidential.
+  weight: kg  fhir "29463-7"        <- body weight Observation
+  confidential name: Text  fhir "Patient.name" """,
     "KeyError": """A map was read with a key it doesn't have. Check first with map.has(key),
 or use map.get(key, default).""",
     "LoopLimit": """A while loop ran over 10 million times and was stopped. Check that its
