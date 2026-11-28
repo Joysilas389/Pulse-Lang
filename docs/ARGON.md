@@ -38,6 +38,9 @@ Buttons: **Run** (runs the file in the Run window; `form()` and `confirm()` ques
 answered there), **Test** (runs its `test` blocks), **Safety doc** (the clinical safety summary from
 `pulse doc`), **Save**. Files also save themselves a few seconds after you stop typing.
 
+The Run and Terminal windows each have a **Copy** button. It copies everything in the window, or
+only the part you selected if you highlighted some text first.
+
 ## Keys
 
 | Keys | Action |

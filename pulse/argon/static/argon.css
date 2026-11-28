@@ -146,6 +146,7 @@ kbd { background: var(--bg3); border: 1px solid var(--line); border-radius: 3px;
 
 .bottom-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 #term-out { flex: 1; margin: 0; padding: 6px 10px; overflow: auto; font: 12.5px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; outline: none; }
+#term-out, #run-out { user-select: text; -webkit-user-select: text; }
 #run-out { flex: 1; margin: 0; padding: 6px 10px; overflow: auto; font: 12.5px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; outline: none; }
 #run-out .cmd { color: var(--muted); }
 #run-out .done { color: var(--ok); } #run-out .fail { color: var(--err); }
