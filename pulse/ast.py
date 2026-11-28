@@ -103,6 +103,7 @@ class Let(Node):
     name: str
     type: TypeRef | None
     expr: Any
+    const: bool = False
 
 
 @dataclass
@@ -296,3 +297,35 @@ class Ternary(Node):
 class TypeExpr(Node):
     """A type written as an argument, e.g. from_json(text, as: List<Child>)."""
     type: Any
+
+
+# ---- v1.3: language topics ----------------------------------------------
+@dataclass
+class EnumDecl(Node):
+    name: str
+    values: list
+
+
+@dataclass
+class Switch(Node):
+    subject: Any
+    cases: list            # [(labels: list, body: list)]
+    default: list | None
+
+
+@dataclass
+class TestDecl(Node):
+    name: str
+    body: list
+
+
+@dataclass
+class Assert(Node):
+    cond: Any
+    message: Any = None
+
+
+@dataclass
+class AssertThrows(Node):
+    kind: str
+    body: list = field(default_factory=list)

@@ -1,6 +1,6 @@
 # The Pulse Language Specification
 
-**Version 1.2 (draft).** This document defines what a valid Pulse program is and what it
+**Version 1.3 (draft).** This document defines what a valid Pulse program is and what it
 means. When the implementation and this document disagree, that is a bug in one of them.
 
 Pulse runs a program in two phases:
@@ -636,6 +636,56 @@ api function chart(String id): Child for "Nurse", "Doctor" { ... }
 
 See `examples/api/`: `fever_api.pulse`, `client.php` and `Client.java`.
 
+## 9d. Constants, enums, switch, dates, codes and tests
+
+**Constants.** `const MAX_DAILY = 60 mg/kg;` or `const int INFANT_MONTHS = 12;`. Assigning to
+a constant is a `ConstError`. Top-level constants are visible in every function, agent and test.
+
+**Enums.** `enum Triage { emergency, priority, queue }` declares a type with exactly those
+values, written `Triage.emergency`. Enum values compare only with `==` and `!=`. In JSON,
+CSV files and forms they are written as their names (`"priority"`, any capitalisation).
+
+**Switch.** No fall-through: each case runs only its own statements.
+
+```pulse
+switch (child.triage) {
+    case emergency -> { call_doctor(); return "now"; }
+    case priority -> return "15 minutes";
+    case queue -> return "routine";
+}
+switch (code) {              // Java's colon style also works; a final 'break;' is allowed
+    case "R50.9":
+        echo "fever";
+        break;
+    default:
+        echo "other";
+}
+```
+
+Labels may be values, `Triage.x`, or, when switching on an enum, bare value names. Several
+labels share a case with commas. **A switch over an enum without `default` must handle
+every value** (`MissingCase`), so adding a new triage level shows every place that must
+deal with it. `break` and `continue` inside a switch belong to the surrounding loop.
+
+**Dates.** Type `Date`. `date("2024-03-14")` (checked at compile time when written as text),
+`today()` (the real date, moved on by `wait()`), `.year`, `.month`, `.day`. `date + 2 weeks`
+and `date - 3 days` give dates (whole days only); `date - date` gives days; dates compare
+with `<`, `<=`, ... `age_years(born)`, `age_months(born)` and `age_days(born)` give calendar
+ages as plain Numbers, today or `on: <date>`. New time units: `week(s)`, `month(s)` and
+`year(s)` (average lengths, for durations; use the age functions for ages).
+
+**Clinical codes.** Types `ICD10`, `LOINC` and `SNOMED`: `ICD10("J18.9")`, `LOINC("8310-5")`,
+`SNOMED("38341003")`. The shape of an ICD-10 code is checked, and LOINC (mod 10) and SNOMED CT
+(Verhoeff) check digits are verified, so a typing mistake is a `CodeError` at compile time
+(or a `DataError` at runtime for codes read from data). `.code`, `.system`, and `.display`
+(the name, from a small built-in table of common codes; empty if not listed). Codes of
+different systems never mix.
+
+**Tests.** Top-level `test "name" { ... }` blocks are skipped by `pulse run` and run by
+`pulse test file.pulse`, each on its own, with top-level constants available.
+`assert cond else "message";` fails the test with `AssertionFailed`;
+`assert throws "PhysiologicalLimit" { ... }` passes only if that error happens inside.
+
 ## 10. Privacy: PHI taint
 
 A value is **tainted** (contains PHI) if it comes from:
@@ -684,6 +734,8 @@ Verification errors stop the program before it runs. Runtime errors stop it wher
 | `FhirError` | a class cannot be loaded from FHIR: a field with no source, an unknown source, or an identifying field that is not `confidential` |
 | runtime: `Thrown` | a `throw "message"` that no `catch` handled |
 | api: `Unauthorized`, `Forbidden` | an api call without valid sign-in, or from a role it is not `for` |
+| `ConstError`, `MissingCase`, `CodeError` | a constant changed; an enum switch that forgets a value; an invalid clinical code |
+| runtime: `AssertionFailed` | an `assert` was false (see `pulse test`) |
 | runtime: `DataError` | a CSV file or form value could not be read into the class |
 | runtime: `ModelError` | a `consult()` call failed or returned an unusable answer |
 | runtime: `PhysiologicalLimit`, `SafetyViolation`, `SafetyCage`, `KeyError`, `IndexError`, `ArithmeticError`, `LoopLimit` | |

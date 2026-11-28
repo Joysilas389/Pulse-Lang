@@ -20,6 +20,8 @@ from .types import NumT, T
 from .model import AnthropicProvider, Expect, ModelError, ToolSpec, to_pulse_value
 from .types import BoolT, InstT, TextT
 from .units import Quantity, combine, dims_of, format_units
+from .codes import Code
+from datetime import date as _date
 
 
 @dataclass
@@ -44,9 +46,16 @@ def field_specs(ci: ClassInfo) -> list[dict]:
     specs = []
     for name, fi in ci.fields.items():
         t = fi.type
-        if not isinstance(t, (NumT, BoolT, TextT)) and fi.decl.default is not None:
+        from .types import CodeT, DateT, EnumT
+        if not isinstance(t, (NumT, BoolT, TextT, EnumT, DateT, CodeT)) and fi.decl.default is not None:
             continue                 # lists and the like keep their default; set them in code
-        if isinstance(t, NumT):
+        if isinstance(t, EnumT):
+            kind, unit = "text", "one of: " + ", ".join(t.values)
+        elif isinstance(t, DateT):
+            kind, unit = "text", "YYYY-MM-DD"
+        elif isinstance(t, CodeT):
+            kind, unit = "text", f"{t.system} code"
+        elif isinstance(t, NumT):
             kind, unit = ("quantity", format_units(t.units)) if t.units else ("number", "")
         elif isinstance(t, BoolT):
             kind, unit = "bool", ""
@@ -61,6 +70,20 @@ def parse_field_text(text: str, fi) -> object:
     """Turn typed or CSV text into a value of the field's type. Raises ValueError."""
     text = text.strip()
     t = fi.type
+    from .types import CodeT, DateT, EnumT
+    if isinstance(t, EnumT):
+        for v in t.values:
+            if v.lower() == text.lower():
+                return EnumVal(t.name, v)
+        raise ValueError(f"'{text}' is not one of {', '.join(t.values)}")
+    if isinstance(t, DateT):
+        try:
+            return _date.fromisoformat(text)
+        except ValueError:
+            raise ValueError(f"'{text}' is not a date (YYYY-MM-DD)")
+    if isinstance(t, CodeT):
+        from . import codes
+        return codes.make(t.system, text)
     if isinstance(t, BoolT):
         low = text.lower()
         if low in ("true", "yes", "y", "1"):
@@ -189,6 +212,14 @@ class Env:
             e = e.parent
         raise KeyError(name)
 
+    def has(self, name) -> bool:
+        e = self
+        while e is not None:
+            if name in e.vars:
+                return True
+            e = e.parent
+        return False
+
     def set(self, name, value):
         e = self
         while e is not None:
@@ -197,6 +228,15 @@ class Env:
                 return
             e = e.parent
         raise KeyError(name)
+
+
+@dataclass(frozen=True)
+class EnumVal:
+    enum: str
+    name: str
+
+    def __str__(self) -> str:
+        return self.name
 
 
 def fmt(v) -> str:
@@ -237,6 +277,7 @@ class Interpreter:
         self.syms = syms
         self.user = user                    # {"name": ..., "role": ...} of the person running it, if known
         self.store = None                   # saved records, after records("file.db")
+        self.consts: dict = {}              # top-level 'const' values
         self._consults: dict = {}
         self.ask = ask or TerminalAsker()   # answers form() and confirm()
         self.clock = 0.0                    # seconds since the program started (moved by wait())
@@ -304,6 +345,12 @@ class Interpreter:
     def to_json(self, v):
         if isinstance(v, Quantity):
             return {"q": v.value, "u": v.units}
+        if isinstance(v, EnumVal):
+            return {"enum": v.enum, "v": v.name}
+        if isinstance(v, Code):
+            return {"code": v.system, "v": v.code}
+        if isinstance(v, _date):
+            return {"date": v.isoformat()}
         if isinstance(v, list):
             return [self.to_json(x) for x in v]
         if isinstance(v, dict):
@@ -318,6 +365,12 @@ class Interpreter:
         if isinstance(d, dict):
             if "q" in d:
                 return Quantity(d["q"], dict(d["u"]))
+            if "enum" in d:
+                return EnumVal(d["enum"], d["v"])
+            if "code" in d:
+                return Code(d["code"], d["v"])
+            if "date" in d:
+                return _date.fromisoformat(d["date"])
             if "map" in d:
                 return {k: self.from_json(x) for k, x in d["map"]}
             if "obj" in d:
@@ -561,11 +614,24 @@ class Interpreter:
         return out
 
     # ---- program -----------------------------------------------------
+    def init_consts(self, prog) -> None:
+        """Top-level 'const' values, visible in every function, agent and test."""
+        self.consts = {}
+        for item in prog.items:
+            if isinstance(item, A.Let) and item.const:
+                v = self.eval(item.expr, Env())
+                if item.type is not None:
+                    v = self.coerce(v, self.resolver.resolve(item.type))
+                self.consts[item.name] = v
+
     def run(self, prog: A.Program) -> None:
         env = Env()
+        self.init_consts(prog)
         try:
             for item in prog.items:
-                if isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport)):
+                if isinstance(item, A.Let) and item.const:
+                    continue
+                if isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl)):
                     continue
                 self.exec(item, env)
         except BaseException:
@@ -665,6 +731,27 @@ class Interpreter:
                     pass
                 if s.update is not None:
                     self.exec(s.update, scope)
+        elif isinstance(s, A.Switch):
+            v = self.eval(s.subject, env)
+            for labels, body in s.cases:
+                if any(self.equal(v, self.eval(lab, env)) for lab in labels):
+                    self.exec_block(body, Env(env))
+                    return
+            if s.default is not None:
+                self.exec_block(s.default, Env(env))
+        elif isinstance(s, A.Assert):
+            if not self.eval(s.cond, env):
+                msg = self.eval(s.message, env) if s.message is not None else "assertion failed"
+                self.fail(s, "AssertionFailed", msg)
+        elif isinstance(s, A.AssertThrows):
+            try:
+                self.exec_block(s.body, Env(env))
+            except PulseError as err:
+                if err.diag.kind != s.kind:
+                    self.fail(s, "AssertionFailed", f"expected {s.kind}, got {err.diag.kind}: {err.diag.message}")
+                self.record("expected_error", {"kind": err.diag.kind, "line": s.line})
+                return
+            self.fail(s, "AssertionFailed", f"expected {s.kind}, but nothing went wrong")
         elif isinstance(s, A.Throw):
             self.fail(s, "Thrown", fmt(self.eval(s.expr, env)))
         elif isinstance(s, A.Try):
@@ -857,6 +944,13 @@ class Interpreter:
                 return self.new_instance(ci, fields)
             if n in self.syms.agents:
                 return AgentObj(self.syms.agents[n])
+            if n in ("ICD10", "LOINC", "SNOMED") and not env.has(n):
+                from . import codes
+                text = self.eval(e.args[0], env)
+                try:
+                    return codes.make(n, text)
+                except ValueError as err:
+                    self.fail(e, "DataError", str(err))
             if n in self.syms.nominals:
                 return self.coerce(self.eval(e.args[0], env), self.syms.nominals[n])
             if n in self.syms.functions:
@@ -936,6 +1030,24 @@ class Interpreter:
                 return None
         raise AssertionError(name)
 
+    def today(self):
+        """The real date, moved on by wait() in the program's simulated clock."""
+        from datetime import timedelta
+        return (self.started_at + timedelta(seconds=self.clock)).date()
+
+    def run_tests(self, prog) -> list:
+        """Run every 'test "name" { }' block; returns [(name, None | PulseError)]."""
+        results = []
+        self.init_consts(prog)
+        for t in self.syms.tests:
+            self.clock, self.history = 0.0, []
+            try:
+                self.exec_block(t.body, Env())
+                results.append((t.name, None))
+            except PulseError as err:
+                results.append((t.name, err))
+        return results
+
     def file_path(self, e, path: str) -> str:
         base = os.path.dirname(getattr(e, "file", None) or "")
         return path if os.path.isabs(path) else os.path.join(base, path)
@@ -1011,6 +1123,22 @@ class Interpreter:
                 self.fail(e, "DataError", f"cannot read {args[0]}: {err.strerror}")
         if n == "to_json":
             return json.dumps(S.to_plain(args[0]), ensure_ascii=False)
+        if n == "date":
+            try:
+                return _date.fromisoformat(args[0].strip())
+            except ValueError:
+                self.fail(e, "DataError", f"'{args[0]}' is not a date: write YYYY-MM-DD")
+        if n == "today":
+            return self.today()
+        if n in ("age_years", "age_months", "age_days"):
+            born = args[0]
+            on = args[1] if len(args) > 1 else self.eval(e.kwargs["on"], env) if "on" in e.kwargs else self.today()
+            if on < born:
+                self.fail(e, "DataError", f"date of birth {born} is after {on}")
+            if n == "age_days":
+                return Quantity(float((on - born).days))
+            months = (on.year - born.year) * 12 + (on.month - born.month) - (1 if on.day < born.day else 0)
+            return Quantity(float(months if n == "age_months" else months // 12))
         if n in ("write_text", "append_text", "write_json"):
             content = json.dumps(S.to_plain(args[1]), indent=2, ensure_ascii=False) + "\n" \
                 if n == "write_json" else args[1]
@@ -1332,9 +1460,14 @@ class Interpreter:
         if isinstance(e, A.NoneLit):
             return None
         if isinstance(e, A.Name):
+            ev = getattr(e, "enum_value", None)
+            if ev is not None:
+                return EnumVal(*ev)
             try:
                 return env.get(e.name)
             except KeyError:
+                if e.name in self.consts:
+                    return self.consts[e.name]
                 if e.name in ("HIPAA_SAFE_HARBOR", "GDPR"):
                     return e.name
                 raise
@@ -1360,7 +1493,14 @@ class Interpreter:
             q.tag = None
             return q
         if isinstance(e, A.Member):
+            if isinstance(e.obj, A.Name) and e.obj.name in self.syms.enums and not env.has(e.obj.name):
+                return EnumVal(e.obj.name, e.name)
             obj = self.eval(e.obj, env)
+            if isinstance(obj, _date):
+                return Quantity(float(getattr(obj, e.name)))
+            if isinstance(obj, Code):
+                from .codes import describe
+                return {"code": obj.code, "system": obj.system, "display": describe(obj)}[e.name]
             if isinstance(obj, Instance):
                 return obj.fields[e.name]
             if isinstance(obj, ModelAnswer):
@@ -1474,6 +1614,20 @@ class Interpreter:
             return self.equal(a, b)
         if op == "!=":
             return not self.equal(a, b)
+        if isinstance(a, _date) or isinstance(b, _date):
+            from datetime import timedelta
+            if isinstance(a, _date) and isinstance(b, _date):
+                if op == "-":
+                    return Quantity(float((a - b).days), {"days": 1})
+                return {"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]
+            d, q = (a, b) if isinstance(a, _date) else (b, a)
+            days = q.convert({"days": 1}).value
+            if days != int(days):
+                self.fail(e, "ArithmeticError", f"dates move in whole days, not {fmt(q)}")
+            try:
+                return d + timedelta(days=int(days)) if op == "+" else d - timedelta(days=int(days))
+            except OverflowError:
+                self.fail(e, "ArithmeticError", "date out of range")
         if isinstance(a, str):
             return a + b
         if op in ("+", "-", "%", "<", "<=", ">", ">="):

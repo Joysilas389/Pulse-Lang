@@ -1,4 +1,4 @@
-# Pulse (v1.2 prototype)
+# Pulse (v1.3 prototype)
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
 
@@ -96,6 +96,7 @@ safety stop, such as a physiological limit or an unsigned proposal, exits with c
 | try / catch / throw (v1.0) | Handle data and model errors; safety stops can never be caught |
 | Everyday tools (v1.1) | Text (`trim`, `split`, `replace`, `substring`, ...), list (`sort`, `insert`, `slice`, `join`, ...) and map tools; `sum`, `range`, `sqrt`, `pow`, `number()`; files with `read_text`/`write_text`; JSON with `to_json`, `from_json(text, as: List<Child>)`, `read_json`, `write_json`, unit- and limit-checked (`examples/tools/handover.pulse`) |
 | Works with PHP and Java (v1.2) | `api function chart(String id): Child for "Doctor" { }`; `pulse serve` answers JSON over HTTP, `pulse call` runs one call from a script; inputs unit- and limit-checked, names only to signed-in staff (`examples/api/`, with `client.php` and `Client.java`) |
+| Language topics, medical style (v1.3) | `const`, `enum Triage { ... }`, `switch` that must cover every triage level, `Date` with ages in days, months and years, `ICD10`/`LOINC`/`SNOMED` code types with check digits, and `test "..." { assert ...; }` blocks run by `pulse test` (`examples/topics/`, guide in `docs/TOPICS.md`) |
 | App screen (v0.6) | `form(Child)` and `confirm(p, role: "Nurse")`, run in the terminal or as a phone web page with `pulse app file.pulse` (`examples/fever/fever_app.pulse`) |
 | Friendly errors | "did you mean" hints for names, fields, units and types; `pulse explain <ErrorKind>` |
 

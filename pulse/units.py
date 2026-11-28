@@ -28,6 +28,10 @@ UNITS: dict[str, tuple[float, dict[str, int]]] = {
     "s": (1.0, {TIME: 1}), "ms": (1e-3, {TIME: 1}), "min": (60.0, {TIME: 1}),
     "h": (3600.0, {TIME: 1}), "hours": (3600.0, {TIME: 1}), "hour": (3600.0, {TIME: 1}),
     "days": (86400.0, {TIME: 1}), "day": (86400.0, {TIME: 1}),
+    "weeks": (604800.0, {TIME: 1}), "week": (604800.0, {TIME: 1}),
+    # average lengths; use age_months()/age_years() for calendar ages
+    "months": (2629800.0, {TIME: 1}), "month": (2629800.0, {TIME: 1}),
+    "years": (31557600.0, {TIME: 1}), "year": (31557600.0, {TIME: 1}),
     # amount of substance
     "mol": (1.0, {AMOUNT: 1}), "mmol": (1e-3, {AMOUNT: 1}), "umol": (1e-6, {AMOUNT: 1}),
     # pressure

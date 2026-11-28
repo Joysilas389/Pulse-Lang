@@ -208,6 +208,34 @@ def cmd_call(path: str, name: str, data: str, mock, staff_file, user, pin) -> in
     return 0 if code == 200 else 2
 
 
+def cmd_test(path: str, mock) -> int:
+    """Run the program's 'test "name" { ... }' blocks (not its main code)."""
+    compiled = _compile(path)
+    if compiled is None:
+        return 1
+    prog, syms, src, sources = compiled
+    if not syms.tests:
+        print(f'{path}: no tests. Add one, e.g.  test "dose for 16 kg" {{ assert max_dose(16 kg) == 240 mg; }}')
+        return 1
+    model = _model(mock)
+    if model is False:
+        return 1
+    out = []
+    from .service import NoPerson
+    interp = Interpreter(syms, out=out.append, model=model, ask=NoPerson())
+    failed = 0
+    for name, err in interp.run_tests(prog):
+        if err is None:
+            print(f"  PASS  {name}")
+        else:
+            failed += 1
+            print(f"  FAIL  {name}")
+            print("        " + err.diag.render(src, path, sources).replace("\n", "\n        "))
+    total = len(syms.tests)
+    print(f"\n{total - failed} passed, {failed} failed")
+    return 0 if failed == 0 else 2
+
+
 def cmd_new(name: str) -> int:
     if os.path.exists(name):
         print(f"pulse: '{name}' already exists", file=sys.stderr)
@@ -285,6 +313,16 @@ to handle it. Safety stops (limits, require rules, sign-off) can never be caught
 X-Pulse-User and X-Pulse-Pin (or HTTP Basic auth) matching the --staff file.""",
     "Forbidden": """The signed-in person's role is not one of the roles the api function was
 declared 'for', e.g.  api function chart(...): Child for "Doctor", "Nurse" { ... }""",
+    "MissingCase": """A switch over an enum does not handle every value, e.g. a triage switch
+without 'queue'. Add the missing cases, or a 'default -> ...' case. Pulse insists because a
+forgotten case is a silent gap in care.""",
+    "ConstError": """A 'const' was changed. Constants (const MAX_DAILY = 4 g;) can't be assigned
+again; use 'var' or 'let' for values that change.""",
+    "CodeError": """A clinical code is not valid: an ICD-10 code has the wrong shape, or a LOINC or
+SNOMED CT code fails its check digit (usually a typing mistake). Examples:
+  ICD10("J18.9")   LOINC("8310-5")   SNOMED("38341003")""",
+    "AssertionFailed": """An 'assert' in a test (or in code) was false, or 'assert throws "Kind" { }'
+did not get that error. Run 'pulse test file.pulse' to see every failing test.""",
     "LoopLimit": """A while loop ran over 10 million times and was stopped. Check that its
 condition eventually becomes false.""",
 }
@@ -332,6 +370,9 @@ def main(argv=None) -> int:
     p_call.add_argument("--staff", metavar="STAFF.csv")
     p_call.add_argument("--user", metavar="NAME")
     p_call.add_argument("--pin", metavar="PIN")
+    p_test = sub.add_parser("test", help="run the test \"...\" { } blocks in a .pulse file")
+    p_test.add_argument("file")
+    p_test.add_argument("--mock", metavar="ANSWERS.json")
     p_check = sub.add_parser("check", help="verify a .pulse file without running it")
     p_check.add_argument("file")
     p_new = sub.add_parser("new", help="create a new project folder with a starter program")
@@ -348,6 +389,8 @@ def main(argv=None) -> int:
         return cmd_serve(ns.file, ns.mock, ns.port, ns.host, ns.staff)
     if ns.command == "call":
         return cmd_call(ns.file, ns.function, ns.json, ns.mock, ns.staff, ns.user, ns.pin)
+    if ns.command == "test":
+        return cmd_test(ns.file, ns.mock)
     if ns.command == "check":
         return cmd_run(ns.file, True)
     if ns.command == "new":

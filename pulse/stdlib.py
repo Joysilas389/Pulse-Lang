@@ -16,13 +16,19 @@ from __future__ import annotations
 import math
 from types import SimpleNamespace
 
-from .types import AnyT, BoolT, InstT, ListT, MapT, NumT, TextT
+from .types import AnyT, BoolT, CodeT, DateT, EnumT, InstT, ListT, MapT, NumT, TextT
 from .units import Quantity, format_units
 
 
 def to_plain(v):
     """A Pulse value as JSON-ready Python data."""
-    from .interpreter import Instance, Proposal, ModelAnswer
+    from .interpreter import Instance, Proposal, ModelAnswer, EnumVal
+    from .codes import Code
+    from datetime import date
+    if isinstance(v, (EnumVal, Code)):
+        return str(v)
+    if isinstance(v, date):
+        return v.isoformat()
     if isinstance(v, Quantity):
         if not v.units:
             return int(v.value) if float(v.value).is_integer() and abs(v.value) < 2 ** 53 else v.value
@@ -57,6 +63,13 @@ def from_plain(interp, data, t, where: str = "value"):
     from .interpreter import parse_field_text
     if isinstance(t, AnyT):
         return data
+    if isinstance(t, (EnumT, DateT, CodeT)):
+        if not isinstance(data, str):
+            raise ValueError(f"{where} should be text ({t})")
+        try:
+            return parse_field_text(data, SimpleNamespace(type=t))
+        except ValueError as err:
+            raise ValueError(f"{where}: {err}")
     if isinstance(t, BoolT):
         if isinstance(data, bool):
             return data
