@@ -310,6 +310,19 @@ pub fn call(vm: &mut Vm, name: &str, args: Vec<Value>, kw: Vec<(String, Value)>,
             Ok(Value::None)
         }
         "pseudonymize" => Ok(Value::text(&crate::extra::pseudonym(&vm.fmt(&args[0])))),
+        "mentions" => Ok(Value::text(&crate::nlp::mentions(&vm.fmt(&args[0]), &vm.fmt(&args[1])))),
+        "redact" => {
+            let names: Vec<String> = match kw.iter().find(|k| k.0 == "names").map(|k| &k.1) {
+                Some(Value::List(l)) => l.borrow().iter().map(|x| vm.fmt(x)).collect(),
+                _ => vec![],
+            };
+            let (text, counts) = crate::nlp::redact(&vm.fmt(&args[0]), &names);
+            let removed = if counts.is_empty() { "nothing".to_string() } else {
+                counts.iter().map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join(", ")
+            };
+            vm.record("redact", vec![("removed", Py::Str(removed))], pos);
+            Ok(Value::text(&text))
+        }
         other => mk_err("Unsupported", format!("built-in {other}()"), pos),
     }
 }

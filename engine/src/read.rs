@@ -455,6 +455,17 @@ pub fn call(vm: &mut Vm, name: &str, marker: &str, args: Vec<Value>, pos: u32) -
     let text_arg = |v: &Value| match v { Value::Text(t) => t.to_string(), _ => String::new() };
     if let Some(cid) = marker.strip_prefix("#class") {
         let cid: usize = cid.parse().unwrap_or(0);
+        if name == "extract" {
+            let text = text_arg(&args[0]);
+            let texts: Vec<(String, Option<String>)> = vm.p.classes[cid].fields.iter()
+                .map(|f| (f.name.clone(), crate::nlp::measurement(&text, &f.name))).collect();
+            let obj = build_from_text(vm, cid, &texts, "note", pos)?;
+            let found = texts.iter().filter(|t| t.1.is_some()).map(|t| t.0.clone()).collect::<Vec<_>>().join(", ");
+            let cname = vm.p.classes[cid].name.clone();
+            use crate::audit::Py;
+            vm.record("extract", vec![("class", Py::Str(cname)), ("found", Py::Str(found))], pos);
+            return Ok(obj);
+        }
         let path = text_arg(&args[0]);
         let r = load_csv(vm, cid, &path, pos)?;
         let rows = match &r { Value::List(l) => l.borrow().len() as i64, _ => 0 };

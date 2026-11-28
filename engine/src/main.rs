@@ -11,6 +11,7 @@ mod audit;
 mod builtins;
 mod compile;
 mod extra;
+mod nlp;
 mod read;
 mod value;
 mod vm;

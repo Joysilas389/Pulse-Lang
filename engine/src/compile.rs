@@ -188,6 +188,7 @@ pub const BUILTINS: &[&str] = &[
     "hl7_field", "hl7_segments", "pseudonymize", "ICD10", "ICD11", "LOINC", "SNOMED",
     "load", "from_json", "read_json", "now", "wait", "audit_log", "verify_audit",
     "panel", "resolve", "signoff", "administer", "doses_given", "total_given",
+    "mentions", "redact", "extract",
 ];
 
 struct Loop {
@@ -1313,7 +1314,7 @@ impl<'a> Compiler<'a> {
                     let cs = self.callsite(fid, &name, np, kw, n);
                     self.st.last_mut().unwrap().calls.push(fid);
                     self.emit(Op::Call(cs));
-                } else if name == "load" || name == "from_json" || name == "read_json" {
+                } else if name == "load" || name == "from_json" || name == "read_json" || name == "extract" {
                     self.reader_call(&name, n);
                 } else if let Some(bid) = BUILTINS.iter().position(|b| *b == name) {
                     let (np, kw) = self.args(n);
@@ -1346,11 +1347,15 @@ impl<'a> Compiler<'a> {
         let args = n["args"].as_array().cloned().unwrap_or_default();
         let kwargs: Vec<(String, J)> = n["kwargs"].as_array().into_iter().flatten()
             .map(|p| (p[0].as_str().unwrap_or("").to_string(), p[1].clone())).collect();
-        let marker = if name == "load" {
-            let cname = args.first().map(|a| s(a, "name").to_string()).unwrap_or_default();
+        let marker = if name == "load" || name == "extract" {
+            let cname = if name == "extract" {
+                kwargs.iter().find(|k| k.0 == "as").map(|k| s(&k.1, "name").to_string()).unwrap_or_default()
+            } else {
+                args.first().map(|a| s(a, "name").to_string()).unwrap_or_default()
+            };
             match self.p.class_ids.get(&cname) {
                 Some(&cid) => format!("#class{cid}"),
-                None => return self.unsupported("load() of something that is not a class"),
+                None => return self.unsupported(&format!("{name}() of something that is not a class")),
             }
         } else {
             match n.get("as_type") {
