@@ -135,6 +135,7 @@ class Symbols:
     handlers: dict = field(default_factory=dict)   # event -> [OnDecl]
     protocols: dict = field(default_factory=dict)  # name -> ProtocolDecl
     tests: list = field(default_factory=list)      # TestDecl
+    top_vars: dict = field(default_factory=dict)   # name -> (type text, confidential?) after top level
 
 
 @dataclass
@@ -217,6 +218,8 @@ class Checker:
         for item in prog.items:
             if not isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl, A.ProtocolDecl)) and not (isinstance(item, A.Let) and item.const):
                 self.stmt(item)
+        # for the Argon simulator: which top-level variables may be shown
+        self.syms.top_vars = {n: (str(v.type), bool(v.taint)) for n, v in self.scopes[0].items()}
         for t in self.syms.tests:
             saved = self.scopes
             self.scopes = [{}]

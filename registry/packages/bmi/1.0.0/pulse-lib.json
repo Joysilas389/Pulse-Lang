@@ -1,0 +1,3 @@
+{"name": "bmi", "version": "1.0.0",
+ "description": "Adult body mass index and WHO weight category",
+ "main": "bmi.pulse", "files": ["bmi.pulse", "bmi_test.pulse", "README.md"], "dependencies": {}}

@@ -1,0 +1,3 @@
+{"name": "fluids", "version": "1.0.0",
+ "description": "Holliday-Segar maintenance fluids (4-2-1 and 100-50-20 rules) and dehydration deficit for children",
+ "main": "fluids.pulse", "files": ["fluids.pulse", "fluids_test.pulse", "README.md"], "dependencies": {}}

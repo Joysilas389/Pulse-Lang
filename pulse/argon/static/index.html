@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Argon: the Pulse IDE</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2314b8a6'/%3E%3Cpath d='M4 17h6l3-8 5 15 3-7h7' fill='none' stroke='white' stroke-width='3' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="argon.css">
+</head>
+<body>
+<div id="app">
+  <header id="toolbar">
+    <div class="brand"><span class="logo" aria-hidden="true"></span><b>Argon</b></div>
+    <div class="crumbs" id="crumbs"></div>
+    <div class="spacer"></div>
+    <label class="live" title="Run the program in the simulator as you type">
+      <input type="checkbox" id="live" checked><span>Live</span>
+    </label>
+    <button class="tb" id="btn-save" title="Save (Ctrl+S)">Save</button>
+    <button class="tb run" id="btn-run" title="Run in the terminal (Ctrl+Enter)">&#9654; Run</button>
+    <button class="tb" id="btn-test" title="Run the file's tests">Test</button>
+    <button class="tb" id="btn-doc" title="Clinical safety summary (pulse doc)">Safety doc</button>
+  </header>
+
+  <div id="main">
+    <nav id="toolstrip" aria-label="Tool windows">
+      <button data-panel="project" class="on" title="Project files">Files</button>
+      <button data-panel="structure" title="Structure of this file">Outline</button>
+      <button data-panel="libs" title="Pulse libraries">Libraries</button>
+      <button data-panel="docs" title="Documentation">Docs</button>
+    </nav>
+
+    <aside id="left" class="pane">
+      <section class="panel" id="panel-project">
+        <div class="panel-head"><span>Project</span>
+          <span class="actions">
+            <button id="new-file" title="New file">+ File</button>
+            <button id="new-folder" title="New folder">+ Folder</button>
+            <button id="refresh" title="Refresh">&#8635;</button>
+          </span>
+        </div>
+        <div class="tree" id="tree"></div>
+      </section>
+      <section class="panel hidden" id="panel-structure">
+        <div class="panel-head"><span>Outline</span></div>
+        <div id="outline" class="list"></div>
+      </section>
+      <section class="panel hidden" id="panel-libs">
+        <div class="panel-head"><span>Pulse libraries</span><span class="actions"><button id="libs-refresh">&#8635;</button></span></div>
+        <div id="libs" class="list"></div>
+      </section>
+      <section class="panel hidden" id="panel-docs">
+        <div class="panel-head"><span>Documentation</span></div>
+        <div id="docs" class="list"></div>
+      </section>
+    </aside>
+    <div class="splitter v" data-target="left"></div>
+
+    <section id="center" class="pane">
+      <div id="tabs" role="tablist"></div>
+      <div id="find" class="hidden">
+        <input id="find-q" placeholder="Find" spellcheck="false">
+        <input id="find-r" placeholder="Replace with" spellcheck="false">
+        <button id="find-next">Next</button>
+        <button id="find-rep">Replace</button>
+        <button id="find-all">All</button>
+        <span id="find-count"></span>
+        <button id="find-close" title="Close">&times;</button>
+      </div>
+      <div id="editor-host">
+        <div id="welcome">
+          <h1>Argon</h1>
+          <p>The IDE for Pulse, the medical programming language.</p>
+          <p>Open a <code>.pulse</code> file from the project on the left, or create one with <b>+ File</b>.</p>
+          <p class="keys"><kbd>Ctrl</kbd>+<kbd>S</kbd> save &nbsp; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> run &nbsp;
+            <kbd>Ctrl</kbd>+<kbd>Space</kbd> suggestions &nbsp; <kbd>Ctrl</kbd>+<kbd>/</kbd> comment &nbsp; <kbd>Ctrl</kbd>+<kbd>F</kbd> find</p>
+        </div>
+      </div>
+      <div id="symbar" aria-label="Symbols">
+        <button>Tab</button><button>{</button><button>}</button><button>(</button><button>)</button>
+        <button>;</button><button>"</button><button>=</button><button>&lt;</button><button>&gt;</button>
+        <button>.</button><button>-&gt;</button><button>[</button><button>]</button><button>$</button>
+      </div>
+    </section>
+    <div class="splitter v" data-target="right"></div>
+
+    <aside id="right" class="pane">
+      <div class="panel-head"><span>Simulator</span><span id="sim-status" class="status"></span></div>
+      <div class="subtabs" id="sim-tabs">
+        <button data-sim="output" class="on">Output</button>
+        <button data-sim="variables">Variables</button>
+        <button data-sim="alerts">Alerts</button>
+        <button data-sim="doses">Doses</button>
+        <button data-sim="files">Files</button>
+        <button data-sim="audit">Audit</button>
+      </div>
+      <div id="sim-body"><p class="muted">Open a Pulse file: it runs here safely as you type. Nothing real is written, saved or sent.</p></div>
+    </aside>
+  </div>
+
+  <div class="splitter h" data-target="bottom"></div>
+  <section id="bottom" class="pane">
+    <div class="subtabs" id="bottom-tabs">
+      <button data-bottom="terminal" class="on">Terminal</button>
+      <button data-bottom="problems">Problems <span id="prob-count" class="badge"></span></button>
+      <span class="spacer"></span>
+      <button id="term-int" title="Stop the running program (Ctrl+C)">Ctrl+C</button>
+      <button id="term-clear" title="Clear">Clear</button>
+    </div>
+    <div id="bottom-terminal" class="bottom-body">
+      <pre id="term-out" tabindex="0"></pre>
+      <div id="term-line"><span class="prompt">&gt;</span><input id="term-in" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="type a command, e.g. pulse libs"></div>
+    </div>
+    <div id="bottom-problems" class="bottom-body hidden"><div id="problems" class="list"></div></div>
+  </section>
+
+  <footer id="statusbar">
+    <span id="st-msg">Ready</span>
+    <span class="spacer"></span>
+    <span id="st-problems"></span>
+    <span id="st-pos"></span>
+    <span id="st-ver"></span>
+  </footer>
+
+  <nav id="mobilenav" aria-label="Views">
+    <button data-view="left">Files</button>
+    <button data-view="center" class="on">Code</button>
+    <button data-view="right">Simulator</button>
+    <button data-view="bottom">Terminal</button>
+  </nav>
+</div>
+
+<div id="modal" class="hidden" role="dialog" aria-modal="true">
+  <div class="modal-box">
+    <div class="modal-head"><span id="modal-title"></span><button id="modal-close">&times;</button></div>
+    <div id="modal-body" class="md"></div>
+  </div>
+</div>
+<div id="complete" class="hidden" role="listbox"></div>
+<div id="tip" class="hidden"></div>
+<script src="argon.js"></script>
+</body>
+</html>

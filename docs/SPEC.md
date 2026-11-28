@@ -1,6 +1,6 @@
 # The Pulse Language Specification
 
-**Version 1.8 (draft).** This document defines what a valid Pulse program is and what it
+**Version 1.9 (draft).** This document defines what a valid Pulse program is and what it
 means. When the implementation and this document disagree, that is a bug in one of them.
 
 Pulse runs a program in two phases:
@@ -861,6 +861,19 @@ and one transaction per run or api call. It needs the `pg8000` package; without 
 - The audit log records the address without its query string.
 
 Setup and a safety checklist for servers are in `docs/POSTGRES.md`.
+
+## 9j. Libraries (v1.9)
+
+`import name;` (a single lower-case name that is not a standard module such as `ehr`) loads
+an installed library: `<project>/pulse_modules/name/<main>`, where the project is the nearest
+folder at or above the program that holds `pulse.json` (else the program's own folder). A
+library that is not installed is an `ImportError` with an install hint. Library files are
+checked exactly like the program; a library may only contain declarations and `const`.
+Installation, the registry format and the safety rules are described in `docs/LIBRARIES.md`.
+
+The Argon IDE and its simulator are described in `docs/ARGON.md`. The simulator runs the
+program with a throwaway file folder and database, no web or AI calls, nobody to ask, and an
+8 second limit.
 
 ## 10. Privacy: PHI taint
 

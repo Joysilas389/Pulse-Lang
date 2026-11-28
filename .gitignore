@@ -10,3 +10,4 @@ examples/tools/handover.json
 examples/api/fever_api.db
 examples/ehr/clinic.db
 *_safety.md
+pulse_modules/

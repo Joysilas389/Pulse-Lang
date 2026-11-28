@@ -1,0 +1,639 @@
+"""Argon server: serves the IDE page and a small JSON API on this device only.
+
+Security:
+  * listens on 127.0.0.1 only, so other devices on the Wi-Fi cannot reach it;
+  * every API call needs the secret token printed at start-up (other web pages you
+    visit cannot guess it, so they cannot use the terminal or files);
+  * the Host header must be localhost/127.0.0.1 (stops DNS-rebinding tricks);
+  * files can only be read or written inside the project folder.
+"""
+from __future__ import annotations
+
+import json
+import mimetypes
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+from .. import __version__, compile_source
+from ..errors import CompileErrors, PulseError
+
+STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+PULSE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv", ".idea", ".mypy_cache", ".pytest_cache"}
+MAX_FILE = 2_000_000
+MAX_TREE = 3000
+SIM_TIMEOUT = 8
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+# ---- terminal ------------------------------------------------------------------------
+class Terminal:
+    """A shell in the project folder. Uses a pseudo-terminal where available (Linux, Termux,
+    macOS) so programs that ask questions (form, confirm) work; plain pipes otherwise."""
+
+    def __init__(self, cwd: str, env: dict):
+        self.buf = bytearray()
+        self.dropped = 0                 # bytes trimmed from the front of buf
+        self.lock = threading.Lock()
+        self.closed = False
+        shell = os.environ.get("SHELL") or ("/bin/bash" if os.path.exists("/bin/bash") else "/bin/sh")
+        if os.name == "nt":
+            shell = os.environ.get("COMSPEC", "cmd.exe")
+        try:
+            import pty
+            master, slave = pty.openpty()
+            self.proc = subprocess.Popen([shell, "-i"] if os.name != "nt" else [shell], cwd=cwd, env=env,
+                                         stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
+            os.close(slave)
+            self.fd = master
+            self.pipe = None
+        except (ImportError, OSError):
+            self.proc = subprocess.Popen([shell], cwd=cwd, env=env, stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.fd = None
+            self.pipe = self.proc.stdout
+        threading.Thread(target=self._reader, daemon=True).start()
+
+    def _reader(self):
+        while True:
+            try:
+                data = os.read(self.fd, 4096) if self.fd is not None else self.pipe.read1(4096)
+            except OSError:
+                data = b""
+            if not data:
+                self.closed = True
+                return
+            with self.lock:
+                self.buf += data
+                if len(self.buf) > 400_000:            # keep the last part only
+                    cut = len(self.buf) - 300_000
+                    del self.buf[:cut]
+                    self.dropped += cut
+
+    def read(self, since: int):
+        with self.lock:
+            total = self.dropped + len(self.buf)
+            start = max(0, since - self.dropped)
+            return bytes(self.buf[start:]), total
+
+    def write(self, data: str):
+        raw = data.encode("utf-8")
+        if self.fd is not None:
+            os.write(self.fd, raw)
+        else:
+            self.proc.stdin.write(raw.replace(b"\x03", b""))
+            self.proc.stdin.flush()
+
+    def interrupt(self):
+        if self.fd is not None:
+            os.write(self.fd, b"\x03")
+        else:
+            try:
+                self.proc.send_signal(2)
+            except OSError:
+                pass
+
+    def resize(self, cols: int, rows: int):
+        if self.fd is None:
+            return
+        try:
+            import fcntl
+            import struct
+            import termios
+            fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        except (ImportError, OSError):
+            pass
+
+    def close(self):
+        try:
+            self.proc.kill()
+        except OSError:
+            pass
+
+
+# ---- the IDE backend -----------------------------------------------------------------
+class Argon:
+    def __init__(self, root: str):
+        self.root = os.path.realpath(root)
+        self.token = secrets.token_urlsafe(24)
+        self.terminals: dict = {}
+        self.bin = self._make_bin()
+
+    def _make_bin(self) -> str:
+        """A folder with a `pulse` command for the terminal, whether or not pulse is installed."""
+        import tempfile
+        d = tempfile.mkdtemp(prefix="argon-bin-")
+        if os.name == "nt":
+            with open(os.path.join(d, "pulse.bat"), "w") as fh:
+                fh.write(f'@set PYTHONPATH={PULSE_ROOT};%PYTHONPATH%\n@"{sys.executable}" -m pulse %*\n')
+        else:
+            p = os.path.join(d, "pulse")
+            with open(p, "w") as fh:
+                fh.write(f'#!/bin/sh\nPYTHONPATH="{PULSE_ROOT}${{PYTHONPATH:+:$PYTHONPATH}}" exec "{sys.executable}" -m pulse "$@"\n')
+            os.chmod(p, 0o755)
+        return d
+
+    def env(self) -> dict:
+        env = dict(os.environ)
+        env["PATH"] = self.bin + os.pathsep + env.get("PATH", "")
+        env["PYTHONPATH"] = PULSE_ROOT + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        env["TERM"] = "dumb"
+        env["PS1"] = "argon$ "
+        env.pop("PROMPT_COMMAND", None)
+        return env
+
+    # paths
+    def path(self, rel: str, must_exist: bool = True) -> str:
+        if not isinstance(rel, str) or "\x00" in rel:
+            raise ApiError(400, "bad path")
+        full = os.path.realpath(os.path.join(self.root, rel.lstrip("/\\")))
+        if full != self.root and not full.startswith(self.root + os.sep):
+            raise ApiError(403, "that path is outside the project folder")
+        if must_exist and not os.path.exists(full):
+            raise ApiError(404, f"{rel} does not exist")
+        return full
+
+    def rel(self, full: str) -> str:
+        return os.path.relpath(full, self.root).replace(os.sep, "/")
+
+    # files
+    def tree(self) -> dict:
+        count = [0]
+
+        def walk(d):
+            items = []
+            try:
+                names = sorted(os.listdir(d), key=lambda n: (not os.path.isdir(os.path.join(d, n)), n.lower()))
+            except OSError:
+                return items
+            for n in names:
+                if count[0] >= MAX_TREE:
+                    break
+                p = os.path.join(d, n)
+                if n in SKIP_DIRS or (n.startswith(".") and n not in (".gitignore",)):
+                    continue
+                count[0] += 1
+                if os.path.isdir(p) and not os.path.islink(p):
+                    items.append({"name": n, "path": self.rel(p), "dir": True, "children": walk(p)})
+                else:
+                    items.append({"name": n, "path": self.rel(p), "dir": False})
+            return items
+
+        return {"name": os.path.basename(self.root) or self.root, "root": self.root, "children": walk(self.root),
+                "truncated": count[0] >= MAX_TREE}
+
+    def read_file(self, rel: str) -> dict:
+        p = self.path(rel)
+        if os.path.isdir(p):
+            raise ApiError(400, "that is a folder")
+        if os.path.getsize(p) > MAX_FILE:
+            raise ApiError(413, "file is too large to edit here")
+        with open(p, "rb") as fh:
+            raw = fh.read()
+        if b"\x00" in raw[:4096]:
+            raise ApiError(415, "this looks like a binary file (e.g. a database); it can't be edited as text")
+        return {"path": self.rel(p), "content": raw.decode("utf-8", errors="replace"), "mtime": os.path.getmtime(p)}
+
+    def write_file(self, rel: str, content: str) -> dict:
+        if not isinstance(content, str) or len(content) > MAX_FILE:
+            raise ApiError(413, "content too large")
+        p = self.path(rel, must_exist=False)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        tmp = p + ".argon-tmp"
+        with open(tmp, "w", encoding="utf-8", newline="") as fh:
+            fh.write(content)
+        os.replace(tmp, p)
+        return {"path": self.rel(p), "mtime": os.path.getmtime(p)}
+
+    def new(self, rel: str, kind: str) -> dict:
+        p = self.path(rel, must_exist=False)
+        if os.path.exists(p):
+            raise ApiError(409, f"{rel} already exists")
+        if kind == "folder":
+            os.makedirs(p)
+        else:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            starter = ""
+            if p.endswith(".pulse"):
+                starter = "// " + os.path.basename(p) + "\n\necho \"Hello from Pulse\";\n"
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(starter)
+        return {"path": self.rel(p)}
+
+    def rename(self, src: str, dst: str) -> dict:
+        a, b = self.path(src), self.path(dst, must_exist=False)
+        if a == self.root:
+            raise ApiError(400, "cannot rename the project folder")
+        if os.path.exists(b):
+            raise ApiError(409, f"{dst} already exists")
+        os.makedirs(os.path.dirname(b), exist_ok=True)
+        os.replace(a, b)
+        return {"path": self.rel(b)}
+
+    def delete(self, rel: str) -> dict:
+        p = self.path(rel)
+        if p == self.root:
+            raise ApiError(400, "cannot delete the project folder")
+        if os.path.isdir(p):
+            shutil.rmtree(p)
+        else:
+            os.remove(p)
+        return {"deleted": rel}
+
+    # Pulse
+    def check(self, rel: str, content: str) -> dict:
+        p = self.path(rel, must_exist=False)
+        try:
+            prog, syms, warnings = compile_source(content, p)
+        except CompileErrors as ce:
+            return {"problems": [self._diag(d) for d in ce.diags], "outline": None}
+        except PulseError as e:
+            return {"problems": [self._diag(e.diag)], "outline": None}
+        except RecursionError:
+            return {"problems": [{"kind": "SyntaxError", "message": "the code is nested too deeply", "line": 1,
+                                  "col": 1, "hint": None, "severity": "error", "file": rel}], "outline": None}
+        return {"problems": [self._diag(d) for d in warnings], "outline": self._outline(prog, syms, p)}
+
+    def _diag(self, d) -> dict:
+        f = d.file
+        if f:
+            try:
+                f = self.rel(os.path.realpath(f)) if os.path.isabs(f) else f
+            except ValueError:
+                pass
+        return {"kind": d.kind, "message": d.message, "line": d.line, "col": d.col, "hint": d.hint,
+                "severity": getattr(d, "severity", "error"), "file": f}
+
+    def _outline(self, prog, syms, path) -> dict:
+        from .. import ast as A
+        here = os.path.realpath(path)
+
+        def mine(n):
+            f = getattr(n, "file", None)
+            return f is None or os.path.realpath(f) == here
+        out = {"classes": [], "functions": [], "agents": [], "enums": [], "protocols": [], "names": []}
+        for c in syms.classes.values():
+            out["names"] += [c.name] + list(c.fields) + list(c.methods)
+            if mine(c.decl) and not getattr(c.decl, "builtin", False):
+                out["classes"].append({"name": c.name, "line": c.decl.line,
+                                       "fields": [{"name": f.name, "type": str(f.type), "confidential": f.confidential}
+                                                  for f in c.fields.values()],
+                                       "methods": list(c.methods)})
+        for f in syms.functions.values():
+            out["names"].append(f.name)
+            if mine(f.decl):
+                out["functions"].append({"name": f.name, "line": f.decl.line, "api": f.decl.api,
+                                         "params": [p.name for p in f.decl.params]})
+        for a in syms.agents.values():
+            out["names"] += [a.name] + list(a.methods)
+            if mine(a.decl):
+                out["agents"].append({"name": a.name, "line": a.decl.line, "actions": list(a.methods)})
+        for e in syms.enums.values():
+            out["names"] += [e.name] + list(e.values)
+        for item in prog.items:
+            if isinstance(item, A.EnumDecl) and mine(item):
+                out["enums"].append({"name": item.name, "line": item.line, "values": list(item.values)})
+            if isinstance(item, A.ProtocolDecl) and mine(item):
+                out["protocols"].append({"name": item.name, "line": item.line})
+            if isinstance(item, A.Let):
+                out["names"].append(item.name)
+        out["names"] += list(syms.top_vars)
+        out["names"] = sorted(set(out["names"]))
+        return out
+
+    def simulate(self, rel: str, content: str) -> dict:
+        p = self.path(rel, must_exist=False)
+        try:
+            r = subprocess.run([sys.executable, "-m", "pulse.argon.simulate", p], input=content.encode("utf-8"),
+                               capture_output=True, timeout=SIM_TIMEOUT, cwd=os.path.dirname(p) or self.root,
+                               env=self.env())
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "timeout": True, "output": [], "problems": [], "alerts": [], "doses": [],
+                    "logs": [], "files": [], "variables": [], "audit": [], "ms": SIM_TIMEOUT * 1000,
+                    "stopped": {"kind": "Timeout", "message": f"the simulation took over {SIM_TIMEOUT} seconds "
+                                "and was stopped (a loop that never ends, or a long wait?)", "line": 0, "col": 0}}
+        try:
+            res = json.loads(r.stdout.decode("utf-8") or "{}")
+        except ValueError:
+            raise ApiError(500, "simulator failed: " + r.stderr.decode("utf-8", errors="replace")[-500:])
+        for d in res.get("problems", []) + ([res["stopped"]] if res.get("stopped") else []):
+            if d.get("file") and os.path.isabs(d["file"]):
+                try:
+                    d["file"] = self.rel(os.path.realpath(d["file"]))
+                except ValueError:
+                    pass
+        return res
+
+    def doc(self, rel: str, content: str) -> dict:
+        from ..docgen import generate
+        p = self.path(rel, must_exist=False)
+        try:
+            prog, syms, _ = compile_source(content, p)
+        except CompileErrors as ce:
+            return {"markdown": "Fix the errors first:\n\n" + "\n".join(f"- line {d.line}: {d.message}"
+                                                                        for d in ce.diags if d.severity == "error")}
+        title = os.path.splitext(os.path.basename(p))[0]
+        return {"markdown": generate(prog, syms, title)}
+
+    # libraries
+    def libs(self) -> dict:
+        from .. import packages as P
+        root = P.library_root(self.root)
+        have = P.installed(root)
+        try:
+            avail, err = P.available(), None
+        except P.PackageError as e:
+            avail, err = {}, str(e)
+        names = set()
+        mains = [P.library_main(root, n) for n in have]
+        mains.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib", "ehr.pulse"))
+        for main in mains:
+            if not main:
+                continue
+            try:
+                with open(main, encoding="utf-8") as fh:
+                    _, syms, _ = compile_source(fh.read(), main, lib_root=root)
+            except (CompileErrors, PulseError, OSError):
+                continue
+            names.update(syms.functions)
+            for c in syms.classes.values():
+                names.add(c.name)
+                names.update(c.fields)
+            for e in syms.enums.values():
+                names.add(e.name)
+                names.update(e.values)
+        return {"names": sorted(names), "installed": have, "available": {n: {"description": p.get("description", ""),
+                                                     "latest": p.get("latest", "")} for n, p in avail.items()},
+                "error": err, "project": P.find_project(self.root) is not None}
+
+    def lib_action(self, action: str, name: str) -> dict:
+        from .. import packages as P
+        lines = []
+        try:
+            if not P.find_project(self.root):
+                P.init_project(self.root)
+                lines.append("created pulse.json for this project")
+            root = P.library_root(self.root)
+            if action == "install":
+                P.install(root, name, out=lines.append)
+            else:
+                P.remove(root, name, out=lines.append)
+        except P.PackageError as e:
+            raise ApiError(400, str(e))
+        return {"messages": lines}
+
+    # docs
+    def docs(self) -> dict:
+        out = []
+        ddir = os.path.join(PULSE_ROOT, "docs")
+        if os.path.isdir(ddir):
+            for n in sorted(os.listdir(ddir)):
+                if n.endswith(".md"):
+                    out.append({"id": "docs/" + n, "title": n[:-3].replace("_", " ").title()})
+        from .. import packages as P
+        root = P.library_root(self.root)
+        for name in P.installed(root):
+            if os.path.isfile(os.path.join(root, P.MODULES, name, "README.md")):
+                out.append({"id": f"lib/{name}", "title": f"Library: {name}"})
+        return {"docs": out}
+
+    def doc_page(self, did: str) -> dict:
+        from .. import packages as P
+        if did.startswith("docs/"):
+            name = os.path.basename(did[5:])
+            p = os.path.join(PULSE_ROOT, "docs", name)
+        elif did.startswith("lib/"):
+            name = os.path.basename(did[4:])
+            p = os.path.join(P.library_root(self.root), P.MODULES, name, "README.md")
+        else:
+            raise ApiError(404, "unknown document")
+        if not p.endswith(".md") or not os.path.isfile(p):
+            raise ApiError(404, "document not found")
+        with open(p, encoding="utf-8") as fh:
+            return {"markdown": fh.read()}
+
+    # terminal
+    def term_start(self) -> dict:
+        tid = secrets.token_hex(6)
+        self.terminals[tid] = Terminal(self.root, self.env())
+        return {"id": tid}
+
+    def term(self, tid: str) -> Terminal:
+        t = self.terminals.get(tid)
+        if t is None:
+            raise ApiError(404, "terminal closed")
+        return t
+
+
+# ---- HTTP ---------------------------------------------------------------------------
+def make_handler(app: Argon):
+    class H(BaseHTTPRequestHandler):
+        server_version = "Argon"
+
+        def log_message(self, *a):
+            pass
+
+        def _send(self, status, body: bytes, ctype="application/json; charset=utf-8", extra=None):
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                             "connect-src 'self'; frame-ancestors 'none'")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, status, data):
+            self._send(status, json.dumps(data).encode("utf-8"))
+
+        def _host_ok(self) -> bool:
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+            return host in ("127.0.0.1", "localhost", "::1")
+
+        def _authorized(self) -> bool:
+            return secrets.compare_digest(self.headers.get("X-Argon-Token", ""), app.token)
+
+        def _body(self) -> dict:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_FILE * 2:
+                raise ApiError(413, "request too large")
+            try:
+                data = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except ValueError:
+                raise ApiError(400, "bad JSON")
+            if not isinstance(data, dict):
+                raise ApiError(400, "expected a JSON object")
+            return data
+
+        def do_GET(self):
+            self._handle("GET")
+
+        def do_POST(self):
+            self._handle("POST")
+
+        def _handle(self, method):
+            if not self._host_ok():
+                return self._send(403, b"Argon only answers on this device (localhost)", "text/plain")
+            url = urlsplit(self.path)
+            if not url.path.startswith("/api/"):
+                if method != "GET":
+                    return self._send(405, b"", "text/plain")
+                return self._static(url.path)
+            if not self._authorized():
+                return self._json(401, {"error": "missing or wrong Argon token: open the address Argon printed"})
+            q = {k: v[-1] for k, v in parse_qs(url.query).items()}
+            try:
+                data = self._body() if method == "POST" else {}
+                res = self._route(method, url.path[5:], q, data)
+                self._json(200, res)
+            except ApiError as e:
+                self._json(e.status, {"error": str(e)})
+            except OSError as e:
+                self._json(500, {"error": f"{e.strerror or e}"})
+
+        def _route(self, method, route, q, d):
+            if route == "info":
+                return {"version": __version__, "root": app.root, "name": os.path.basename(app.root)}
+            if route == "tree":
+                return app.tree()
+            if route == "file" and method == "GET":
+                return app.read_file(q.get("path", ""))
+            if route == "libs":
+                return app.libs()
+            if route == "docs":
+                return app.docs()
+            if method != "POST":
+                raise ApiError(405, "use POST")
+            if route == "file":
+                return app.write_file(d.get("path", ""), d.get("content", ""))
+            if route == "new":
+                return app.new(d.get("path", ""), d.get("kind", "file"))
+            if route == "rename":
+                return app.rename(d.get("from", ""), d.get("to", ""))
+            if route == "delete":
+                return app.delete(d.get("path", ""))
+            if route == "check":
+                return app.check(d.get("path", "untitled.pulse"), d.get("content", ""))
+            if route == "simulate":
+                return app.simulate(d.get("path", "untitled.pulse"), d.get("content", ""))
+            if route == "doc":
+                return app.doc(d.get("path", "untitled.pulse"), d.get("content", ""))
+            if route in ("libs/install", "libs/remove"):
+                return app.lib_action(route.split("/")[1], d.get("name", ""))
+            if route == "docs/page":
+                return app.doc_page(d.get("id", ""))
+            if route == "term/start":
+                return app.term_start()
+            if route == "term/read":
+                t = app.term(d.get("id", ""))
+                deadline = time.time() + 0.8              # gentle long-poll
+                since = int(d.get("since", 0))
+                while True:
+                    data, total = t.read(since)
+                    if data or t.closed or time.time() > deadline:
+                        return {"data": data.decode("utf-8", errors="replace"), "next": total, "closed": t.closed}
+                    time.sleep(0.05)
+            if route == "term/write":
+                app.term(d.get("id", "")).write(d.get("data", ""))
+                return {"ok": True}
+            if route == "term/interrupt":
+                app.term(d.get("id", "")).interrupt()
+                return {"ok": True}
+            if route == "term/resize":
+                app.term(d.get("id", "")).resize(int(d.get("cols", 80)), int(d.get("rows", 24)))
+                return {"ok": True}
+            if route == "term/close":
+                t = app.terminals.pop(d.get("id", ""), None)
+                if t:
+                    t.close()
+                return {"ok": True}
+            raise ApiError(404, "unknown API call")
+
+        def _static(self, path):
+            if path in ("/", ""):
+                path = "/index.html"
+            name = os.path.normpath(path.lstrip("/"))
+            full = os.path.join(STATIC, name)
+            if name.startswith("..") or not os.path.isfile(full):
+                return self._send(404, b"not found", "text/plain")
+            with open(full, "rb") as fh:
+                body = fh.read()
+            ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
+            if ctype.startswith("text/") or ctype.endswith("javascript"):
+                ctype += "; charset=utf-8"
+            self._send(200, body, ctype)
+    return H
+
+
+def main(folder: str = ".", port: int = 7700, open_browser: bool = True) -> int:
+    root = os.path.abspath(folder)
+    if not os.path.isdir(root):
+        print(f"argon: {folder} is not a folder", file=sys.stderr)
+        return 1
+    app = Argon(root)
+    server = None
+    for p in range(port, port + 20):
+        try:
+            server = ThreadingHTTPServer(("127.0.0.1", p), make_handler(app))
+            port = p
+            break
+        except OSError:
+            continue
+    if server is None:
+        print(f"argon: no free port from {port}", file=sys.stderr)
+        return 1
+    server.daemon_threads = True
+    url = f"http://127.0.0.1:{port}/#token={app.token}"
+    print(f"Argon {__version__}: the Pulse IDE")
+    print(f"Project: {root}")
+    print(f"\n  Open this address in your browser:\n  {url}\n")
+    print("Keep this window open while you use Argon. Press Ctrl+C here to stop it.")
+    if open_browser:
+        try:
+            if shutil.which("termux-open-url"):
+                subprocess.Popen(["termux-open-url", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                webbrowser.open(url)
+        except Exception:
+            pass
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nArgon stopped.")
+    finally:
+        for t in app.terminals.values():
+            t.close()
+        shutil.rmtree(app.bin, ignore_errors=True)
+    return 0
+
+
+def cli(argv=None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(prog="argon", description="Argon: the Pulse IDE (opens in your browser)")
+    ap.add_argument("folder", nargs="?", default=".", help="project folder (default: this folder)")
+    ap.add_argument("--port", type=int, default=7700)
+    ap.add_argument("--no-browser", action="store_true", help="don't try to open a browser")
+    ns = ap.parse_args(argv)
+    return main(ns.folder, ns.port, not ns.no_browser)
+
+
+if __name__ == "__main__":
+    sys.exit(cli())

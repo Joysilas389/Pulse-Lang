@@ -1,0 +1,7 @@
+import "bmi.pulse";
+test "bmi and categories" {
+    assert format(bmi(70 kg, 175 cm), decimals: 1) == "22.9 kg/m^2";
+    assert bmi_category(bmi(70 kg, 175 cm)) == "normal";
+    assert bmi_category(31 kg/m^2) == "obese";
+    assert bmi_category(18.4 kg/m^2) == "underweight";
+}

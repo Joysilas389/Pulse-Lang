@@ -1,0 +1,50 @@
+{
+  "format": 1,
+  "packages": {
+    "bmi": {
+      "description": "Adult body mass index and WHO weight category",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "f70c16a5a9cf4027c7500408de6ef787235582743bed6720b8f0ef334363d1f2",
+            "bmi.pulse": "e382f1a93a26de824084546c85a0570639fdf6ca1de1763ed8c909fc519a918d",
+            "bmi_test.pulse": "53183ac05d4128ad08c846dd0ac465b203d6ec071c334dc8ec126f0750fcba87"
+          },
+          "main": "bmi.pulse"
+        }
+      }
+    },
+    "fluids": {
+      "description": "Holliday-Segar maintenance fluids (4-2-1 and 100-50-20 rules) and dehydration deficit for children",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "03b6354a78bb89784bd0ea5be760c047c4903894c8e873ad4b9a21ecf16e02ef",
+            "fluids.pulse": "4ff0794263560ddce755cf3de32e5670f1375f20b655c20707cee6d1694c2e39",
+            "fluids_test.pulse": "570cf3a11b5ba27654f93af084dc10fc192596994b0bad5a021244769cc94ec0"
+          },
+          "main": "fluids.pulse"
+        }
+      }
+    },
+    "gcs": {
+      "description": "Glasgow Coma Scale total, severity band (mild, moderate, severe) and airway warning",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "3a9083c84e4771757087f18833c8d1c046712478e053088714cbc5af5ef9cf0b",
+            "gcs.pulse": "1c5c5124c501a44309f9f6b5c13ccab0cd184856aa4f917b9b9436879e838226",
+            "gcs_test.pulse": "d5eaa8451797deee948cd3b2a7f5e047c0bed5b88fdd157c18285ff35338c210"
+          },
+          "main": "gcs.pulse"
+        }
+      }
+    }
+  }
+}

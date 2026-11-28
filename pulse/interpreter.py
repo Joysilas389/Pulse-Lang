@@ -343,6 +343,8 @@ class Interpreter:
         self.rng = _random.Random()          # random_int / shuffle; random_seed() makes runs repeatable
         self.logs: list[dict] = []           # log(...) entries
         self.http_timeout = 15
+        self.sandbox = None                  # simulator: folder for files and records that are thrown away
+        self.sandbox_writes: set = set()
         key = os.environ.get("PULSE_PSEUDONYM_KEY", "pulse-dev-key-not-for-production")
         self.pseudo_key = key.encode()
         self.violations: list | None = None   # collecting inside a constraint
@@ -585,8 +587,7 @@ class Interpreter:
     def export_fhir(self, e: A.Call, path: str) -> None:
         from datetime import datetime, timezone
         from . import fhir as F
-        base = os.path.dirname(getattr(e, "file", None) or "")
-        full = path if os.path.isabs(path) else os.path.join(base, path)
+        full = self.file_path(e, path, write=True)
         start = self.fhir_base or self.started_at
         bundle = F.administrations_bundle(self.history, start)
         try:
@@ -677,6 +678,7 @@ class Interpreter:
 
     def run(self, prog: A.Program) -> None:
         env = Env()
+        self.top_env = env
         self.init_consts(prog)
         try:
             for item in prog.items:
@@ -1316,9 +1318,22 @@ class Interpreter:
                 results.append((t.name, err))
         return results
 
-    def file_path(self, e, path: str) -> str:
+    def file_path(self, e, path: str, write: bool = False) -> str:
         base = os.path.dirname(getattr(e, "file", None) or "")
-        return path if os.path.isabs(path) else os.path.join(base, path)
+        real = path if os.path.isabs(path) else os.path.join(base, path)
+        if self.sandbox is None:
+            return real
+        # Simulator: writes go to a throwaway folder; reads see those writes first.
+        safe = os.path.normpath(path).lstrip(os.sep).replace("..", "_")
+        shadow = os.path.join(self.sandbox, "files", safe)
+        if write:
+            os.makedirs(os.path.dirname(shadow), exist_ok=True)
+            if not os.path.exists(shadow) and os.path.isfile(real):
+                import shutil
+                shutil.copyfile(real, shadow)      # append_text continues the real file's content
+            self.sandbox_writes.add(safe)
+            return shadow
+        return shadow if os.path.exists(shadow) else real
 
     def stdlib(self, n, e: A.Call, env):
         from . import stdlib as S
@@ -1414,7 +1429,7 @@ class Interpreter:
             content = json.dumps(S.to_plain(args[1]), indent=2, ensure_ascii=False) + "\n" \
                 if n == "write_json" else args[1]
             try:
-                with open(self.file_path(e, args[0]), "a" if n == "append_text" else "w", encoding="utf-8") as fh:
+                with open(self.file_path(e, args[0], write=True), "a" if n == "append_text" else "w", encoding="utf-8") as fh:
                     fh.write(content)
             except OSError as err:
                 self.fail(e, "DataError", f"cannot write {args[0]}: {err.strerror}")
@@ -1472,6 +1487,8 @@ class Interpreter:
         raise AssertionError(n)
 
     def http(self, n, e, url, kw):
+        if self.sandbox is not None:
+            self.fail(e, "DataError", f"the simulator does not call web services ({n}); press Run to call it for real")
         import urllib.error
         import urllib.request
         if not url.startswith(("http://", "https://")):
@@ -1563,6 +1580,13 @@ class Interpreter:
             base = os.path.dirname(getattr(e, "file", None) or "")
             pg = is_postgres(args[0])
             full = args[0] if pg or os.path.isabs(args[0]) else os.path.join(base, args[0])
+            if self.sandbox is not None:
+                # Simulator: a throwaway copy of a SQLite file, or an empty one for PostgreSQL
+                import shutil
+                copy = os.path.join(self.sandbox, "records.db")
+                if not pg and os.path.isfile(full):
+                    shutil.copyfile(full, copy)
+                full, pg = copy, False
             passphrase = None
             if kw.get("encrypted"):
                 passphrase = os.environ.get("PULSE_DB_KEY")

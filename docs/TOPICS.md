@@ -225,7 +225,12 @@ wait(6 hours);                         // the program's clock, for dose schedule
 
 ```pulse
 import "lib_fever.pulse";              // share classes, agents and functions between files
+import fluids;                         // an installed library: pulse install fluids
 ```
+
+Libraries are like Composer packages (PHP) or Maven dependencies (Java), listed in
+`pulse.json`. **What Pulse adds:** a library is compiled with all the safety checks before it
+is installed, and can't contain hidden Python code (`docs/LIBRARIES.md`).
 
 ## 15. Testing
 

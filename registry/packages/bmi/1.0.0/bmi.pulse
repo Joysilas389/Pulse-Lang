@@ -1,0 +1,18 @@
+/// Body mass index for adults (18 years and over): weight / height squared.
+/// WHO adult categories: under 18.5 underweight, 18.5 to under 25 normal,
+/// 25 to under 30 overweight, 30 or more obese.
+/// Not for children: use BMI-for-age growth charts instead.
+
+/// BMI in kg/m^2. Height may be in cm or m.
+function kg/m^2 bmi(kg weight, cm height) {
+    if (height <= 0 cm || weight <= 0 kg) { throw "weight and height must be more than 0"; }
+    return weight / (height * height);
+}
+
+/// WHO adult category for a BMI.
+function Text bmi_category(kg/m^2 value) {
+    if (value < 18.5 kg/m^2) { return "underweight"; }
+    if (value < 25 kg/m^2) { return "normal"; }
+    if (value < 30 kg/m^2) { return "overweight"; }
+    return "obese";
+}

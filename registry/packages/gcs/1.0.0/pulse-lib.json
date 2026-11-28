@@ -1,0 +1,3 @@
+{"name": "gcs", "version": "1.0.0",
+ "description": "Glasgow Coma Scale total, severity band (mild, moderate, severe) and airway warning",
+ "main": "gcs.pulse", "files": ["gcs.pulse", "gcs_test.pulse", "README.md"], "dependencies": {}}
