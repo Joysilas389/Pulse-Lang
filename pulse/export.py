@@ -185,9 +185,9 @@ class Exporter:
             elif isinstance(item, (A.ClassDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport,
                                    A.EnumDecl, A.TestDecl, A.ProtocolDecl)):
                 continue
-            elif isinstance(item, A.AgentDecl):
+            elif isinstance(item, (A.AgentDecl, A.DepartmentDecl, A.OnDecl)):
                 continue
-            elif isinstance(item, (A.DepartmentDecl, A.OnDecl, A.ConstraintDecl)):
+            elif isinstance(item, A.ConstraintDecl):
                 unsupported.append(type(item).__name__)
             else:
                 main.append(self.node(item))
@@ -203,6 +203,10 @@ class Exporter:
             "tests": [{"name": t.name, "body": self.node(t.body), "line": t.line} for t in s.tests],
             "unsupported": unsupported,
             "agents": agents,
+            "handlers": {ev: [{"params": [p.name for p in h.params], "cond": self.node(h.cond),
+                               "body": self.node(h.body)} for h in hs]
+                         for ev, hs in s.handlers.items()},
+            "departments": {dn: list(d.roles) for dn, d in s.departments.items()},
             "codes": {sysname: dict(table) for sysname, table in NAMES.items()},
         }
 

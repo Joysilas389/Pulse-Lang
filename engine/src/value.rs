@@ -15,6 +15,8 @@ pub struct Obj {
     pub class: u32,
     pub fields: RefCell<Vec<Option<Value>>>,
     pub deid: bool,
+    /// The saved record's id (Referral/1, Child/3, ...), once it has one.
+    pub rid: RefCell<Option<Rc<str>>>,
 }
 
 pub struct Closure {

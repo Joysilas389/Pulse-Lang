@@ -174,7 +174,7 @@ fn field_default(vm: &mut Vm, cid: usize, i: usize) -> R<Option<Value>> {
 
 fn new_obj(vm: &mut Vm, cid: usize, fields: Vec<Option<Value>>, deid: bool) -> Value {
     let uid = vm.next_uid();
-    Value::Obj(Rc::new(Obj { uid, class: cid as u32, fields: std::cell::RefCell::new(fields), deid }))
+    Value::Obj(Rc::new(Obj { uid, class: cid as u32, fields: std::cell::RefCell::new(fields), deid, rid: std::cell::RefCell::new(None) }))
 }
 
 /// An object from text values (a CSV row), with every check a literal gets.

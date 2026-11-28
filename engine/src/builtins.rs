@@ -27,9 +27,10 @@ fn kwarg<'a>(kw: &'a [(String, Value)], k: &str) -> Option<&'a Value> {
     kw.iter().find(|x| x.0 == k).map(|x| &x.1)
 }
 
-fn today() -> i32 {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    (secs / 86400) as i32
+/// The real date, moved on by wait() in the program's simulated clock.
+pub fn today_at(clock: f64) -> i32 {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    ((secs + clock) / 86400.0).floor() as i32
 }
 
 pub fn call(vm: &mut Vm, name: &str, args: Vec<Value>, kw: Vec<(String, Value)>, unit_hint: Units, pos: u32) -> R<Value> {
@@ -212,12 +213,12 @@ pub fn call(vm: &mut Vm, name: &str, args: Vec<Value>, kw: Vec<(String, Value)>,
                 None => mk_err("DataError", format!("'{}' is not a date: write YYYY-MM-DD", t), pos),
             }
         }
-        "today" => Ok(Value::Date(today())),
+        "today" => Ok(Value::Date(today_at(*vm.clock()))),
         "age_years" | "age_months" | "age_days" => {
             let born = match &args[0] { Value::Date(d) => *d, _ => 0 };
             let on = match args.get(1).or_else(|| kwarg(&kw, "on")) {
                 Some(Value::Date(d)) => *d,
-                _ => today(),
+                _ => today_at(*vm.clock()),
             };
             if on < born {
                 return mk_err("DataError", format!("date of birth {} is after {}", fmt_date(born), fmt_date(on)), pos);

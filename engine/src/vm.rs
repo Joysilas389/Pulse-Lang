@@ -92,6 +92,10 @@ pub struct Vm {
     pub violations: Option<Vec<Value>>,
     pub current: Option<(String, Units)>,
     pub history: Vec<Dose>,
+    pub event_values: Vec<Vec<Value>>,
+    pub emit_depth: usize,
+    pub alerts: Vec<Value>,
+    pub referrals: Vec<Value>,
 }
 
 /// A dose that was given: which agent action proposed it, for whom, how much, and when.
@@ -107,7 +111,8 @@ impl Vm {
         let n = p.global_names.len();
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
         Vm { p, globals: vec![Value::None; n], stack: Vec::with_capacity(1024), out, silent: false, rng: Rng::new(seed), limits: HashMap::new(), depth: 0, clock: 0.0, audit: Default::default(),
-             uid: 0, last_trace: Value::None, violations: None, current: None, history: vec![] }
+             uid: 0, last_trace: Value::None, violations: None, current: None, history: vec![],
+             event_values: vec![], emit_depth: 0, alerts: vec![], referrals: vec![] }
     }
 
     pub fn next_uid(&mut self) -> u64 {
@@ -549,7 +554,7 @@ impl Vm {
                         let n = self.p.classes[cid as usize].fields.len();
                         let vals = self.stack.split_off(self.stack.len() - n);
                         let uid = self.next_uid();
-                        let o = Obj { uid, class: cid, fields: RefCell::new(vals.into_iter().map(Some).collect()), deid: false };
+                        let o = Obj { uid, class: cid, fields: RefCell::new(vals.into_iter().map(Some).collect()), deid: false, rid: RefCell::new(None) };
                         self.stack.push(Value::Obj(Rc::new(o)));
                     }
                     Op::GetField(name, pos) => {
@@ -724,6 +729,10 @@ impl Vm {
                         }
                     }
                     Op::SetTrace => self.last_trace = self.stack.pop().unwrap(),
+                    Op::Emit(ev, pos) => {
+                        let v = self.stack.pop().unwrap();
+                        self.emit_event(ev, v, pos)?;
+                    }
                     Op::Unsupported(c) => {
                         let what = self.fmt(&self.p.consts[c as usize]);
                         return err("Unsupported", what, u32::MAX);
@@ -962,7 +971,7 @@ impl Vm {
                 let ci = &self.p.classes[o.class as usize];
                 let fields: Vec<Option<Value>> = o.fields.borrow().iter().enumerate()
                     .map(|(i, v)| if ci.fields[i].confidential { None } else { v.clone() }).collect();
-                return Ok(Value::Obj(Rc::new(Obj { uid: o.uid, class: o.class, fields: RefCell::new(fields), deid: true })));
+                return Ok(Value::Obj(Rc::new(Obj { uid: o.uid, class: o.class, fields: RefCell::new(fields), deid: true, rid: RefCell::new(o.rid.borrow().clone()) })));
             }
             let fid = match self.p.classes[o.class as usize].methods.get(&*name) {
                 Some(&f) => f,
@@ -1030,6 +1039,9 @@ impl Vm {
         }
         if let Some(m) = marker {
             return crate::read::call(self, &name, &m, args, pos);
+        }
+        if crate::events::NAMES.contains(&&*name) {
+            return crate::events::call(self, &name, args, &kw, pos);
         }
         if crate::agent::NAMES.contains(&&*name) {
             return crate::agent::call(self, &name, args, &kw, pos);

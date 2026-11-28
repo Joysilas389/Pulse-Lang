@@ -70,6 +70,7 @@ pub enum Op {
     MakeAgent(u32),
     Object,
     SetTrace,
+    Emit(u32, u32),
 }
 
 pub enum Handler {
@@ -138,6 +139,13 @@ pub struct AgentInfo {
     pub signoff_roles: Vec<String>,
 }
 
+/// One 'on event(value, earlier) when cond { }' handler.
+pub struct EventHandler {
+    pub cond: Option<u32>,
+    pub body: u32,
+    pub nparams: usize,
+}
+
 pub struct Program {
     pub units: UnitTable,
     pub funcs: Vec<Func>,
@@ -161,6 +169,9 @@ pub struct Program {
     pub agents: Vec<AgentInfo>,
     pub agent_ids: HashMap<String, u32>,
     pub user: Option<(String, String)>,
+    pub user_dept: String,
+    pub events: Vec<(String, Vec<EventHandler>)>,
+    pub departments: HashMap<String, Vec<String>>,
 }
 
 impl Program {
@@ -189,6 +200,7 @@ pub const BUILTINS: &[&str] = &[
     "load", "from_json", "read_json", "now", "wait", "audit_log", "verify_audit",
     "panel", "resolve", "signoff", "administer", "doses_given", "total_given",
     "mentions", "redact", "extract",
+    "alert", "clear_alert", "alerts", "refer", "handover", "inbox", "accept", "decline", "complete", "responsible",
 ];
 
 struct Loop {
@@ -276,6 +288,9 @@ impl<'a> Compiler<'a> {
                 agents: vec![],
                 agent_ids: HashMap::new(),
                 user: None,
+                user_dept: String::new(),
+                events: vec![],
+                departments: HashMap::new(),
             },
             st: vec![],
             func_ids: HashMap::new(),
@@ -483,6 +498,23 @@ impl<'a> Compiler<'a> {
         if let Some(u) = j["user"].as_object() {
             let g = |k: &str| u.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
             self.p.user = Some((g("name"), g("role")));
+            self.p.user_dept = g("department");
+        }
+        for (dn, roles) in j["departments"].as_object().into_iter().flatten() {
+            let r = roles.as_array().into_iter().flatten().map(|x| x.as_str().unwrap_or("").to_string()).collect();
+            self.p.departments.insert(dn.clone(), r);
+        }
+        let mut handler_pending: Vec<(u32, Option<u32>, &'a J)> = vec![];
+        for (ev, hs) in j["handlers"].as_object().into_iter().flatten() {
+            let mut list = vec![];
+            for h in hs.as_array().into_iter().flatten() {
+                let body = self.reserve(&format!("on {ev}"));
+                let cond = if h["cond"].is_null() { None } else { Some(self.reserve(&format!("on {ev} when"))) };
+                let nparams = h["params"].as_array().map(|a| a.len()).unwrap_or(1);
+                list.push(EventHandler { cond, body, nparams });
+                handler_pending.push((body, cond, h));
+            }
+            self.p.events.push((ev.clone(), list));
         }
         for (aname, a) in j["agents"].as_object().into_iter().flatten() {
             let aid = self.p.agents.len() as u32;
@@ -547,6 +579,17 @@ impl<'a> Compiler<'a> {
             let aid = self.p.agent_ids[&aname] as usize;
             let cons: Vec<u32> = self.p.agents[aid].constraints.iter().map(|c| c.func).collect();
             self.p.funcs[id as usize].calls.extend(cons);
+        }
+        for (body, cond, h) in handler_pending {
+            let params: Vec<J> = h["params"].as_array().into_iter().flatten()
+                .map(|n| serde_json::json!({"name": n, "num": null, "default": null})).collect();
+            let f = serde_json::json!({"params": params, "ret": null, "body": h["body"].clone()});
+            self.function_with(body, &f, None, false);
+            if let Some(c) = cond {
+                let ret = serde_json::json!([{"t": "Return", "expr": h["cond"].clone(), "because": null}]);
+                let f = serde_json::json!({"params": params, "ret": null, "body": ret});
+                self.function_with(c, &f, None, false);
+            }
         }
         for (id, cj, aname) in check_pending {
             let mut params = vec![serde_json::json!({"name": s(cj, "param"), "num": cj["num"].clone(), "default": null})];
@@ -928,6 +971,21 @@ impl<'a> Compiler<'a> {
             "Object" => {
                 self.expr(&n["message"]);
                 self.emit(Op::Object);
+            }
+            "Emit" => {
+                self.expr(&n["expr"]);
+                let ev = s(n, "event").to_string();
+                let eid = match self.p.events.iter().position(|e| e.0 == ev) {
+                    Some(i) => i,
+                    None => {
+                        self.p.events.push((ev, vec![]));
+                        self.p.events.len() - 1
+                    }
+                };
+                let ids: Vec<u32> = self.p.events[eid].1.iter().flat_map(|h| [Some(h.body), h.cond]).flatten().collect();
+                self.st.last_mut().unwrap().calls.extend(ids);
+                let p = self.pos(n);
+                self.emit(Op::Emit(eid as u32, p));
             }
             other => self.unsupported(other),
         }

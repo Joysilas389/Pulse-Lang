@@ -10,6 +10,7 @@ mod agent;
 mod audit;
 mod builtins;
 mod compile;
+mod events;
 mod extra;
 mod nlp;
 mod read;
