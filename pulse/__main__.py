@@ -263,8 +263,54 @@ def cmd_new(name: str) -> int:
     base = os.path.basename(os.path.normpath(name))
     with open(os.path.join(name, "main.pulse"), "w", encoding="utf-8") as fh:
         fh.write(TEMPLATE.format(name=base))
-    print(f"Created {name}/main.pulse\n\n  cd {name}\n  pulse run main.pulse")
+    from .packages import init_project
+    init_project(name, base)
+    print(f"Created {name}/main.pulse and {name}/pulse.json\n\n  cd {name}\n  pulse run main.pulse\n  argon            (open it in the Argon IDE)")
     return 0
+
+
+def cmd_libs(args) -> int:
+    """pulse install / remove / libs / init"""
+    from . import packages as P
+    root = P.library_root(os.getcwd())
+    try:
+        if args.command == "init":
+            path = P.init_project(os.getcwd())
+            print(f"project file: {path}")
+            return 0
+        if args.command == "install":
+            if not args.names:
+                P.install_all(root)
+                return 0
+            if not P.find_project(os.getcwd()):
+                P.init_project(os.getcwd())
+                root = os.getcwd()
+                print("created pulse.json for this project")
+            for n in args.names:
+                P.install(root, n)
+            return 0
+        if args.command == "remove":
+            for n in args.names:
+                P.remove(root, n)
+            return 0
+        # libs
+        have = P.installed(root)
+        print(f"Installed in {os.path.join(root, P.MODULES)}:" if have else "No libraries installed here yet.")
+        for n, m in have.items():
+            print(f"  {n} {m.get('version', '?')}  {m.get('description', '')}")
+        try:
+            avail = P.available()
+        except P.PackageError as e:
+            print(f"\n(could not read the library list: {e})")
+            return 0
+        print("\nAvailable (pulse install <name>):")
+        for n, p in sorted(avail.items()):
+            mark = " (installed)" if n in have else ""
+            print(f"  {n} {p.get('latest', '')}{mark}  {p.get('description', '')}")
+        return 0
+    except P.PackageError as e:
+        print(f"pulse: {e}", file=sys.stderr)
+        return 1
 
 
 EXPLAIN = {
@@ -412,6 +458,16 @@ def main(argv=None) -> int:
     p_check.add_argument("file")
     p_new = sub.add_parser("new", help="create a new project folder with a starter program")
     p_new.add_argument("name")
+    p_inst = sub.add_parser("install", help="install Pulse libraries (no names: everything in pulse.json)")
+    p_inst.add_argument("names", nargs="*", help="library names, name@1.0.0, or a library folder")
+    p_rm = sub.add_parser("remove", help="remove installed Pulse libraries")
+    p_rm.add_argument("names", nargs="+")
+    sub.add_parser("libs", help="list installed and available Pulse libraries")
+    sub.add_parser("init", help="make this folder a Pulse project (creates pulse.json)")
+    p_argon = sub.add_parser("argon", help="open the Argon IDE in your browser")
+    p_argon.add_argument("folder", nargs="?", default=".")
+    p_argon.add_argument("--port", type=int, default=7700)
+    p_argon.add_argument("--no-browser", action="store_true", help="don't try to open a browser")
     p_explain = sub.add_parser("explain", help="explain an error kind, e.g. pulse explain UnitError")
     p_explain.add_argument("kind", nargs="?")
     sub.add_parser("version", help="print the Pulse version")
@@ -432,6 +488,11 @@ def main(argv=None) -> int:
         return cmd_doc(ns.file, ns.out)
     if ns.command == "new":
         return cmd_new(ns.name)
+    if ns.command in ("install", "remove", "libs", "init"):
+        return cmd_libs(ns)
+    if ns.command == "argon":
+        from .argon.server import main as argon_main
+        return argon_main(ns.folder, ns.port, not ns.no_browser)
     if ns.command == "explain":
         return cmd_explain(ns.kind)
     print(f"pulse {__version__}")

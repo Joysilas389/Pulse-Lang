@@ -1,0 +1,22 @@
+/// Glasgow Coma Scale: eye (1-4), verbal (1-5) and motor (1-6) responses, total 3-15.
+/// Severity of brain injury by total: 13-15 mild, 9-12 moderate, 3-8 severe.
+/// For young children use the paediatric verbal scale; the totals are read the same way.
+
+/// Total score; throws if a part is out of its range.
+function int gcs_total(int eye, int verbal, int motor) {
+    if (eye < 1 || eye > 4 || eye != floor(eye)) { throw "eye response must be a whole number from 1 to 4"; }
+    if (verbal < 1 || verbal > 5 || verbal != floor(verbal)) { throw "verbal response must be a whole number from 1 to 5"; }
+    if (motor < 1 || motor > 6 || motor != floor(motor)) { throw "motor response must be a whole number from 1 to 6"; }
+    return eye + verbal + motor;
+}
+
+/// "mild", "moderate" or "severe".
+function Text gcs_severity(int total) {
+    if (total < 3 || total > 15) { throw "a GCS total is between 3 and 15"; }
+    if (total >= 13) { return "mild"; }
+    if (total >= 9) { return "moderate"; }
+    return "severe";
+}
+
+/// A total of 8 or less: the airway may need protecting.
+function bool airway_at_risk(int total) { return total <= 8; }

@@ -1,0 +1,16 @@
+import "fluids.pulse";
+test "4-2-1 rule" {
+    assert maintenance_rate(8 kg) == 32 mL/h;
+    assert maintenance_rate(14 kg) == 48 mL/h;
+    assert maintenance_rate(30 kg) == 70 mL/h;
+    assert maintenance_rate_capped(70 kg) == 100 mL/h;
+}
+test "100-50-20 rule" {
+    assert maintenance_daily(8 kg) == 800 mL;
+    assert maintenance_daily(14 kg) == 1200 mL;
+    assert maintenance_daily(30 kg) == 1700 mL;
+}
+test "deficit" {
+    assert deficit(10 kg, 5 percent) == 500 mL;
+    assert throws "Thrown" { deficit(10 kg, 20 percent); }
+}

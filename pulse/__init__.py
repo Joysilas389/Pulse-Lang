@@ -9,7 +9,7 @@ from .errors import CompileErrors, Diagnostic, PulseError
 from .interpreter import Interpreter
 from .parser import parse
 
-__version__ = "1.8.0"
+__version__ = "1.9.0"
 
 _DECLS = (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl, A.ProtocolDecl)
 
@@ -32,12 +32,27 @@ def _tag_file(node, path: str) -> None:
 
 
 def _resolve_imports(prog: A.Program, base_dir: str, main_path: str | None, sources: dict,
-                     seen: set, diags: list) -> list:
-    """Replace `import "file.pulse"` with that file's declarations (recursively, once per file)."""
+                     seen: set, diags: list, lib_root: str | None = None) -> list:
+    """Replace `import "file.pulse"` with that file's declarations (recursively, once per file).
+
+    `import name;` loads a standard module (pulse/lib) or an installed library
+    (<project>/pulse_modules/name, see pulse/packages.py)."""
+    from .checker import KNOWN_MODULES
+    from . import packages
     items = []
     for item in prog.items:
+        lib_name = None
         if isinstance(item, A.Import) and item.path in STD_MODULES:
             target = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", item.path + ".pulse")
+        elif isinstance(item, A.Import) and item.path not in KNOWN_MODULES and "." not in item.path:
+            target = packages.library_main(lib_root, item.path) if lib_root else None
+            if target is None:
+                file = getattr(item, "file", main_path)
+                diags.append(Diagnostic("ImportError", f"library '{item.path}' is not installed", item.line, item.col,
+                                        f"install it with: pulse install {item.path}  (see all with: pulse libs)",
+                                        file=file))
+                continue
+            lib_name = item.path
         elif not isinstance(item, A.FileImport):
             items.append(item)
             continue
@@ -74,8 +89,11 @@ def _resolve_imports(prog: A.Program, base_dir: str, main_path: str | None, sour
                 break
         if isinstance(item, A.Import):
             for s in sub.items:
-                s.stdlib = item.path
-        items.extend(_resolve_imports(sub, os.path.dirname(target), main_path, sources, seen, diags))
+                if lib_name:
+                    s.library = lib_name
+                else:
+                    s.stdlib = item.path
+        items.extend(_resolve_imports(sub, os.path.dirname(target), main_path, sources, seen, diags, lib_root))
     return items
 
 
@@ -115,7 +133,7 @@ def _builtin(src: str) -> list:
     return items
 
 
-def compile_source(src: str, path: str | None = None, sources: dict | None = None):
+def compile_source(src: str, path: str | None = None, sources: dict | None = None, lib_root: str | None = None):
     """Parse and verify. Returns (program, symbols, warnings); raises CompileErrors on failure.
 
     `path` lets `import "other.pulse"` resolve relative to the file. Imported file
@@ -132,7 +150,10 @@ def compile_source(src: str, path: str | None = None, sources: dict | None = Non
         _tag_file(prog, path)
     base = os.path.dirname(os.path.abspath(path)) if path else os.getcwd()
     seen = {os.path.normpath(os.path.abspath(path))} if path else set()
-    prog.items = _resolve_imports(prog, base, path, sources, seen, diags)
+    if lib_root is None:
+        from .packages import library_root
+        lib_root = library_root(base)
+    prog.items = _resolve_imports(prog, base, path, sources, seen, diags, lib_root)
     if diags:
         raise CompileErrors(diags)
     if not any(isinstance(i, A.ClassDecl) and i.name == "Alert" for i in prog.items):

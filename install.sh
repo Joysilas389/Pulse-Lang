@@ -19,7 +19,12 @@ cat > "$BIN/pulse" <<WRAP
 PYTHONPATH="$HERE\${PYTHONPATH:+:\$PYTHONPATH}" exec "$PY" -m pulse "\$@"
 WRAP
 chmod +x "$BIN/pulse"
-echo "Installed: $BIN/pulse"
+cat > "$BIN/argon" <<WRAP
+#!/usr/bin/env sh
+PYTHONPATH="$HERE\${PYTHONPATH:+:\$PYTHONPATH}" exec "$PY" -m pulse argon "\$@"
+WRAP
+chmod +x "$BIN/argon"
+echo "Installed: $BIN/pulse and $BIN/argon (the Pulse IDE)"
 case ":$PATH:" in
   *":$BIN:"*) ;;
   *) echo "Add $BIN to your PATH, e.g.: echo 'export PATH=\"$BIN:\$PATH\"' >> ~/.profile" ;;
