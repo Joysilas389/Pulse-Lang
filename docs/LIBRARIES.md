@@ -33,6 +33,11 @@ echo maintenance_rate(14 kg);      // 48 mL/h
 | `maternal` | EDD and gestational age, term categories, WHO ANC schedule, fundal height, hypertension in pregnancy, magnesium sulfate checks, Bishop score, partograph, PPH, obstetric shock index (uses `vitals`) |
 | `meds` | frequencies and dose times, active orders, tablets and liquid to dispense, high-alert medicines, a starter set of serious interactions, reconciliation (uses ehr's `MedicationOrder`) |
 | `oncology` | ECOG and Karnofsky, TNM parsing, carboplatin (Calvert), capped BSA, dose reduction and banding, anthracycline limits, cycle dates, RECIST 1.1, febrile neutropenia (uses `renal`, `dosing`, `labs`) |
+| `trials` | studies and arms, subject numbers, eligibility, reproducible block randomisation, visit windows, missed visits, enrolment progress, deviations |
+| `ecrf` | OpenClinica-style eCRFs: items, edit checks, queries, record status and locking, double data entry, CDISC ODM 1.3.2 metadata and data |
+| `safety` | adverse events, CTCAE v5.0 grades, ICH E2A seriousness, WHO-UMC causality, SUSARs and reporting deadlines, MedDRA code checks (no licensed terms), incidence rates |
+| `cdisc` | SDTM DM, AE, VS, LB, CM and ADaM ADSL, controlled terminology, study days, conformance checks, Dataset-JSON 1.1 and CSV (uses `trials`, `safety`, `terminology`) |
+| `standardize` | standardization agents: rules map raw values to CDISC terms and ISO dates; `StandardizationAgent` proposes the rest inside the safety cage (uses `cdisc`) |
 | `terminology` | ICD-11 and ICD-10 chapters, ICD-11 stems and extension codes, an ICD-10 to ICD-11 starter map, LOINC and SNOMED CT check digits and common codes |
 
 **No overlaps.** Each formula lives in one library. A library that needs another's formula

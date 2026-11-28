@@ -1,0 +1,4 @@
+[
+  {"value": "OXYSAT", "reason": "'pulse ox reading' is a pulse oximetry measurement, which is oxygen saturation"},
+  {"value": "SATS", "reason": "short for saturation"}
+]

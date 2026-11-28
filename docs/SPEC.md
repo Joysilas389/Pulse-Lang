@@ -916,6 +916,13 @@ program with a throwaway file folder and database, no web or AI calls, nobody to
 * **Units** with several units below the line print as `mL/kg/h` (formerly `mL/kg*h`).
 * An install that fails Pulse's checks names the file and line.
 
+## 9n. Version 1.13 additions
+
+* **Clinical trial libraries**: `trials`, `ecrf`, `safety`, `cdisc`, `standardize`. Libraries may
+  declare agents; `standardize` declares `StandardizationAgent`, whose `Text` proposals are
+  guarded by a codelist constraint.
+* `examples/clinical-trial/` runs the whole pipeline with `--mock answers.json`.
+
 ## 10. Privacy: PHI taint
 
 A value is **tainted** (contains PHI) if it comes from:

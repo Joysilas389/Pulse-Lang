@@ -1,0 +1,359 @@
+/// CDISC data standards: SDTM domains (DM, AE, VS, LB, CM), an ADaM subject-level dataset
+/// (ADSL), controlled terminology, study days, conformance checks, and export as CDISC
+/// Dataset-JSON 1.1 or CSV.
+/// Builds on trials (subjects), safety (adverse events) and terminology (LOINC codes for LB),
+/// which it imports. Raw data is mapped onto these terms by the standardize library.
+import trials;
+import safety;
+import terminology;
+
+/// The controlled terminology here is the commonly used subset; check the current CDISC CT
+/// release for submissions.
+
+/// A dataset column (an SDTM or ADaM variable). datatype: "string", "integer", "decimal" or "date".
+class Column {
+    name: Text;
+    label: Text;
+    datatype: Text = "string";
+}
+
+/// A dataset: its columns and its rows (one map of variable -> value per record).
+class Dataset {
+    name: Text;
+    label: Text;
+    columns: List<Column>;
+    rows: List<Map<Text, Text>> = [];
+
+    action add(Map<Text, Text> row) { self.rows.append(row); }
+    action count() -> int { return self.rows.length; }
+    action column_names() -> List<Text> { return self.columns.map(c -> c.name); }
+}
+
+// ---- controlled terminology ---------------------------------------------------------
+
+/// A CDISC controlled terminology codelist by its short name: SEX, NY, AGEU, AESEV, OUT, ACN,
+/// NRIND, ROUTE, VSTESTCD, LBTESTCD or VSRESU (standard vital-sign units).
+function List<Text> codelist(Text name) {
+    switch (name) {
+        case "SEX" -> return ["M", "F", "U", "UNDIFFERENTIATED"];
+        case "NY" -> return ["Y", "N", "U", "NA"];
+        case "AGEU" -> return ["YEARS", "MONTHS", "WEEKS", "DAYS", "HOURS"];
+        case "AESEV" -> return ["MILD", "MODERATE", "SEVERE"];
+        case "OUT" -> return ["RECOVERED/RESOLVED", "RECOVERING/RESOLVING", "NOT RECOVERED/NOT RESOLVED",
+                              "RECOVERED/RESOLVED WITH SEQUELAE", "FATAL", "UNKNOWN"];
+        case "ACN" -> return ["DOSE INCREASED", "DOSE NOT CHANGED", "DOSE REDUCED", "DRUG INTERRUPTED",
+                              "DRUG WITHDRAWN", "NOT APPLICABLE", "UNKNOWN"];
+        case "NRIND" -> return ["LOW", "HIGH", "NORMAL", "ABNORMAL"];
+        case "ROUTE" -> return ["ORAL", "INTRAVENOUS", "INTRAMUSCULAR", "SUBCUTANEOUS", "TOPICAL", "INHALATION",
+                                "RECTAL", "NASAL", "TRANSDERMAL"];
+        case "VSTESTCD" -> return ["SYSBP", "DIABP", "PULSE", "RESP", "TEMP", "WEIGHT", "HEIGHT", "BMI", "OXYSAT"];
+        case "LBTESTCD" -> return ["GLUC", "SODIUM", "K", "CL", "BICARB", "BUN", "UREA", "CREAT", "ALB", "BILI",
+                                   "ALT", "AST", "HGB", "WBC", "NEUT", "PLAT", "HBA1C", "CRP", "INR", "LACTATE"];
+        case "VSRESU" -> return ["mmHg", "beats/min", "breaths/min", "C", "kg", "cm", "kg/m2", "%"];
+        default -> throw "unknown codelist: " + name;
+    }
+}
+
+/// The test name for a vital-signs test code (VSTEST).
+function Text vs_test_name(Text testcd) {
+    Map<Text, Text> m = {"SYSBP": "Systolic Blood Pressure", "DIABP": "Diastolic Blood Pressure", "PULSE": "Pulse Rate",
+                         "RESP": "Respiratory Rate", "TEMP": "Temperature", "WEIGHT": "Weight", "HEIGHT": "Height",
+                         "BMI": "Body Mass Index", "OXYSAT": "Oxygen Saturation"};
+    if (!m.has(testcd)) { throw "unknown VSTESTCD: " + testcd; }
+    return m[testcd];
+}
+
+/// The standard unit for a vital-signs test code.
+function Text vs_standard_unit(Text testcd) {
+    Map<Text, Text> m = {"SYSBP": "mmHg", "DIABP": "mmHg", "PULSE": "beats/min", "RESP": "breaths/min", "TEMP": "C",
+                         "WEIGHT": "kg", "HEIGHT": "cm", "BMI": "kg/m2", "OXYSAT": "%"};
+    if (!m.has(testcd)) { throw "unknown VSTESTCD: " + testcd; }
+    return m[testcd];
+}
+
+/// The test name for a laboratory test code (LBTEST).
+function Text lb_test_name(Text testcd) {
+    Map<Text, Text> m = {"GLUC": "Glucose", "SODIUM": "Sodium", "K": "Potassium", "CL": "Chloride",
+                         "BICARB": "Bicarbonate", "BUN": "Blood Urea Nitrogen", "UREA": "Urea", "CREAT": "Creatinine",
+                         "ALB": "Albumin", "BILI": "Bilirubin", "ALT": "Alanine Aminotransferase",
+                         "AST": "Aspartate Aminotransferase", "HGB": "Hemoglobin", "WBC": "Leukocytes",
+                         "NEUT": "Neutrophils", "PLAT": "Platelets", "HBA1C": "Hemoglobin A1C",
+                         "CRP": "C Reactive Protein", "INR": "Prothrombin Intl. Normalized Ratio", "LACTATE": "Lactate"};
+    if (!m.has(testcd)) { throw "unknown LBTESTCD: " + testcd; }
+    return m[testcd];
+}
+
+/// The LOINC code for a laboratory test code, from the terminology library ("" when it has none).
+function Text lb_loinc(Text testcd) {
+    Map<Text, Text> names = {"GLUC": "glucose", "SODIUM": "sodium", "K": "potassium", "CL": "chloride",
+                             "BICARB": "bicarbonate", "UREA": "urea", "CREAT": "creatinine", "ALB": "albumin",
+                             "BILI": "bilirubin", "ALT": "alt", "AST": "ast", "HGB": "haemoglobin", "WBC": "wbc",
+                             "PLAT": "platelets", "HBA1C": "hba1c", "CRP": "crp", "INR": "inr", "LACTATE": "lactate"};
+    return names.has(testcd) ? loinc_for(names[testcd]) : "";
+}
+
+/// Which codelist a variable's values must come from ("" for none).
+function Text codelist_for(Text variable) {
+    Map<Text, Text> m = {"SEX": "SEX", "AGEU": "AGEU", "AESEV": "AESEV", "AESER": "NY", "AEOUT": "OUT",
+                         "AEACN": "ACN", "LBNRIND": "NRIND", "CMROUTE": "ROUTE", "VSTESTCD": "VSTESTCD",
+                         "LBTESTCD": "LBTESTCD", "VSSTRESU": "VSRESU", "SAFFL": "NY", "ITTFL": "NY"};
+    return m.get(variable, "");
+}
+
+// ---- identifiers and dates -------------------------------------------------------------
+
+/// The unique subject identifier: STUDYID-SUBJID (the subject number usually holds the site already).
+function Text usubjid(Text studyid, Text subjid) {
+    return studyid + "-" + subjid;
+}
+
+/// SDTM study day (--DY): day 1 is the reference start date and there is no day 0.
+function int study_day(Date reference, Date on) {
+    Number d = (on - reference) / 1 days;
+    return d >= 0 ? d + 1 : d;
+}
+
+/// The SDTM severity for a CTCAE grade (a common sponsor convention): 1 MILD, 2 MODERATE, 3 or more SEVERE.
+function Text severity_from_grade(int grade) {
+    if (grade <= 1) { return "MILD"; }
+    if (grade == 2) { return "MODERATE"; }
+    return "SEVERE";
+}
+
+/// LBNRIND from an L / H / N flag (such as labs' flag()).
+function Text nrind(Text flag) {
+    switch (flag) {
+        case "L" -> return "LOW";
+        case "LL" -> return "LOW";
+        case "H" -> return "HIGH";
+        case "HH" -> return "HIGH";
+        case "N" -> return "NORMAL";
+        default -> return "ABNORMAL";
+    }
+}
+
+// ---- SDTM domains -------------------------------------------------------------------------
+
+function Column col(Text name, Text label, Text datatype) { return Column(name: name, label: label, datatype: datatype); }
+
+/// An empty SDTM DM (Demographics) dataset.
+function Dataset dm_dataset() {
+    return Dataset(name: "DM", label: "Demographics", columns: [
+        col("STUDYID", "Study Identifier", "string"), col("DOMAIN", "Domain Abbreviation", "string"),
+        col("USUBJID", "Unique Subject Identifier", "string"), col("SUBJID", "Subject Identifier for the Study", "string"),
+        col("RFSTDTC", "Subject Reference Start Date/Time", "date"), col("SITEID", "Study Site Identifier", "string"),
+        col("AGE", "Age", "integer"), col("AGEU", "Age Units", "string"), col("SEX", "Sex", "string"),
+        col("ARMCD", "Planned Arm Code", "string"), col("ARM", "Description of Planned Arm", "string"),
+        col("COUNTRY", "Country", "string")]);
+}
+
+/// A DM record from a trials Subject.
+function Map<Text, Text> dm_row(Text studyid, Subject s, Text arm_name, Text country) {
+    return {"STUDYID": studyid, "DOMAIN": "DM", "USUBJID": usubjid(studyid, s.id), "SUBJID": s.id,
+            "RFSTDTC": "" + s.enrolled, "SITEID": s.site, "AGE": "" + s.age, "AGEU": "YEARS", "SEX": s.sex,
+            "ARMCD": s.arm, "ARM": arm_name, "COUNTRY": country};
+}
+
+/// An empty SDTM AE (Adverse Events) dataset.
+function Dataset ae_dataset() {
+    return Dataset(name: "AE", label: "Adverse Events", columns: [
+        col("STUDYID", "Study Identifier", "string"), col("DOMAIN", "Domain Abbreviation", "string"),
+        col("USUBJID", "Unique Subject Identifier", "string"), col("AESEQ", "Sequence Number", "integer"),
+        col("AETERM", "Reported Term for the Adverse Event", "string"),
+        col("AEDECOD", "Dictionary-Derived Term", "string"), col("AEBODSYS", "Body System or Organ Class", "string"),
+        col("AESEV", "Severity/Intensity", "string"), col("AETOXGR", "Standard Toxicity Grade", "string"),
+        col("AESER", "Serious Event", "string"), col("AEREL", "Causality", "string"),
+        col("AEACN", "Action Taken with Study Treatment", "string"), col("AEOUT", "Outcome of Adverse Event", "string"),
+        col("AESTDTC", "Start Date/Time of Adverse Event", "date"), col("AEENDTC", "End Date/Time of Adverse Event", "date"),
+        col("AESTDY", "Study Day of Start of Adverse Event", "integer")]);
+}
+
+/// An AE record from a safety AdverseEvent (AEDECOD and AEBODSYS come from its MedDRA coding).
+function Map<Text, Text> ae_row(Text studyid, AdverseEvent e, int seq, Date reference) {
+    return {"STUDYID": studyid, "DOMAIN": "AE", "USUBJID": usubjid(studyid, e.subject), "AESEQ": "" + seq,
+            "AETERM": e.term, "AEDECOD": e.coding.pt, "AEBODSYS": e.coding.soc,
+            "AESEV": severity_from_grade(e.grade), "AETOXGR": "" + e.grade, "AESER": e.serious() ? "Y" : "N",
+            "AEREL": related(e.causality) ? "RELATED" : "NOT RELATED", "AEACN": e.action_taken.upper(),
+            "AEOUT": e.outcome.upper(), "AESTDTC": "" + e.start, "AEENDTC": e.end,
+            "AESTDY": "" + study_day(reference, e.start)};
+}
+
+/// An empty SDTM VS (Vital Signs) dataset.
+function Dataset vs_dataset() {
+    return Dataset(name: "VS", label: "Vital Signs", columns: [
+        col("STUDYID", "Study Identifier", "string"), col("DOMAIN", "Domain Abbreviation", "string"),
+        col("USUBJID", "Unique Subject Identifier", "string"), col("VSSEQ", "Sequence Number", "integer"),
+        col("VSTESTCD", "Vital Signs Test Short Name", "string"), col("VSTEST", "Vital Signs Test Name", "string"),
+        col("VSORRES", "Result or Finding in Original Units", "string"), col("VSORRESU", "Original Units", "string"),
+        col("VSSTRESN", "Numeric Result/Finding in Standard Units", "decimal"),
+        col("VSSTRESU", "Standard Units", "string"), col("VISIT", "Visit Name", "string"),
+        col("VSDTC", "Date/Time of Measurements", "date"), col("VSDY", "Study Day of Vital Signs", "integer")]);
+}
+
+/// A VS record. The result is given in the standard unit for the test (convert first with Pulse units).
+function Map<Text, Text> vs_row(Text studyid, Text subjid, int seq, Text testcd, Number value, Text visit,
+                                Date on, Date reference) {
+    Text unit = vs_standard_unit(testcd);
+    return {"STUDYID": studyid, "DOMAIN": "VS", "USUBJID": usubjid(studyid, subjid), "VSSEQ": "" + seq,
+            "VSTESTCD": testcd, "VSTEST": vs_test_name(testcd), "VSORRES": "" + value, "VSORRESU": unit,
+            "VSSTRESN": "" + value, "VSSTRESU": unit, "VISIT": visit, "VSDTC": "" + on,
+            "VSDY": "" + study_day(reference, on)};
+}
+
+/// An empty SDTM LB (Laboratory Test Results) dataset.
+function Dataset lb_dataset() {
+    return Dataset(name: "LB", label: "Laboratory Test Results", columns: [
+        col("STUDYID", "Study Identifier", "string"), col("DOMAIN", "Domain Abbreviation", "string"),
+        col("USUBJID", "Unique Subject Identifier", "string"), col("LBSEQ", "Sequence Number", "integer"),
+        col("LBTESTCD", "Lab Test or Examination Short Name", "string"), col("LBTEST", "Lab Test or Examination Name", "string"),
+        col("LBLOINC", "LOINC Code", "string"), col("LBORRES", "Result or Finding in Original Units", "string"),
+        col("LBORRESU", "Original Units", "string"), col("LBSTRESN", "Numeric Result/Finding in Standard Units", "decimal"),
+        col("LBSTRESU", "Standard Units", "string"), col("LBNRIND", "Reference Range Indicator", "string"),
+        col("VISIT", "Visit Name", "string"), col("LBDTC", "Date/Time of Specimen Collection", "date"),
+        col("LBDY", "Study Day of Specimen Collection", "integer")]);
+}
+
+/// An LB record, with the LOINC code filled in from terminology.
+function Map<Text, Text> lb_row(Text studyid, Text subjid, int seq, Text testcd, Number value, Text unit, Text flag,
+                                Text visit, Date on, Date reference) {
+    return {"STUDYID": studyid, "DOMAIN": "LB", "USUBJID": usubjid(studyid, subjid), "LBSEQ": "" + seq,
+            "LBTESTCD": testcd, "LBTEST": lb_test_name(testcd), "LBLOINC": lb_loinc(testcd), "LBORRES": "" + value,
+            "LBORRESU": unit, "LBSTRESN": "" + value, "LBSTRESU": unit, "LBNRIND": nrind(flag), "VISIT": visit,
+            "LBDTC": "" + on, "LBDY": "" + study_day(reference, on)};
+}
+
+/// An empty SDTM CM (Concomitant Medications) dataset.
+function Dataset cm_dataset() {
+    return Dataset(name: "CM", label: "Concomitant/Prior Medications", columns: [
+        col("STUDYID", "Study Identifier", "string"), col("DOMAIN", "Domain Abbreviation", "string"),
+        col("USUBJID", "Unique Subject Identifier", "string"), col("CMSEQ", "Sequence Number", "integer"),
+        col("CMTRT", "Reported Name of Drug, Med, or Therapy", "string"), col("CMDOSE", "Dose per Administration", "decimal"),
+        col("CMDOSU", "Dose Units", "string"), col("CMROUTE", "Route of Administration", "string"),
+        col("CMSTDTC", "Start Date/Time of Medication", "date"), col("CMENDTC", "End Date/Time of Medication", "date")]);
+}
+
+/// A CM record.
+function Map<Text, Text> cm_row(Text studyid, Text subjid, int seq, Text drug, mg dose, Text route, Date start, Text end) {
+    return {"STUDYID": studyid, "DOMAIN": "CM", "USUBJID": usubjid(studyid, subjid), "CMSEQ": "" + seq,
+            "CMTRT": drug.upper(), "CMDOSE": "" + dose / 1 mg, "CMDOSU": "mg", "CMROUTE": route.upper(),
+            "CMSTDTC": "" + start, "CMENDTC": end};
+}
+
+// ---- ADaM ------------------------------------------------------------------------------
+
+/// An empty ADaM ADSL (Subject-Level Analysis Dataset).
+function Dataset adsl_dataset() {
+    return Dataset(name: "ADSL", label: "Subject-Level Analysis Dataset", columns: [
+        col("STUDYID", "Study Identifier", "string"), col("USUBJID", "Unique Subject Identifier", "string"),
+        col("SUBJID", "Subject Identifier for the Study", "string"), col("SITEID", "Study Site Identifier", "string"),
+        col("AGE", "Age", "integer"), col("AGEGR1", "Pooled Age Group 1", "string"), col("SEX", "Sex", "string"),
+        col("TRT01P", "Planned Treatment for Period 01", "string"), col("TRT01A", "Actual Treatment for Period 01", "string"),
+        col("TRTSDT", "Date of First Exposure to Treatment", "date"), col("TRTEDT", "Date of Last Exposure to Treatment", "date"),
+        col("SAFFL", "Safety Population Flag", "string"), col("ITTFL", "Intent-To-Treat Population Flag", "string")]);
+}
+
+/// An ADSL record from a DM record. AGEGR1 splits at `age_cut` ("<18" / ">=18" for a cut of 18).
+/// The safety population took at least one dose; intent-to-treat is everyone randomised.
+function Map<Text, Text> adsl_row(Map<Text, Text> dm, Text actual_arm, Text first_dose, Text last_dose, int age_cut) {
+    int age = number(dm["AGE"]);
+    return {"STUDYID": dm["STUDYID"], "USUBJID": dm["USUBJID"], "SUBJID": dm["SUBJID"], "SITEID": dm["SITEID"],
+            "AGE": dm["AGE"], "AGEGR1": age < age_cut ? "<{age_cut}" : ">={age_cut}", "SEX": dm["SEX"],
+            "TRT01P": dm["ARM"], "TRT01A": actual_arm, "TRTSDT": first_dose, "TRTEDT": last_dose,
+            "SAFFL": first_dose.is_empty() ? "N" : "Y", "ITTFL": dm["ARMCD"].is_empty() ? "N" : "Y"};
+}
+
+// ---- conformance checks ----------------------------------------------------------------
+
+/// Problems that would stop a dataset conforming: unknown variables, empty keys, values outside
+/// their codelist, dates not in ISO 8601 form, numbers that aren't numbers, repeated sequence numbers.
+function List<Text> check_dataset(Dataset ds) {
+    List<Text> issues = [];
+    List<Text> names = ds.column_names();
+    Set<Text> seqs = set();
+    for (int r = 0; r < ds.rows.length; r++) {
+        Map<Text, Text> row = ds.rows[r];
+        Text where = "{ds.name} row {r + 1}";
+        for (Text k : row.keys()) {
+            if (!names.contains(k)) { issues.append("{where}: {k} is not a {ds.name} variable"); }
+        }
+        for (Text key : ["STUDYID", "USUBJID"]) {
+            if (names.contains(key) && row.get(key, "").is_empty()) { issues.append("{where}: {key} is empty"); }
+        }
+        for (Column c : ds.columns) {
+            Text v = row.get(c.name, "");
+            if (v.is_empty()) { continue; }
+            Text cl = codelist_for(c.name);
+            if (!cl.is_empty() && !codelist(cl).contains(v)) {
+                issues.append("{where}: {c.name} \"{v}\" is not in codelist {cl}");
+            }
+            if (c.datatype == "date" && !v.matches("[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?")) {
+                issues.append("{where}: {c.name} \"{v}\" is not an ISO 8601 date");
+            }
+            if (c.datatype == "integer" && !v.matches("-?[0-9]+")) { issues.append("{where}: {c.name} \"{v}\" is not an integer"); }
+            if (c.datatype == "decimal" && !is_number(v)) { issues.append("{where}: {c.name} \"{v}\" is not a number"); }
+        }
+        Text seq_name = ds.name + "SEQ";
+        if (names.contains(seq_name)) {
+            Text id = row.get("USUBJID", "") + "/" + row.get(seq_name, "");
+            if (seqs.contains(id)) { issues.append("{where}: {seq_name} repeats for " + row.get("USUBJID", "")); }
+            seqs.add(id);
+        }
+    }
+    return issues;
+}
+
+// ---- export --------------------------------------------------------------------------------
+
+/// A value as a JSON value for its column type: numbers bare, empty values null, the rest quoted.
+function Text json_value(Column c, Text v) {
+    if (v.is_empty()) { return "null"; }
+    if ((c.datatype == "integer" || c.datatype == "decimal") && is_number(v)) { return v; }
+    return to_json(v);
+}
+
+/// The dataset as CDISC Dataset-JSON 1.1. created: an ISO 8601 date-time.
+function Text dataset_json(Dataset ds, Text study_oid, Text created) {
+    Text cols = "";
+    for (int i = 0; i < ds.columns.length; i++) {
+        Column c = ds.columns[i];
+        if (i > 0) { cols = cols + ",\n"; }
+        cols = cols + '    {"itemOID": ' + to_json("IT." + ds.name + "." + c.name) + ', "name": ' + to_json(c.name) +
+               ', "label": ' + to_json(c.label) + ', "dataType": ' + to_json(c.datatype) + '}';
+    }
+    Text rows = "";
+    for (int r = 0; r < ds.rows.length; r++) {
+        if (r > 0) { rows = rows + ",\n"; }
+        List<Text> values = [];
+        for (Column c : ds.columns) { values.append(json_value(c, ds.rows[r].get(c.name, ""))); }
+        rows = rows + "    [" + values.join(", ") + "]";
+    }
+    Text nl = "\n";
+    return '{' + nl + '  "datasetJSONCreationDateTime": ' + to_json(created) + ',' + nl +
+           '  "datasetJSONVersion": "1.1.0",' + nl +
+           '  "fileOID": ' + to_json(study_oid + "." + ds.name) + ',' + nl +
+           '  "studyOID": ' + to_json(study_oid) + ',' + nl +
+           '  "metaDataVersionOID": "MDV.1",' + nl +
+           '  "itemGroupOID": ' + to_json("IG." + ds.name) + ',' + nl +
+           '  "records": ' + ds.count() + ',' + nl +
+           '  "name": ' + to_json(ds.name) + ',' + nl +
+           '  "label": ' + to_json(ds.label) + ',' + nl +
+           '  "columns": [' + nl + cols + nl + '  ],' + nl +
+           '  "rows": [' + nl + rows + (ds.rows.is_empty() ? "" : nl) + '  ]' + nl + '}' + nl;
+}
+
+/// A CSV field, quoted when it holds a comma, quote or line break.
+function Text csv_field(Text v) {
+    if (v.contains(",") || v.contains("\"") || v.contains("\n")) { return "\"" + v.replace("\"", "\"\"") + "\""; }
+    return v;
+}
+
+/// The dataset as CSV, with the variable names as the header.
+function Text dataset_csv(Dataset ds) {
+    Text out = ds.column_names().join(",") + "\n";
+    for (Map<Text, Text> row : ds.rows) {
+        List<Text> fields = [];
+        for (Column c : ds.columns) { fields.append(csv_field(row.get(c.name, ""))); }
+        out = out + fields.join(",") + "\n";
+    }
+    return out;
+}

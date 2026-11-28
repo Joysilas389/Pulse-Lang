@@ -1,0 +1,81 @@
+// From site data to CDISC: a small malaria trial, end to end.
+//
+//   pulse install                                   (once, in this folder)
+//   pulse run --mock answers.json trial_pipeline.pulse
+//
+// 1. randomise subjects and plan their visits (trials)
+// 2. capture vital signs on an eCRF, with edit checks and queries (ecrf)
+// 3. standardize messy site values to CDISC terms: rules first, then the agent,
+//    whose answers are blocked unless they are in the codelist, and need sign-off (standardize)
+// 4. record an adverse event and check reporting duties (safety)
+// 5. build SDTM DM, VS and AE, check them, and export Dataset-JSON and ODM (cdisc, ecrf)
+//
+// Without --mock the agent asks Claude (set ANTHROPIC_API_KEY in your terminal first).
+// Teaching example only: not validated for regulatory use.
+
+import trials;
+import ecrf;
+import safety;
+import standardize;
+
+Text STUDY = "MAL301";
+Study study = Study(id: STUDY, title: "Artesunate dosing in children", phase: "Phase 3", sponsor: "University",
+                    arms: ["A", "B"], ratio: [1, 1], target: 200);
+
+// 1. randomise and plan visits
+List<Text> allocation = randomisation_list(study, 2, 2026);
+Date day1 = date("2026-03-02");
+Subject ama = Subject(id: subject_id("GH01", 1), site: "GH01", arm: allocation[0], consented: date("2026-03-01"),
+                      enrolled: day1, age: 7, sex: std_sex("Female"));
+Visit day3 = Visit(name: "DAY 3", day: 3, early: 0, late: 1);
+echo "{ama.id} randomised to arm {ama.arm}; DAY 3 visit {visit_window(day1, day3)}";
+
+// 2. the vital-signs form and the site's entry
+Form vitals = Form(oid: "F.VITALS", name: "Vital signs", items: [
+    Item(oid: "I.DATE", question: "Date of assessment", kind: "date"),
+    Item(oid: "I.TEMP", question: "Temperature (C)", kind: "float", low: 34, high: 42, unit: "C"),
+    Item(oid: "I.SPO2", question: "Oxygen saturation (%)", kind: "integer", low: 50, high: 100, unit: "%")]);
+CrfRecord entry = enter(vitals, ama.id, "SE.DAY3", {"I.DATE": std_date("04/03/2026", true), "I.TEMP": "38.4", "I.SPO2": "101"});
+foreach (entry.queries as $q) { echo "query: " + q.describe(); }
+answer_query(entry.queries[0], "transcription error: 97");
+entry.values["I.SPO2"] = "97";
+close_query(entry.queries[0]);
+advance(entry, "complete");
+echo "form {entry.form} is {entry.status}";
+
+// 3. standardize the site's own names for the tests
+List<Mapping> names = standardize_all("VSTESTCD", ["Temp", "pulse ox reading"]);
+StandardizationAgent helper = new StandardizationAgent();
+foreach (unmapped(names) as $m) {
+    var p = helper.propose_term(m.raw, "VSTESTCD");
+    echo "agent proposes {p.value} for \"{m.raw}\" ({p.status}): {p.trace}";
+    if (p.status == "pending_signoff") {
+        signoff(p, by: "Data manager K. Mensah");
+        names = names.map(x -> x.raw == m.raw ? from_proposal("VSTESTCD", m.raw, p.value, "Data manager K. Mensah") : x);
+    }
+}
+// a wrong answer is blocked by the cage
+var bad = helper.propose_term("sats", "VSTESTCD");
+echo "agent proposes {bad.value} for \"sats\": {bad.status} {bad.violations}";
+foreach ($names as $m) { echo m.describe(); }
+
+// 4. an adverse event
+AdverseEvent ae = AdverseEvent(subject: ama.id, term: "Vomiting", start: date("2026-03-04"), grade: 2,
+                               causality: "possible", outcome: "recovered/resolved", end: "2026-03-05");
+echo ae.describe() + "; SUSAR: {is_susar(ae)}";
+
+// 5. SDTM datasets, checked and exported
+Dataset dm = dm_dataset();
+dm.add(dm_row(STUDY, ama, "Artesunate 2.4 mg/kg", "GHA"));
+Dataset vs = vs_dataset();
+vs.add(vs_row(STUDY, ama.id, 1, names[0].value, number(entry.values["I.TEMP"]), "DAY 3", date("2026-03-04"), day1));
+vs.add(vs_row(STUDY, ama.id, 2, names[1].value, number(entry.values["I.SPO2"]), "DAY 3", date("2026-03-04"), day1));
+Dataset aes = ae_dataset();
+aes.add(ae_row(STUDY, ae, 1, day1));
+foreach ([dm, vs, aes] as $ds) {
+    List<Text> issues = check_dataset(ds);
+    echo "{ds.name}: {ds.count()} record(s), " + (issues.is_empty() ? "conforms" : issues.join("; "));
+    write_text("out/" + ds.name.lower() + ".json", dataset_json(ds, STUDY, "2026-03-14T09:30:00"));
+}
+write_text("out/odm.xml", odm_clinical_data("S." + STUDY, [vitals], [entry], "2026-03-14T09:30:00"));
+echo "wrote out/dm.json, out/vs.json, out/ae.json and out/odm.xml";

@@ -1,0 +1,62 @@
+import "trials.pulse";
+
+Study malaria() {
+    return Study(id: "MAL-301", title: "Artesunate dosing in children", phase: "Phase 3", sponsor: "University",
+                 arms: ["A", "B"], ratio: [1, 1], target: 200);
+}
+
+test "study and subjects" {
+    assert malaria().describe() == "MAL-301 (Phase 3): Artesunate dosing in children; arms A / B, target 200";
+    assert subject_id("GH01", 7) == "GH01-0007";
+    List<Subject> s = [
+        Subject(id: "GH01-0001", site: "GH01", arm: "A", consented: date("2026-01-05"), enrolled: date("2026-01-06"), age: 4, sex: "F"),
+        Subject(id: "GH01-0002", site: "GH01", arm: "B", consented: date("2026-01-07"), enrolled: date("2026-01-08"), age: 6, sex: "M",
+                status: "withdrawn")];
+    assert active_subjects(s).length == 1;
+    assert count_in_arm(s, "B") == 1;
+}
+
+test "eligibility" {
+    List<Criterion> c = [
+        Criterion(code: "I1", text: "aged 6 months to 10 years", inclusion: true),
+        Criterion(code: "I2", text: "parasite count confirmed", inclusion: true),
+        Criterion(code: "E1", text: "severe malaria", inclusion: false)];
+    assert eligible(c, [true, true, false]);
+    assert failed_criteria(c, [true, false, true]) == ["I2: parasite count confirmed", "E1: severe malaria"];
+    assert throws "Thrown" { eligible(c, [true]); }
+}
+
+test "randomisation" {
+    Study st = malaria();
+    List<Text> a = randomisation_list(st, 5, 42);
+    List<Text> b = randomisation_list(st, 5, 42);
+    assert a == b;
+    assert a.length == 10;
+    assert a.count(x -> x == "A") == 5;
+    // every block of 2 holds one of each arm
+    for (int i = 0; i < 10; i = i + 2) { assert a[i] != a[i + 1]; }
+    assert block_size(Study(id: "X", title: "x", phase: "2", sponsor: "s", arms: ["A", "P"], ratio: [2, 1], target: 30)) == 3;
+}
+
+test "visits" {
+    Date start = date("2026-03-01");
+    Visit d7 = Visit(name: "Day 7", day: 7, early: 1, late: 2);
+    assert visit_date(start, d7) == date("2026-03-07");
+    assert visit_window(start, d7) == "2026-03-07 (2026-03-06 to 2026-03-09)";
+    assert visit_timing(start, d7, date("2026-03-09")) == "on time";
+    assert visit_timing(start, d7, date("2026-03-10")) == "late";
+    List<Visit> plan = [Visit(name: "Day 1", day: 1, early: 0, late: 0), d7,
+                        Visit(name: "Day 28", day: 28, early: 3, late: 3)];
+    assert missed_visits(start, plan, ["Day 1"], date("2026-03-12")) == ["Day 7"];
+    assert next_visit(plan, ["Day 1", "Day 7"]) == "Day 28";
+    assert next_visit(plan, ["Day 1", "Day 7", "Day 28"]) == "";
+}
+
+test "progress and deviations" {
+    assert enrolment_progress(50, 200) == 25 percent;
+    assert months_to_target(50, 200, 10) == 15;
+    List<Deviation> d = [
+        Deviation(subject: "GH01-0001", noted: date("2026-03-10"), category: "visit window", description: "Day 7 visit 1 day late", important: false),
+        Deviation(subject: "GH01-0002", noted: date("2026-03-11"), category: "eligibility", description: "enrolled with severe malaria", important: true)];
+    assert important_deviations(d).length == 1;
+}

@@ -1,0 +1,91 @@
+import "cdisc.pulse";
+
+Subject ama() {
+    return Subject(id: "GH01-0001", site: "GH01", arm: "A", consented: date("2026-03-01"), enrolled: date("2026-03-02"),
+                   age: 7, sex: "F");
+}
+
+test "terminology and identifiers" {
+    assert codelist("SEX").contains("F");
+    assert vs_test_name("SYSBP") == "Systolic Blood Pressure";
+    assert vs_standard_unit("TEMP") == "C";
+    assert lb_test_name("HGB") == "Hemoglobin";
+    assert lb_loinc("GLUC") == "2345-7";
+    assert lb_loinc("NEUT") == "";
+    assert usubjid("MAL301", "GH01-0001") == "MAL301-GH01-0001";
+    assert study_day(date("2026-03-02"), date("2026-03-02")) == 1;
+    assert study_day(date("2026-03-02"), date("2026-03-08")) == 7;
+    assert study_day(date("2026-03-02"), date("2026-03-01")) == -1;
+    assert severity_from_grade(3) == "SEVERE";
+    assert nrind("HH") == "HIGH";
+    assert throws "Thrown" { codelist("NOPE"); }
+}
+
+test "SDTM domains" {
+    Dataset dm = dm_dataset();
+    dm.add(dm_row("MAL301", ama(), "Artesunate 2.4 mg/kg", "GHA"));
+    assert dm.rows[0]["USUBJID"] == "MAL301-GH01-0001";
+    assert check_dataset(dm).is_empty();
+
+    Dataset ae = ae_dataset();
+    AdverseEvent e = AdverseEvent(subject: "GH01-0001", term: "Vomiting", start: date("2026-03-04"), grade: 2,
+                                  causality: "possible", outcome: "recovered/resolved", end: "2026-03-05");
+    ae.add(ae_row("MAL301", e, 1, date("2026-03-02")));
+    assert ae.rows[0]["AESEV"] == "MODERATE";
+    assert ae.rows[0]["AESTDY"] == "3";
+    assert ae.rows[0]["AEREL"] == "RELATED";
+    assert check_dataset(ae).is_empty();
+
+    Dataset vs = vs_dataset();
+    vs.add(vs_row("MAL301", "GH01-0001", 1, "TEMP", 38.4, "DAY 3", date("2026-03-04"), date("2026-03-02")));
+    assert vs.rows[0]["VSTEST"] == "Temperature";
+    Dataset lb = lb_dataset();
+    lb.add(lb_row("MAL301", "GH01-0001", 1, "HGB", 9.1, "g/dL", "L", "DAY 3", date("2026-03-04"), date("2026-03-02")));
+    assert lb.rows[0]["LBLOINC"] == "718-7";
+    assert lb.rows[0]["LBNRIND"] == "LOW";
+    Dataset cm = cm_dataset();
+    cm.add(cm_row("MAL301", "GH01-0001", 1, "paracetamol", 250 mg, "oral", date("2026-03-04"), ""));
+    assert cm.rows[0]["CMROUTE"] == "ORAL";
+    assert check_dataset(vs).is_empty() && check_dataset(lb).is_empty() && check_dataset(cm).is_empty();
+}
+
+test "ADaM ADSL" {
+    Map<Text, Text> dm = dm_row("MAL301", ama(), "Artesunate 2.4 mg/kg", "GHA");
+    Map<Text, Text> a = adsl_row(dm, "Artesunate 2.4 mg/kg", "2026-03-02", "2026-03-04", 5);
+    assert a["AGEGR1"] == ">=5";
+    assert a["SAFFL"] == "Y";
+    Dataset adsl = adsl_dataset();
+    adsl.add(a);
+    assert check_dataset(adsl).is_empty();
+}
+
+test "conformance checks" {
+    Dataset dm = dm_dataset();
+    Map<Text, Text> row = dm_row("MAL301", ama(), "Arm A", "GHA");
+    row["SEX"] = "female";
+    row["RFSTDTC"] = "02/03/2026";
+    row["AGE"] = "seven";
+    row["COLOUR"] = "blue";
+    dm.add(row);
+    List<Text> issues = check_dataset(dm);
+    assert issues.length == 4;
+    assert issues.contains("DM row 1: SEX \"female\" is not in codelist SEX");
+    Dataset ae = ae_dataset();
+    AdverseEvent e = AdverseEvent(subject: "GH01-0001", term: "Rash", start: date("2026-03-04"), grade: 1);
+    ae.add(ae_row("MAL301", e, 1, date("2026-03-02")));
+    ae.add(ae_row("MAL301", e, 1, date("2026-03-02")));
+    assert check_dataset(ae) == ["AE row 2: AESEQ repeats for MAL301-GH01-0001"];
+}
+
+test "export" {
+    Dataset dm = dm_dataset();
+    dm.add(dm_row("MAL301", ama(), "Artesunate, 2.4 mg/kg", "GHA"));
+    Text j = dataset_json(dm, "MAL301", "2026-03-14T09:30:00");
+    assert j.contains("\"datasetJSONVersion\": \"1.1.0\"");
+    assert j.contains("\"records\": 1");
+    assert j.contains("\"AGE\"");
+    assert j.contains(", 7, ");
+    Text csv = dataset_csv(dm);
+    assert csv.starts_with("STUDYID,DOMAIN,USUBJID,");
+    assert csv.contains("\"Artesunate, 2.4 mg/kg\"");
+}

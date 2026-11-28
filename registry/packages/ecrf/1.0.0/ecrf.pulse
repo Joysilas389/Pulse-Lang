@@ -1,0 +1,241 @@
+/// Electronic case report forms, in the way OpenClinica and similar systems work:
+/// forms made of items, edit checks that raise queries, the query life cycle, record status
+/// (data entry, complete, source-verified, locked), double data entry, and export as
+/// CDISC ODM 1.3.2 XML (study metadata and clinical data).
+/// Visits and randomisation are in trials, adverse events in safety, SDTM datasets in cdisc.
+
+/// One question on a form. kind: "text", "integer", "float", "date" (YYYY-MM-DD), "choice" or "yesno".
+class Item {
+    oid: Text;
+    question: Text;
+    kind: Text;
+    required: bool = true;
+    low: Number = 0;
+    high: Number = 0;
+    choices: List<Text> = [];
+    unit: Text = "";
+
+    action has_range() -> bool { return self.low != 0 || self.high != 0; }
+}
+
+/// A form (CRF): a named group of items.
+class Form {
+    oid: Text;
+    name: Text;
+    items: List<Item>;
+}
+
+/// A data query on one item.
+class Query {
+    item: Text;
+    message: Text;
+    status: Text = "open";
+    response: Text = "";
+
+    action describe() -> Text { return "[{self.status}] {self.item}: {self.message}"; }
+}
+
+/// The data entered on one form for one subject at one visit.
+class CrfRecord {
+    form: Text;
+    subject: Text;
+    event: Text;
+    values: Map<Text, Text>;
+    status: Text = "data entry";
+    queries: List<Query> = [];
+
+    action open_queries() -> int { return self.queries.count(q -> q.status != "closed"); }
+}
+
+// ---- edit checks -------------------------------------------------------------------
+
+/// True when a text is a date written YYYY-MM-DD.
+function bool is_iso_date(Text value) {
+    return value.matches("[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])");
+}
+
+/// The queries one item raises for a value ("" means not entered).
+function List<Query> check_item(Item item, Text value) {
+    List<Query> out = [];
+    Text v = value.trim();
+    if (v.is_empty()) {
+        if (item.required) { out.append(Query(item: item.oid, message: "required: \"{item.question}\" is empty")); }
+        return out;
+    }
+    switch (item.kind) {
+        case "integer" -> {
+            if (!v.matches("-?[0-9]+")) { out.append(Query(item: item.oid, message: "\"{v}\" is not a whole number")); }
+        }
+        case "float" -> {
+            if (!is_number(v)) { out.append(Query(item: item.oid, message: "\"{v}\" is not a number")); }
+        }
+        case "date" -> {
+            if (!is_iso_date(v)) { out.append(Query(item: item.oid, message: "\"{v}\" is not a date written YYYY-MM-DD")); }
+        }
+        case "choice" -> {
+            if (!item.choices.contains(v)) {
+                out.append(Query(item: item.oid, message: "\"{v}\" is not one of " + item.choices.join(", ")));
+            }
+        }
+        case "yesno" -> {
+            if (v != "Y" && v != "N") { out.append(Query(item: item.oid, message: "answer Y or N, not \"{v}\"")); }
+        }
+        default -> {}
+    }
+    if ((item.kind == "integer" || item.kind == "float") && out.is_empty() && item.has_range()) {
+        Number n = number(v);
+        if (n < item.low || n > item.high) {
+            out.append(Query(item: item.oid,
+                             message: "{v} {item.unit} is outside the expected range {item.low}-{item.high}: please confirm"));
+        }
+    }
+    return out;
+}
+
+/// Run every item's checks on the values entered for a form.
+function List<Query> check_form(Form form, Map<Text, Text> values) {
+    List<Query> out = [];
+    for (Item item : form.items) {
+        for (Query q : check_item(item, values.get(item.oid, ""))) { out.append(q); }
+    }
+    for (Text key : values.keys()) {
+        if (!form.items.any(i -> i.oid == key)) {
+            out.append(Query(item: key, message: "not an item of form {form.oid}"));
+        }
+    }
+    return out;
+}
+
+/// Percentage of the form's required items that have a value.
+function percent completeness(Form form, Map<Text, Text> values) {
+    List<Item> required = form.items.filter(i -> i.required);
+    if (required.is_empty()) { return 100 percent; }
+    int filled = required.count(i -> !values.get(i.oid, "").trim().is_empty());
+    return filled / required.length * 100 percent;
+}
+
+// ---- records and queries -----------------------------------------------------------
+
+/// Enter data for a form: checks run straight away and their queries are attached.
+function CrfRecord enter(Form form, Text subject, Text event, Map<Text, Text> values) {
+    return CrfRecord(form: form.oid, subject: subject, event: event, values: values,
+                     queries: check_form(form, values));
+}
+
+/// The site answers a query.
+function void answer_query(Query q, Text response) {
+    if (q.status == "closed") { throw "query on {q.item} is already closed"; }
+    q.response = response;
+    q.status = "answered";
+}
+
+/// The monitor or data manager closes a query.
+function void close_query(Query q) {
+    q.status = "closed";
+}
+
+/// Move a record on: "data entry" -> "complete" -> "verified" (source data verification) -> "locked".
+/// A record with open queries can't be completed, verified or locked, and a locked record never changes.
+function void advance(CrfRecord r, Text to) {
+    List<Text> order = ["data entry", "complete", "verified", "locked"];
+    int now = order.index_of(r.status);
+    int next = order.index_of(to);
+    if (next < 0) { throw "unknown status: " + to; }
+    if (r.status == "locked") { throw "record is locked"; }
+    if (next != now + 1) { throw "a record goes from {r.status} to " + order[now + 1] + ", not to {to}"; }
+    if (r.open_queries() > 0) { throw "{r.open_queries()} query(s) still open"; }
+    r.status = to;
+}
+
+/// Double data entry: the items where two independent entries differ.
+function List<Text> entry_differences(Form form, Map<Text, Text> first, Map<Text, Text> second) {
+    List<Text> out = [];
+    for (Item item : form.items) {
+        Text a = first.get(item.oid, "").trim();
+        Text b = second.get(item.oid, "").trim();
+        if (a != b) { out.append("{item.oid}: \"{a}\" vs \"{b}\""); }
+    }
+    return out;
+}
+
+// ---- CDISC ODM 1.3.2 ----------------------------------------------------------------
+
+/// Text made safe to put in XML.
+function Text xml_escape(Text s) {
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;");
+}
+
+/// The ODM data type of an item.
+function Text odm_type(Item item) {
+    switch (item.kind) {
+        case "integer" -> return "integer";
+        case "float" -> return "float";
+        case "date" -> return "date";
+        default -> return "text";
+    }
+}
+
+/// The opening ODM element. created: an ISO 8601 date-time such as "2026-03-14T09:30:00".
+function Text odm_open(Text file_oid, Text created, Text file_type) {
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+           "<ODM xmlns=\"http://www.cdisc.org/ns/odm/v1.3\" ODMVersion=\"1.3.2\" FileType=\"{file_type}\" " +
+           "FileOID=\"{xml_escape(file_oid)}\" CreationDateTime=\"{created}\">\n";
+}
+
+/// ODM study metadata for forms: GlobalVariables, a MetaDataVersion with FormDef,
+/// ItemGroupDef, ItemDef and CodeList elements.
+function Text odm_metadata(Text study_oid, Text study_name, List<Form> forms, Text created) {
+    Text x = odm_open("META." + study_oid, created, "Snapshot");
+    x = x + "  <Study OID=\"{xml_escape(study_oid)}\">\n    <GlobalVariables>\n" +
+        "      <StudyName>{xml_escape(study_name)}</StudyName>\n      <StudyDescription>{xml_escape(study_name)}</StudyDescription>\n" +
+        "      <ProtocolName>{xml_escape(study_oid)}</ProtocolName>\n    </GlobalVariables>\n" +
+        "    <MetaDataVersion OID=\"MDV.1\" Name=\"Version 1\">\n";
+    for (Form f : forms) {
+        x = x + "      <FormDef OID=\"{f.oid}\" Name=\"{xml_escape(f.name)}\" Repeating=\"No\">\n" +
+            "        <ItemGroupRef ItemGroupOID=\"IG.{f.oid}\" Mandatory=\"Yes\"/>\n      </FormDef>\n" +
+            "      <ItemGroupDef OID=\"IG.{f.oid}\" Name=\"{xml_escape(f.name)}\" Repeating=\"No\">\n";
+        for (Item i : f.items) {
+            Text mandatory = i.required ? "Yes" : "No";
+            x = x + "        <ItemRef ItemOID=\"{i.oid}\" Mandatory=\"{mandatory}\"/>\n";
+        }
+        x = x + "      </ItemGroupDef>\n";
+        for (Item i : f.items) {
+            x = x + "      <ItemDef OID=\"{i.oid}\" Name=\"{i.oid}\" DataType=\"{odm_type(i)}\">\n" +
+                "        <Question><TranslatedText>{xml_escape(i.question)}</TranslatedText></Question>\n";
+            if (i.kind == "choice" || i.kind == "yesno") {
+                x = x + "        <CodeListRef CodeListOID=\"CL.{i.oid}\"/>\n";
+            }
+            x = x + "      </ItemDef>\n";
+            if (i.kind == "choice" || i.kind == "yesno") {
+                List<Text> values = i.kind == "yesno" ? ["Y", "N"] : i.choices;
+                x = x + "      <CodeList OID=\"CL.{i.oid}\" Name=\"{i.oid}\" DataType=\"text\">\n";
+                for (Text v : values) {
+                    x = x + "        <CodeListItem CodedValue=\"{xml_escape(v)}\"><Decode><TranslatedText>{xml_escape(v)}</TranslatedText></Decode></CodeListItem>\n";
+                }
+                x = x + "      </CodeList>\n";
+            }
+        }
+    }
+    return x + "    </MetaDataVersion>\n  </Study>\n</ODM>\n";
+}
+
+/// ODM clinical data for records (items with no value are left out).
+function Text odm_clinical_data(Text study_oid, List<Form> forms, List<CrfRecord> records, Text created) {
+    Text x = odm_open("DATA." + study_oid, created, "Transactional");
+    x = x + "  <ClinicalData StudyOID=\"{xml_escape(study_oid)}\" MetaDataVersionOID=\"MDV.1\">\n";
+    for (CrfRecord r : records) {
+        List<Form> match = forms.filter(f -> f.oid == r.form);
+        if (match.is_empty()) { throw "no form {r.form} for a record of {r.subject}"; }
+        x = x + "    <SubjectData SubjectKey=\"{xml_escape(r.subject)}\">\n" +
+            "      <StudyEventData StudyEventOID=\"{xml_escape(r.event)}\">\n" +
+            "        <FormData FormOID=\"{r.form}\">\n          <ItemGroupData ItemGroupOID=\"IG.{r.form}\">\n";
+        for (Item i : match[0].items) {
+            Text v = r.values.get(i.oid, "").trim();
+            if (!v.is_empty()) {
+                x = x + "            <ItemData ItemOID=\"{i.oid}\" Value=\"{xml_escape(v)}\"/>\n";
+            }
+        }
+        x = x + "          </ItemGroupData>\n        </FormData>\n      </StudyEventData>\n    </SubjectData>\n";
+    }
+    return x + "  </ClinicalData>\n</ODM>\n";
+}
