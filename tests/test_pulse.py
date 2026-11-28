@@ -1524,7 +1524,7 @@ class EverydayTools(unittest.TestCase):
     def test_full_sample(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
-            out = run(STDLIB.replace("{DIR}", d))
+            out = run(STDLIB.replace("{DIR}", d.replace("\\", "/")))   # a Windows path inside a Pulse string
         joined = "\n".join(out).splitlines()
         self.assertEqual(joined, STDLIB_OUT)
 

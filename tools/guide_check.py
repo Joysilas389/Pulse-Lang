@@ -1,7 +1,10 @@
-"""Run every Pulse example in docs/guide and compare it with the output written below it.
+"""Run every Pulse example in the documentation and compare it with the output written below it.
+
+Checked folders: docs/guide (tutorials), docs/get-started, docs/reference (language) and
+docs/api (built-in functions).
 
     python tools/guide_check.py            check every chapter (exit 1 on any difference)
-    python tools/guide_check.py 03         check chapters whose file name contains "03"
+    python tools/guide_check.py 03         check pages whose folder/name contains "03" (e.g. api/text)
     python tools/guide_check.py --show 03  print what each example really prints
     python tools/guide_check.py --fix 03   rewrite the ```output blocks with the real output
 
@@ -44,6 +47,7 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUIDE = os.path.join(ROOT, "docs", "guide")
+DOC_DIRS = [os.path.join(ROOT, "docs", d) for d in ("get-started", "guide", "reference", "api")]
 
 FENCE = re.compile(r"^```([\w-]*)\s*$")
 DIRECTIVE = re.compile(r"^<!--\s*(run|args|answers|input|file):\s*(.*?)\s*-->\s*$")
@@ -107,7 +111,7 @@ def check_file(path, mode):
         text = fh.read()
     lines = text.split("\n")
     problems, edits, count = [], [], 0
-    name = os.path.basename(path)
+    name = os.path.relpath(path, os.path.join(ROOT, "docs")).replace(os.sep, "/")
     with tempfile.TemporaryDirectory() as folder:
         last = None   # (output so far, line of the pulse block)
         for kind, start, end, body, opts in blocks(text):
@@ -144,8 +148,14 @@ def check_file(path, mode):
 
 
 def chapters(filter_=None):
-    names = sorted(n for n in os.listdir(GUIDE) if n.endswith(".md"))
-    return [os.path.join(GUIDE, n) for n in names if not filter_ or filter_ in n]
+    out = []
+    for folder in DOC_DIRS:
+        if not os.path.isdir(folder):
+            continue
+        names = sorted(n for n in os.listdir(folder) if n.endswith(".md"))
+        out += [os.path.join(folder, n) for n in names
+                if not filter_ or filter_ in os.path.basename(folder) + "/" + n]
+    return out
 
 
 def main(argv):

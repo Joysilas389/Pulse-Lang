@@ -162,6 +162,32 @@ audit_log();
         self.assertIsNone(err)
         self.assertIn("ADMINISTERED 240 mg (signed off by Nurse Akua (Clinician))", out)
 
+    def test_fhir_without_consult_uses_the_host(self):
+        # load_fhir / export_fhir alone must switch on the host bridge (2.2.1 fix)
+        bundle = {"resourceType": "Bundle", "type": "collection", "entry": [
+            {"resource": {"resourceType": "Patient", "id": "p1", "name": [{"given": ["Abena"], "family": "Owusu"}]}},
+            {"resource": {"resourceType": "Observation", "id": "o1", "status": "final",
+                          "code": {"coding": [{"system": "http://loinc.org", "code": "29463-7"}]},
+                          "subject": {"reference": "Patient/p1"}, "effectiveDateTime": "2026-11-27T09:00:00Z",
+                          "valueQuantity": {"value": 16, "unit": "kg", "code": "kg"}}}]}
+        src = """class Child {
+    confidential String name  fhir "Patient.name";
+    kg weight                 fhir "29463-7";
+}
+List<Child> ward = load_fhir(Child, from: "ward.json");
+echo ward[0].weight;
+export_fhir(to: "given.json");
+echo file_exists("given.json");
+"""
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "ward.json"), "w", encoding="utf-8") as fh:
+                json.dump(bundle, fh)
+            with open(os.path.join(d, "t.pulse"), "w", encoding="utf-8") as fh:
+                fh.write(src)
+            out, err = self.same(src, folder=d)
+        self.assertIsNone(err)
+        self.assertEqual(out[0], "16 kg")
+
     def test_records_persist_between_rust_runs(self):
         src = '''class Child { confidential String name; int age; }
 records("ward.db");

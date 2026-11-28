@@ -246,7 +246,8 @@ class Host:
             passphrase = os.environ.get("PULSE_DB_KEY")
             if not passphrase:
                 raise PulseError("DataError", "encrypted records need a passphrase in PULSE_DB_KEY", hint=
-                                 "in Termux: export PULSE_DB_KEY='a long phrase only you know' (never put it in the code)")
+                                 "set it in this terminal, never in the code: export PULSE_DB_KEY='a long phrase only you know' "
+                                 "(Windows CMD: set PULSE_DB_KEY=..., PowerShell: $env:PULSE_DB_KEY=\"...\")")
         try:
             self.it.store = open_store(full, passphrase)
         except StoreError as err:

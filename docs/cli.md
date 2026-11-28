@@ -1,0 +1,327 @@
+# Command-line reference
+
+```
+pulse <command> [options] [arguments]
+```
+
+If your system has no `pulse` command, run `python -m pulse` (Windows: `py -m pulse`) with
+the same arguments. `pulse --help` lists the commands, and `pulse <command> --help` shows a
+command's options.
+
+| Command | Purpose |
+| :--- | :--- |
+| [`run`](#pulse-run) | Verify a program, then run it |
+| [`check`](#pulse-check) | Verify a program without running it |
+| [`test`](#pulse-test) | Run a program's `test` blocks |
+| [`repl`](#pulse-repl) | Try Pulse one line at a time |
+| [`fmt`](#pulse-fmt) | Tidy the layout of `.pulse` files |
+| [`doc`](#pulse-doc) | Write a clinical safety summary in Markdown |
+| [`audit`](#pulse-audit) | Write a compliance report |
+| [`explain`](#pulse-explain) | Explain an error kind |
+| [`app`](#pulse-app) | Run a program as a web page |
+| [`serve`](#pulse-serve) | Offer `api function`s as a JSON web service |
+| [`call`](#pulse-call) | Run one `api function` from the command line |
+| [`new`](#pulse-new) | Create a project folder with a starter program |
+| [`init`](#pulse-init) | Make the current folder a Pulse project |
+| [`install`](#pulse-install) | Install libraries |
+| [`remove`](#pulse-remove) | Remove libraries |
+| [`libs`](#pulse-libs) | List installed and available libraries |
+| [`argon`](#pulse-argon) | Open the Argon IDE in your browser |
+| [`version`](#pulse-version) | Print the Pulse version |
+
+## Exit codes
+
+Every command uses the same exit codes, so scripts and CI can rely on them:
+
+| Code | Meaning |
+| :--- | :--- |
+| `0` | Success |
+| `1` | The program did not verify (compile errors), a file was missing, or the options were wrong. Nothing was run. |
+| `2` | The program stopped while running: a runtime error or a safety stop (for example `PhysiologicalLimit` or `SafetyCage`). For `test`: at least one test failed. |
+
+## Environment variables
+
+| Variable | Used by | Meaning |
+| :--- | :--- | :--- |
+| `ANTHROPIC_API_KEY` | `consult()` | Your Anthropic API key. Set it in the terminal, never in code. |
+| `PULSE_MODEL` | `consult()` | The Claude model (default `claude-opus-5-5`) |
+| `PULSE_EFFORT` | `consult()` | `low`, `medium` (default) or `high` |
+| `PULSE_DB_KEY` | `records(..., encrypted: true)` | The passphrase that encrypts saved records |
+| `PULSE_DB_PASSWORD` | `records("postgres://...")` | The PostgreSQL password |
+| `PULSE_DB_CA` | `records("postgres://...")` | A CA certificate file for the database's TLS |
+| `PULSE_PSEUDONYM_KEY` | `pseudonymize()` | The secret key behind pseudonyms. Set your own in production. |
+| `PULSE_ENGINE` | `run`, `test` | The path of the Rust engine, if it is not in `engine/target/release` |
+| `PULSE_REGISTRY` | `install`, `libs` | A library registry folder or URL to use first |
+| `NO_COLOR` | all | Turn off coloured output |
+
+---
+
+## pulse run
+
+Verify a program, then run it.
+
+```
+pulse run [--engine auto|python|rust] [--mock ANSWERS.json]
+          [--user NAME] [--role ROLE] [--department NAME] FILE
+```
+
+| Option | Meaning |
+| :--- | :--- |
+| `FILE` | The `.pulse` file to run |
+| `--engine auto` | Default. The Rust engine if it is built, otherwise the Python engine. |
+| `--engine python` | Always use the Python engine |
+| `--engine rust` | Use the Rust engine, and say so if Python has to run the program instead |
+| `--mock ANSWERS.json` | Answer `consult()` calls from a JSON file instead of a real AI model |
+| `--user NAME` | Who is running the program. Used by `signoff(p)`, `confirm()`, departments and the audit log. |
+| `--role ROLE` | That person's role, for example `Nurse` or `Doctor` |
+| `--department NAME` | That person's department, for example `Emergency` |
+
+The program is verified first. If verification fails, the errors are printed and nothing
+runs (exit code 1). Runtime errors are printed with the line that caused them (exit code 2).
+
+```sh
+pulse run examples/01_dosing.pulse
+pulse run --user "Akua Mensah" --role Nurse ward.pulse
+pulse run --mock answers.json agent.pulse
+```
+
+### Mock answer files
+
+A mock file is a JSON list with one answer per `consult()` call, in order:
+
+```json
+[
+  {"value": 240, "unit": "mg", "reason": "15 mg/kg for a 16 kg child"},
+  {"value": "dengue", "reason": "fever, rash and low platelets"}
+]
+```
+
+## pulse check
+
+Verify a program without running it: units, patient-data flow, the safety cage, types and
+every other compile-time rule.
+
+```
+pulse check FILE
+```
+
+```sh
+pulse check examples/02_privacy.pulse
+```
+
+Prints `FILE: verified OK (units, PHI flow, safety cage)` and exits with 0, or prints the
+errors and exits with 1.
+
+## pulse test
+
+Run every `test "name" { ... }` block in a file. See [Testing](guide/19-testing.md).
+
+```
+pulse test [--engine auto|python|rust] [--mock ANSWERS.json] FILE
+```
+
+Prints `PASS` or `FAIL` for each test. Exits with 0 when all pass and 2 when any fails.
+
+## pulse repl
+
+Try Pulse one line at a time, with every check. Each line is verified together with the
+lines before it, so errors are exactly those `pulse run` would give.
+
+```
+pulse repl
+```
+
+| Command | Does |
+| :--- | :--- |
+| `:help` | List the commands |
+| `:show` | Show the lines kept so far |
+| `:reset` | Start again with an empty program |
+| `:quit` | Leave (or press Ctrl+D; Windows: Ctrl+Z then Enter) |
+
+## pulse fmt
+
+Tidy the layout of `.pulse` files: indentation, spacing and blank lines. It never changes
+what a program means. If tidying would change any token, the file is left as it is.
+
+```
+pulse fmt [--check] [--stdout] FILE [FILE ...]
+```
+
+| Option | Meaning |
+| :--- | :--- |
+| `--check` | Only list the files that would change; exit with 1 if any would |
+| `--stdout` | Print the tidied code instead of writing the file |
+
+## pulse doc
+
+Write a clinical safety summary of a program in Markdown: its agents, their constraints and
+sign-off roles, confidential fields, limits and doc comments.
+
+```
+pulse doc [-o FILE.md] FILE
+```
+
+| Option | Meaning |
+| :--- | :--- |
+| `-o`, `--out FILE.md` | Where to write it. The default is `<file>_safety.md`; `-` prints it to the screen. |
+
+## pulse audit
+
+Write a compliance report: confidential fields, every `declassify()` release with its
+reason, agents and their safeguards, and the checksums of installed libraries.
+
+```
+pulse audit [-o FILE.md] FILE
+```
+
+Without `-o`, the report is printed to the screen.
+
+## pulse explain
+
+Explain what an error kind means, with an example and how to fix it.
+
+```
+pulse explain [KIND]
+```
+
+Without a kind, it lists them all. Every error kind is described in the
+[error reference](guide/23-error-reference.md).
+
+```sh
+pulse explain PHILeak
+```
+
+## pulse app
+
+Run a program as a web page, so `form()`, `choose()`, `pick()` and `confirm()` show up as
+forms on a phone or computer. See [Asking people](guide/16-asking-people.md).
+
+```
+pulse app [--port PORT] [--host HOST] [--staff STAFF.csv] [--mock ANSWERS.json] FILE
+```
+
+| Option | Meaning |
+| :--- | :--- |
+| `--port PORT` | The port (default `8000`): open `http://127.0.0.1:8000` |
+| `--host HOST` | The address to listen on. The default is this device only. Use `0.0.0.0` to allow other devices on the network. |
+| `--staff STAFF.csv` | Require sign-in. The CSV has the columns `name`, `role` and `pin` (or `pin_sha256`). |
+| `--mock ANSWERS.json` | Answer `consult()` from a file |
+
+## pulse serve
+
+Offer a program's `api function`s as a JSON web service, so programs in PHP, Java,
+JavaScript or anything else can call them. See [The web](guide/21-web.md).
+
+```
+pulse serve [--port PORT] [--host HOST] [--staff STAFF.csv] [--mock ANSWERS.json] FILE
+```
+
+| Option | Meaning |
+| :--- | :--- |
+| `--port PORT` | The port (default `8080`) |
+| `--host HOST` | The address to listen on (default: this device only) |
+| `--staff STAFF.csv` | Staff who may sign in. Required when any function is limited to roles (`api function f() for "Doctor"`). |
+| `--mock ANSWERS.json` | Answer `consult()` from a file |
+
+| Request | Reply |
+| :--- | :--- |
+| `GET /api` | The list of api functions, their parameters, return types and roles |
+| `POST /api/<name>` with a JSON object of arguments | `{"ok": true, "result": ...}` or `{"ok": false, "error": KIND, "message": ...}` |
+
+## pulse call
+
+Run one `api function` with JSON arguments and print the JSON reply. Useful from scripts,
+PHP's `shell_exec` or Java's `ProcessBuilder`.
+
+```
+pulse call [--staff STAFF.csv] [--user NAME] [--pin PIN] [--mock ANSWERS.json] FILE FUNCTION [JSON]
+```
+
+| Argument | Meaning |
+| :--- | :--- |
+| `FUNCTION` | The api function's name |
+| `JSON` | The arguments as a JSON object, or `-` to read them from standard input. Quantities are text such as `"16 kg"`. |
+| `--staff`, `--user`, `--pin` | Sign in, for functions limited to roles |
+
+```sh
+pulse call dosing.pulse max_daily '{"weight": "16 kg"}'
+```
+
+On Windows Command Prompt, quote JSON with double quotes and escape the inner ones:
+`pulse call dosing.pulse max_daily "{\"weight\": \"16 kg\"}"`.
+
+Exits with 0 when the reply is OK and 2 otherwise.
+
+## pulse new
+
+Create a project folder with a `pulse.json` manifest and a starter `main.pulse`.
+
+```
+pulse new NAME
+```
+
+```sh
+pulse new fever_clinic
+pulse run fever_clinic/main.pulse
+```
+
+## pulse init
+
+Make the current folder a Pulse project by creating `pulse.json`.
+
+```
+pulse init
+```
+
+## pulse install
+
+Install libraries into `pulse_modules/` and record them in `pulse.json`. Every file is
+checked against the registry's SHA-256 checksum, and every library is compiled and checked
+before it is installed. See [Libraries](LIBRARIES.md).
+
+```
+pulse install [NAME | NAME@VERSION | FOLDER ...]
+```
+
+| Form | Installs |
+| :--- | :--- |
+| `pulse install` | Everything listed in `pulse.json` |
+| `pulse install renal` | The latest version of `renal`, and the libraries it needs |
+| `pulse install renal@1.0.0` | That exact version |
+| `pulse install ./my_library` | A library from a folder |
+
+## pulse remove
+
+Remove installed libraries.
+
+```
+pulse remove NAME [NAME ...]
+```
+
+## pulse libs
+
+List the installed libraries and those available in the registry.
+
+```
+pulse libs
+```
+
+## pulse argon
+
+Open the Argon IDE in your browser: a file tree, an editor that checks as you type, a live
+simulator, a terminal and the guide. See [Argon](ARGON.md). The `argon` command does the
+same.
+
+```
+pulse argon [--port PORT] [--no-browser] [FOLDER]
+```
+
+| Option | Meaning |
+| :--- | :--- |
+| `FOLDER` | The project folder to open (default: the current folder) |
+| `--port PORT` | The port (default `7700`) |
+| `--no-browser` | Don't try to open a browser; open the printed address yourself |
+
+## pulse version
+
+Print the Pulse version, for example `pulse 2.2.1`. `pulse --version` does the same.

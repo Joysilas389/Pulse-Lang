@@ -1,0 +1,161 @@
+# Changelog
+
+What changed in each version of Pulse, newest first. The detailed rules each version added are
+in the [language specification](SPEC.md) (sections 9a to 9t).
+
+## v2.2.1
+
+- **Documentation.** A new documentation set modelled on large language projects: an install.
+  guide for Windows, macOS, Linux and Android, a quickstart, a language reference, a built-in
+  function reference (signature, parameters, returns, errors and a tested example for every
+  built-in), a command-line reference and this changelog. Every example in the documentation is
+  run by `tools/guide_check.py`.
+- **README** Rewritten with installation steps for each operating system.
+- **Windows.** Library checksums no longer break on Windows line endings (`.gitattributes`),.
+  imports work across drives, and the test suite passes on Windows in CI.
+- **Fix:** a program that used `load_fhir` or `export_fhir` without `consult()` stopped with
+  `fhir_load without the host bridge` on the Rust engine. It now runs.
+- **Fix:** `consult()` without an API key now says how to set one, or how to test offline with
+  `--mock`.
+
+## v2.2
+
+- **Everything on Rust.** Agents and the safety cage, the audit log, events, departments and text tools run on the Rust engine; the AI model, forms, records and web requests are reached through a small bridge to Python; all 188 sample programs give the same output on both engines (`docs/ENGINE.md`).
+
+## v2.1
+
+- **Tools.** The Rust engine runs by default once built; `pulse fmt` tidies code without changing its meaning; `pulse repl` tries Pulse line by line with every safety check; Argon shows the type, units and patient-data status of the word at the cursor.
+
+## v2.0
+
+- **Rust engine.** `pulse run --engine rust` runs checked programs on a bytecode virtual machine written in Rust, about 37 times faster on loops and recursion; the same output and errors as the Python engine, which still checks every program first and runs anything the Rust engine can't yet (`docs/ENGINE.md`).
+
+## v1.15
+
+- **Data and exchange libraries.** `stats` (intervals, t, chi-square, Fisher, Kaplan-Meier), `epi` (risk and odds ratios, diagnostic accuracy, rates, epidemiological weeks), `hl7` (v2 messages, OBX, ACK), `fhir` (R4 resources and checked Bundles), `omop` (CDM CSV rows), `openehr` (FLAT compositions), `dicom` (header de-identification), `dhis2` (periods and data value sets); each formula lives in one library and the others import it.
+
+## v1.14.1
+
+- **Hardening.** `declassify(result, reason:)` and `pulse audit`; genotypes stay confidential; Pulse's own random generator (same randomisation on every platform); hash-chained eCRF audit trail; signed agent sign-offs; exact Hardy-Weinberg test; full RECIST 1.1; `CLINICAL_DISCLAIMER.md` and `SECURITY.md`.
+
+## v1.14
+
+- **Bioinformatics libraries.** `sequence` (DNA/RNA/protein, translation, FASTA), `genomics` (regions, HGVS, coverage, FASTQ), `variants` (VCF, zygosity, Hardy-Weinberg, ACMG), `pharmacogenomics` (CYP2D6, CYP2C19, CYP2B6, TPMT, DPYD with CPIC-style advice); report in `examples/genomics/`.
+
+## v1.13
+
+- **Clinical trial libraries.** `trials` (randomisation, visit windows, eligibility), `ecrf` (OpenClinica-style forms, queries, CDISC ODM), `safety` (CTCAE, ICH E2A, WHO-UMC, SUSAR deadlines, MedDRA codes), `cdisc` (SDTM DM/AE/VS/LB/CM, ADaM ADSL, Dataset-JSON 1.1), `standardize` (data standardization agents: rules first, then an AI agent inside the safety cage); pipeline in `examples/clinical-trial/`.
+
+## v1.12
+
+- **Clinical care libraries.** `growth` (WHO z-scores, MUAC, SAM/MAM), `maternal` (dates, ANC checks, pre-eclampsia, partograph, PPH), `meds` (dose times, dispensing, interactions, reconciliation), `oncology` (TNM, carboplatin, RECIST), `fluids` 1.1 (WHO plans A/B/C, Parkland); libraries reuse each other instead of repeating formulas; working tools in `examples/clinical-tools/`.
+
+## v1.11
+
+- **Foundation libraries.** `pulse install renal vitals scores dosing labs terminology`: eGFR and CKD/AKI stages, NEWS2 and children's normal ranges, bedside scores (CURB-65, CHA2DS2-VASc, Child-Pugh, MELD...), dose and infusion maths, lab flags and SI conversion, ICD-11/ICD-10/LOINC/SNOMED helpers (`docs/LIBRARIES.md`). Argon drops down fields, actions and library functions when you type a dot (v1.10.1).
+
+## v1.10.1
+
+- **Argon dot completion.** Argon drops down fields, actions and library functions when you.
+  type a dot.
+
+## v1.10
+
+- **The Pulse guide.** A beginner's guide in 25 chapters, with every example checked.
+- **ICD-11** Codes as a type, with post-coordination.
+- **`super` / `parent::`** To call a parent class's method.
+- Rounding of halves away from zero in `round` and `format`.
+
+## v1.9.1 and v1.9.2
+
+- Argon: a Run window, a clean terminal, and Copy buttons.
+
+## v1.9
+
+- **Argon IDE and libraries.** `argon` opens the Pulse IDE in your browser: project files, editor with Pulse colours, errors underlined as you type, a live simulator (output, variables with confidential values hidden, alerts, doses, files, audit; nothing real is written or sent), terminal, problems, outline, safety doc, phone layout. `pulse install fluids` / `import fluids;` with checksum-verified, compiler-checked libraries: `fluids`, `gcs`, `bmi` (`docs/ARGON.md`, `docs/LIBRARIES.md`).
+
+## v1.8
+
+- **PostgreSQL.** `records("postgres://pulse@host/clinic", encrypted: true)` for several computers sharing one database: password only from `PULSE_DB_PASSWORD` (`SecretInCode` otherwise), TLS required to other computers, names encrypted before they leave Pulse, safe with many writers; optional `pip install pg8000` (`docs/POSTGRES.md`, `examples/postgres/shared_clinic.pulse`).
+
+## v1.7
+
+- **Language topics II.** Protocols (`interface`/`implements` also work), `private`/`protected`, default parameters, recursion, lambdas (`ward.filter(c -> c.temperature >= 38 degC)`), `Set` and triage `Queue`, patterns (`matches`, `find_all`, `replace_all`), `format(x, decimals:)`, `"Temp: " + t` joining, audited `random_int`/`shuffle` (never in agents), `log()`, `http_get`/`http_post`, HL7 v2 (`hl7_field(msg, "OBX-5")`), doc comments and `pulse doc` safety summaries (`examples/v17/sepsis_unit.pulse`).
+
+## v1.6
+
+- **EHR records.** `import ehr;` gives Patient, Encounter, VitalSigns, Problem (ICD-10), Allergy (with drug families), MedicationOrder, LabResult (LOINC) and more; `records("clinic.db", encrypted: true)` encrypts every record with `PULSE_DB_KEY` and detects tampering; `versions_of(record)` (`examples/ehr/clinic_ehr.pulse`).
+
+## v1.5
+
+- **Events and alerts.** `on reading(Reading r, List<Reading> before) when r.spo2 < 92 percent { alert(...) }`, `emit reading(r)`; keyed alerts don't repeat until cleared (alarm fatigue), no names in alerts (`examples/monitor/picu_monitor.pulse`).
+
+## v1.4
+
+- **Hospital departments.** `department Paediatrics { staff "Doctor"; agents SepsisAgent; }`; `refer`, `inbox`, `accept`, `complete`, `handover`, `responsible`: patients move between departments with role checks, saved and audited; agents ask other departments' agents (`examples/hospital/hospital.pulse`).
+
+## v1.3
+
+- **Language topics, medical style.** `const`, `enum Triage { ... }`, `switch` that must cover every triage level, `Date` with ages in days, months and years, `ICD10`/`LOINC`/`SNOMED` code types with check digits, and `test "..." { assert ...; }` blocks run by `pulse test` (`examples/topics/`, guide in `docs/TOPICS.md`).
+
+## v1.2
+
+- **Works with PHP and Java.** `api function chart(String id): Child for "Doctor" { }`; `pulse serve` answers JSON over HTTP, `pulse call` runs one call from a script; inputs unit- and limit-checked, names only to signed-in staff (`examples/api/`, with `client.php` and `Client.java`).
+
+## v1.1
+
+- **Everyday tools.** Text (`trim`, `split`, `replace`, `substring`, ...), list (`sort`, `insert`, `slice`, `join`, ...) and map tools; `sum`, `range`, `sqrt`, `pow`, `number()`; files with `read_text`/`write_text`; JSON with `to_json`, `from_json(text, as: List<Child>)`, `read_json`, `write_json`, unit- and limit-checked (`examples/tools/handover.pulse`).
+
+## v1.0
+
+- **Java / PHP style.** `int x = 5;`, `function f(Child $c): mg { }`, `String name;` fields, `&&` `||` `!`, `for (int i = 0; i < n; i++)`, `foreach ($xs as $x)`, `x++`, `x += 1`, `c ? a : b`, `new`, `this`, `null`, `echo`, `elseif`, optional `;`. Old style still works, and both can be mixed (`examples/java_style/fever_ward.pulse`).
+- **try / catch / throw.** Handle data and model errors; safety stops can never be caught.
+
+## v0.9
+
+- **Saved records.** `records("ward.db")`, `save(child)`, `find(Child)`: versions kept, doses and audit log saved across runs; one run is one transaction.
+- **Roles and consent.** `signoff by "Nurse", "Doctor"` in an agent; staff sign in to `pulse app --staff staff.csv`; patients without AI consent are never sent to the model.
+- **Mini EHR.** `examples/ehr/ward.pulse`: admit children, add nurses' notes, fever medicine with schedules across days, and charts, as a phone app with sign-in.
+
+## v0.8
+
+- **Medical language.** `redact(note)` removes names, phones, dates and IDs from free text; `extract(note, as: Vitals)` reads "T 38.9C, HR 140, SpO2 91%" into unit-checked fields; `mentions(note, "fever")` knows "no fever" means absent.
+- **AI reads notes into records.** `consult("Read: {note}", expect: Findings)` returns a whole checked object, and constraints can compare it with Pulse's own reading.
+- **Beyond medication.** `examples/clinic/`: ETAT triage from nurses' notes, lab results from FHIR with critical-value rules, and a diagnosis team where Records, Paediatrics, Infectious Diseases and Laboratory agents work together.
+
+## v0.7
+
+- **FHIR hospital records.** `load_fhir(Child, from: "ward.json")` reads Patients and their latest Observations (LOINC codes, UCUM units such as lb and °F converted); `export_fhir(to: "doses.json")` saves given doses as MedicationAdministration (`examples/fever/ward_fhir.pulse`).
+- **Insurance claims audit.** Claims load from FHIR with money units (`GHS`, `USD`, ... never mix); an agent reviews each claim with a tariff tool, and rules block paying for medicine never recorded as given (`examples/claims/`).
+
+## v0.6
+
+- **Dose schedules.** `wait(6 hours)`, `now()`; constraints can use `doses_given(c, within: 4 hours)` and `total_given(c, within: 24 hours)`, so "every 4 hours, at most 4 a day" is enforced.
+- **Data from files.** `load(Child, from: "children.csv")`: every row gets the same unit, limit and PHI checks as code.
+- **Agents that look things up.** `consult(..., tools: [formulary, max_daily])`: Claude can call your deterministic actions; tools can never receive patient records.
+- **App screen.** `form(Child)` and `confirm(p, role: "Nurse")`, run in the terminal or as a phone web page with `pulse app file.pulse` (`examples/fever/fever_app.pulse`).
+
+## v0.5 and earlier
+
+The first prototype: the core of the language.
+
+- **Dot-notation OOP (`class`, `inherits`, `action`, `self`).** Working.
+- **Compile-time dimensional units (`kg * mg/kg -> mg`, `mg/mL`, `mmol/L`, `mmHg`, `bpm`, `IU`, ...).** Working, with automatic conversion within a dimension (`0.5 g + 250 mg`)
+- **Nominal clinical types (`type SystolicBP = mmHg`).** Working. `SystolicBP > DiastolicBP` is rejected; `.to(mmHg)` is the explicit escape hatch.
+- **Physiological `limit`s on fields.** Checked at compile time for literals and at runtime for computed values.
+- **`confidential` PHI taint tracking.** Working: direct, through variables, lists, loops, function parameters and return values, methods, inheritance/upcasts, and implicit flows (`if p.hiv_status { print(...) }`).
+- **`.deidentify(standard: ...)`, `Deidentified<T>`.** Working (removes `confidential` fields; reading one afterwards is a compile error).
+- **`pseudonymize(x)`.** Keyed HMAC-SHA256 token; set `PULSE_PSEUDONYM_KEY`.
+- **`agent` + `constraint` safety cage.** Working: agents only accept de-identified data, every output must carry `because "..."` (reasoning trace), every output type must be guarded by a constraint, failing constraints block the proposal.
+- **Human-in-the-loop sign-off.** `signoff(p, by: "...")` then `administer(p)`; a blocked or unsigned proposal is refused.
+- **Hash-chained audit log.** Every field update, de-identification, proposal, sign-off and administration is recorded; `audit_log()`, `verify_audit()`.
+- **`require cond else "reason"`.** Runtime assertion outside agents; a constraint rule inside them.
+- **String interpolation `"Dose: {dose}"`.** Working; PHI taint flows through it.
+- **`Map<K, V>`, `while`, `break`, `continue`.** Working.
+- **`import "file.pulse"`.** Working: shares declarations across files, with errors shown in the right file.
+- **AI-backed agents: `consult(prompt, expect: mg)`.** Working: asks Claude, gets a typed answer with a reason, which still has to pass constraints and sign-off. Prompts cannot contain PHI.
+- **Context-aware constraints.** A constraint can see the agent's inputs, e.g. cap fluids at 30 mL/kg of *this* patient's weight.
+- **Flagship example: sepsis early warning.** `examples/sepsis/`: NEWS2 + qSOFA scoring, trend alerts, an AI fluid-bolus agent in the safety cage.
+- **Multi-specialist review.** `review` blocks, `object "reason"`, `panel(...)`: specialists check each other's proposals; any objection opens a Conflict only a named clinician can `resolve` (`examples/heart_failure/`).
+- **Beginner tutorial agent.** `examples/fever/fever.pulse`: a child fever assistant written step by step (class, deidentify, action, agent, constraint, signoff, consult).
+- **Friendly errors.** "did you mean" hints for names, fields, units and types; `pulse explain <ErrorKind>`.

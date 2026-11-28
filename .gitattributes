@@ -1,0 +1,4 @@
+# Keep line endings as LF everywhere (Windows too): library checksums are of the exact bytes.
+* text=auto eol=lf
+*.db binary
+*.png binary

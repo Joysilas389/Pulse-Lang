@@ -22,7 +22,7 @@ FORMAT = 1
 
 # Built-ins that reach outside the program; the Rust engine asks the Python host for them.
 HOST_FUNCS = {"records", "save", "find", "find_by_id", "versions_of", "http_get", "http_post",
-              "choose", "pick", "confirm", "form"}
+              "choose", "pick", "confirm", "form", "load_fhir", "export_fhir"}
 
 
 class Exporter:
