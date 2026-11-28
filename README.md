@@ -198,3 +198,7 @@ examples/             passing programs, lib/ (imported), errors/ (rejected), run
 docs/SPEC.md          language specification
 tests/test_pulse.py   unit + end-to-end tests
 ```
+
+## Licence
+
+Pulse is open source under the [Apache License 2.0](LICENSE). It is a software engineering tool, not a medical device: read [CLINICAL_DISCLAIMER.md](CLINICAL_DISCLAIMER.md) before using it near patient care.
