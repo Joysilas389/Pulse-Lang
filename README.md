@@ -40,7 +40,7 @@ pulse new my_agent                     # start a project with a starter program
 pulse run my_agent/main.pulse          # verify, then execute
 pulse check examples/02_privacy.pulse  # verify only
 pulse app examples/fever/fever_app.pulse --mock examples/fever/app_answers.json
-                                       # run as a web page: open http://localhost:8000
+                                       # run as a web page: open http://127.0.0.1:8000
 sh run_demo.sh                         # every example, passing and failing
 pulse explain PHILeak                  # what an error means and how to fix it
 python3 -m unittest discover -s tests  # test suite

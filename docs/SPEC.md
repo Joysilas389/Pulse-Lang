@@ -353,7 +353,7 @@ A proposal that is blocked or in conflict is not shown and `confirm` returns `fa
 built-in may be used inside an agent.
 
 Under `pulse run` the questions are asked in the terminal. `pulse app file.pulse` serves the
-program as a web page on this device (`http://localhost:8000`): forms and approve/reject
+program as a web page on this device (`http://127.0.0.1:8000`): forms and approve/reject
 buttons appear on the page, and the program reruns from the start after each answer, with
 model answers cached for the session.
 

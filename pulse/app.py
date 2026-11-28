@@ -181,6 +181,7 @@ def make_handler(session: Session, title: str):
         def do_GET(self):
             if self.path not in ("/", "/index.html"):
                 return self.send(404, "not found")
+            print("  page opened in the browser", flush=True)
             lines, need, error = session.run()
             self.send(200, render(title, lines, need, error))
 
@@ -213,8 +214,9 @@ def serve(prog, syms, src, path, sources, make_model, host: str = "127.0.0.1", p
     session = Session(prog, syms, src, path, sources, make_model)
     title = os.path.basename(path)
     server = HTTPServer((host, port), make_handler(session, title))
-    print(f"Pulse app running. Open  http://localhost:{port}  in your browser.")
-    print("Press Ctrl+C here to stop it.")
+    shown = "127.0.0.1" if host in ("127.0.0.1", "0.0.0.0", "") else host
+    print(f"Pulse app running. Open  http://{shown}:{port}  in your browser.")
+    print("Leave this running while you use the page. Press Ctrl+C here to stop it.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
