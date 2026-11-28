@@ -973,6 +973,19 @@ program with a throwaway file folder and database, no web or AI calls, nobody to
 * `pulse repl` checks each line as part of a whole program (the same errors as `pulse run`).
 * Argon shows the type, units and confidentiality of the word at the cursor.
 
+## 9t. Version 2.2 additions
+
+* The Rust engine runs the whole language, including agents and the safety cage, the audit
+  log (same entries, same hash chain), events, departments and the text tools.
+* Services outside the language (`consult`, `form`, `choose`, `pick`, `confirm`, records,
+  FHIR files, HTTP) are carried out by the Python host at the engine's request; every check,
+  message and audit entry around them is the engine's (`docs/ENGINE.md`, "The host bridge").
+* `return`, `break` and `continue` inside `try ... finally` run the `finally` block first, on
+  both engines.
+* An error raised while asking a person (for example "this call tried to ask a person")
+  points at the call that asked.
+* `today()` follows the simulated clock (`wait()`) on both engines.
+
 ## 10. Privacy: PHI taint
 
 A value is **tainted** (contains PHI) if it comes from:

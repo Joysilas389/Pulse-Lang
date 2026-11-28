@@ -20,9 +20,16 @@ from .units import UNITS
 FORMAT = 1
 
 
+# Built-ins that reach outside the program; the Rust engine asks the Python host for them.
+HOST_FUNCS = {"records", "save", "find", "find_by_id", "versions_of", "http_get", "http_post",
+              "choose", "pick", "confirm", "form"}
+
+
 class Exporter:
     def __init__(self, syms):
         self.syms = syms
+        self.consults: list = []      # Consult nodes by id, for the host
+        self.host = False             # does the program need the host bridge?
         self.resolver = Checker()
         self.resolver.syms = syms
 
@@ -94,7 +101,13 @@ class Exporter:
             out["cases"] = [[self.node(labels), self.node(body)] for labels, body in n.cases]
         if isinstance(n, A.Lambda):
             out["params"] = [p[0] for p in n.params]
+        if isinstance(n, A.Consult):
+            out["id"] = len(self.consults)
+            self.consults.append(n)
+            self.host = True
         if isinstance(n, A.Call):
+            if isinstance(n.func, A.Name) and n.func.name in HOST_FUNCS:
+                self.host = True
             out["kwargs"] = [[k, self.node(v)] for k, v in n.kwargs.items()]
             hint = getattr(n, "unit_hint", None)
             if hint:
@@ -113,6 +126,26 @@ class Exporter:
         if f:
             out["file"] = f
         return out
+
+    @staticmethod
+    def uses_consult(body) -> bool:
+        found = False
+
+        def walk(n):
+            nonlocal found
+            if found:
+                return
+            if isinstance(n, A.Consult):
+                found = True
+            elif isinstance(n, list):
+                for x in n:
+                    walk(x)
+            elif isinstance(n, A.Node):
+                for v in vars(n).values():
+                    if isinstance(v, (list, A.Node)):
+                        walk(v)
+        walk(body)
+        return found
 
     def method(self, mi):
         return {"name": mi.name, "owner": mi.owner,
@@ -135,6 +168,29 @@ class Exporter:
                            for fn, fi in ci.fields.items()],
                 "methods": {mn: self.method(mi) for mn, mi in ci.methods.items()},
             }
+        all_methods = [(an, mn, mi) for an, ai in s.agents.items() for mn, mi in ai.methods.items()]
+
+        def cons(c, by_method):
+            return {"name": c.name, "param": c.param, "num": self.num_type(c.type),
+                    "context": [n for n, _ in c.context], "body": self.node(c.decl.body),
+                    "bindings": by_method(c)}
+        agents = {}
+        for an, ai in s.agents.items():
+            methods = {}
+            for mn, mi in ai.methods.items():
+                m = self.method(mi)
+                m["consult"] = self.uses_consult(mi.decl.body)
+                methods[mn] = m
+            agents[an] = {
+                "methods": methods,
+                "constraints": [cons(c, lambda c, ai=ai: {mn: self.resolver.constraint_binding(c, mi)
+                                                          for mn, mi in ai.methods.items()})
+                                for c in ai.constraints],
+                "reviews": [cons(r, lambda r: {f"{a}.{mn}": self.resolver.constraint_binding(r, mi)
+                                               for a, mn, mi in all_methods})
+                            for r in ai.reviews],
+                "signoff_roles": list(ai.decl.signoff_roles),
+            }
         consts, main, unsupported = [], [], []
         for item in prog.items:
             if isinstance(item, A.Let) and item.const:
@@ -142,7 +198,9 @@ class Exporter:
             elif isinstance(item, (A.ClassDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport,
                                    A.EnumDecl, A.TestDecl, A.ProtocolDecl)):
                 continue
-            elif isinstance(item, (A.AgentDecl, A.DepartmentDecl, A.OnDecl, A.ConstraintDecl)):
+            elif isinstance(item, (A.AgentDecl, A.DepartmentDecl, A.OnDecl)):
+                continue
+            elif isinstance(item, A.ConstraintDecl):
                 unsupported.append(type(item).__name__)
             else:
                 main.append(self.node(item))
@@ -157,9 +215,22 @@ class Exporter:
             "main": main,
             "tests": [{"name": t.name, "body": self.node(t.body), "line": t.line} for t in s.tests],
             "unsupported": unsupported,
+            "agents": agents,
+            "handlers": {ev: [{"params": [p.name for p in h.params], "cond": self.node(h.cond),
+                               "body": self.node(h.body)} for h in hs]
+                         for ev, hs in s.handlers.items()},
+            "departments": {dn: list(d.roles) for dn, d in s.departments.items()},
             "codes": {sysname: dict(table) for sysname, table in NAMES.items()},
         }
 
 
-def export(prog, syms) -> str:
-    return json.dumps(Exporter(syms).program(prog), separators=(",", ":"))
+def export(prog, syms, user: dict | None = None, info: dict | None = None) -> str:
+    """The program as one line of JSON. `info`, if given, receives "consults" (the Consult
+    nodes by id) and "host" (whether the program needs the host bridge)."""
+    ex = Exporter(syms)
+    data = ex.program(prog)
+    data["user"] = user
+    data["host"] = ex.host
+    if info is not None:
+        info["consults"], info["host"] = ex.consults, ex.host
+    return json.dumps(data, separators=(",", ":"))

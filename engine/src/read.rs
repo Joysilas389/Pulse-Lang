@@ -172,16 +172,26 @@ fn field_default(vm: &mut Vm, cid: usize, i: usize) -> R<Option<Value>> {
     }
 }
 
-fn new_obj(cid: usize, fields: Vec<Option<Value>>, deid: bool) -> Value {
-    Value::Obj(Rc::new(Obj { class: cid as u32, fields: std::cell::RefCell::new(fields), deid }))
+fn new_obj(vm: &mut Vm, cid: usize, fields: Vec<Option<Value>>, deid: bool) -> Value {
+    let uid = vm.next_uid();
+    Value::Obj(Rc::new(Obj { uid, class: cid as u32, fields: std::cell::RefCell::new(fields), deid, rid: std::cell::RefCell::new(None) }))
 }
 
 /// An object from text values (a CSV row), with every check a literal gets.
-fn build_from_text(vm: &mut Vm, cid: usize, texts: &[(String, Option<String>)], place: &str, pos: u32) -> R<Value> {
+pub fn build_from_text(vm: &mut Vm, cid: usize, texts: &[(String, Option<String>)], place: &str, pos: u32) -> R<Value> {
+    build_ready(vm, cid, texts, &[], place, pos)
+}
+
+/// build_from_text, with some fields already made (the items of a FHIR Claim).
+pub fn build_ready(vm: &mut Vm, cid: usize, texts: &[(String, Option<String>)], ready: &[(String, Value)], place: &str, pos: u32) -> R<Value> {
     let n = vm.p.classes[cid].fields.len();
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
         let fname = vm.p.classes[cid].fields[i].name.clone();
+        if let Some((_, v)) = ready.iter().find(|r| r.0 == fname) {
+            out.push(Some(v.clone()));
+            continue;
+        }
         let ty = vm.p.classes[cid].fields[i].ty.clone();
         let raw = texts.iter().find(|x| x.0 == fname).and_then(|x| x.1.clone());
         let v = match raw {
@@ -203,7 +213,7 @@ fn build_from_text(vm: &mut Vm, cid: usize, texts: &[(String, Option<String>)], 
         }
         out.push(Some(v));
     }
-    Ok(new_obj(cid, out, false))
+    Ok(new_obj(vm, cid, out, false))
 }
 
 /// CSV as Python's csv module reads it (the "excel" dialect).
@@ -427,7 +437,7 @@ fn from_plain(vm: &mut Vm, data: &J, t: &J, place: &str) -> R<Result<Value, Stri
                 }
                 fields.push(Some(v));
             }
-            ok(new_obj(cid, fields, deid))
+            ok(new_obj(vm, cid, fields, deid))
         }
         _ => bad(format!("{place}: cannot read {}", t["s"].as_str().unwrap_or("this type"))),
     }
@@ -454,7 +464,28 @@ pub fn call(vm: &mut Vm, name: &str, marker: &str, args: Vec<Value>, pos: u32) -
     let text_arg = |v: &Value| match v { Value::Text(t) => t.to_string(), _ => String::new() };
     if let Some(cid) = marker.strip_prefix("#class") {
         let cid: usize = cid.parse().unwrap_or(0);
-        return load_csv(vm, cid, &text_arg(&args[0]), pos);
+        if name == "find" || name == "find_by_id" || name == "form" || name == "load_fhir" {
+            return crate::services::class_call(vm, name, cid, args, pos);
+        }
+        if name == "extract" {
+            let text = text_arg(&args[0]);
+            let texts: Vec<(String, Option<String>)> = vm.p.classes[cid].fields.iter()
+                .map(|f| (f.name.clone(), crate::nlp::measurement(&text, &f.name))).collect();
+            let obj = build_from_text(vm, cid, &texts, "note", pos)?;
+            let found = texts.iter().filter(|t| t.1.is_some()).map(|t| t.0.clone()).collect::<Vec<_>>().join(", ");
+            let cname = vm.p.classes[cid].name.clone();
+            use crate::audit::Py;
+            vm.record("extract", vec![("class", Py::Str(cname)), ("found", Py::Str(found))], pos);
+            return Ok(obj);
+        }
+        let path = text_arg(&args[0]);
+        let r = load_csv(vm, cid, &path, pos)?;
+        let rows = match &r { Value::List(l) => l.borrow().len() as i64, _ => 0 };
+        let base = std::path::Path::new(&path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+        let cname = vm.p.classes[cid].name.clone();
+        use crate::audit::Py;
+        vm.record("load", vec![("class", Py::Str(cname)), ("file", Py::Str(base)), ("rows", Py::Int(rows))], pos);
+        return Ok(r);
     }
     let tid: usize = marker.strip_prefix("#type").and_then(|x| x.parse().ok()).unwrap_or(0);
     let t = vm.p.types[tid].clone();
@@ -477,7 +508,11 @@ pub fn call(vm: &mut Vm, name: &str, marker: &str, args: Vec<Value>, pos: u32) -
         Err(e) => return mk_err("DataError", format!("not valid JSON: {e}"), pos),
     };
     match from_plain(vm, &data, &t, "value")? {
-        Ok(v) => Ok(v),
+        Ok(v) => {
+            let ts = t["s"].as_str().unwrap_or("").to_string();
+            vm.record("read_json", vec![("type", crate::audit::Py::Str(ts))], pos);
+            Ok(v)
+        }
         Err(m) => mk_err("DataError", format!("JSON does not match {}: {}", t["s"].as_str().unwrap_or(""), m), pos),
     }
 }

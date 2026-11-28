@@ -133,18 +133,7 @@ def cmd_run(path: str, check_only: bool, mock: str | None = None,
     exe = _rust_engine(engine)
     if exe is False:
         return 1
-    if exe and not mock and not user_name:
-        from .engine import Unsupported, run as rust_run
-        try:
-            rust_run(prog, syms, exe)
-            return 0
-        except Unsupported as u:
-            if engine == "rust":
-                print(f"pulse: the Rust engine does not run {u} yet; using the Python engine", file=sys.stderr)
-        except PulseError as e:
-            sys.stdout.flush()
-            print(e.diag.render(src, path, sources).replace(" error ", " runtime error ", 1), file=sys.stderr)
-            return 2
+    user = {"name": user_name, "role": user_role, "department": user_dept or ""} if user_name else None
     model = None
     if mock:
         from .model import ModelError, ScriptedProvider
@@ -153,8 +142,24 @@ def cmd_run(path: str, check_only: bool, mock: str | None = None,
         except ModelError as e:
             print(f"pulse: {e}", file=sys.stderr)
             return 1
+    if exe:
+        from .engine import Unsupported, run as rust_run
+        try:
+            # output passes straight through, unless stdout was redirected inside Python
+            out = None if sys.stdout is sys.__stdout__ else print
+            rust_run(prog, syms, exe, out=out, user=user, model=model)
+            return 0
+        except Unsupported as u:
+            if engine == "rust":
+                print(f"pulse: the Rust engine does not run {u} yet; using the Python engine", file=sys.stderr)
+        except PulseError as e:
+            sys.stdout.flush()
+            print(e.diag.render(src, path, sources).replace(" error ", " runtime error ", 1), file=sys.stderr)
+            return 2
+    if mock:
+        from .model import ScriptedProvider
+        model = ScriptedProvider(mock)     # fresh answers: nothing was used on the Rust engine
     try:
-        user = {"name": user_name, "role": user_role, "department": user_dept or ""} if user_name else None
         Interpreter(syms, model=model, user=user).run(prog)
     except PulseError as e:
         sys.stdout.flush()

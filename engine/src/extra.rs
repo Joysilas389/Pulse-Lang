@@ -167,7 +167,7 @@ pub fn to_json(vm: &Vm, v: &Value, indent: Option<usize>, level: usize, out: &mu
             nl(out, level);
             out.push('}');
         }
-        Value::Closure(_) => out.push_str("null"),
+        Value::Closure(_) | Value::Agent(_) | Value::Proposal(_) | Value::Answer(_) => out.push_str("null"),
     }
 }
 

@@ -32,7 +32,24 @@ from guide_check import blocks  # noqa: E402
 
 
 def err_key(e):
+    if e is not None and e.diag.kind == "PythonCrash":     # e.g. no API key: the line is not known
+        return (e.diag.kind, e.diag.message)
     return None if e is None else (e.diag.kind, e.diag.message, e.diag.line)
+
+
+def snapshot(folder):
+    """The records files (*.db) in a folder and their bytes, so a run can be undone."""
+    return folder, {f: open(f, "rb").read() for f in glob.glob(os.path.join(folder, "*.db"))}
+
+
+def restore(snap):
+    folder, saved = snap
+    for f in glob.glob(os.path.join(folder, "*.db*")):
+        if f not in saved:
+            os.remove(f)
+    for f, data in saved.items():
+        with open(f, "wb") as fh:
+            fh.write(data)
 
 
 def py_run(prog, syms):
@@ -63,13 +80,18 @@ def compare(label, src, path, exe, stats, verbose):
             return
         kind = "tests"
     else:
+        dbs = snapshot(os.path.dirname(path))
         py_out, py_err = py_run(prog, syms)
         if py_err is not None and py_err.diag.kind in ("ModelError", "PythonCrash", "DataError") and \
                 "input" in py_err.diag.message:
             return
+        restore(dbs)        # both engines start from the same records files
         rs_out = []
         try:
-            rust_run(prog, syms, exe, out=rs_out.append)
+            try:
+                rust_run(prog, syms, exe, out=rs_out.append, ask=NoPerson())
+            finally:
+                restore(dbs)
             rs_err = None
         except Unsupported as u:
             stats["fallback"] += 1

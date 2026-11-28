@@ -86,13 +86,47 @@ pub struct Vm {
     limits: HashMap<(u32, u32), (Value, Value)>,
     depth: usize,
     clock: f64,
+    pub audit: crate::audit::Audit,
+    uid: u64,
+    pub last_trace: Value,
+    pub violations: Option<Vec<Value>>,
+    pub current: Option<(String, Units)>,
+    pub history: Vec<Dose>,
+    pub event_values: Vec<Vec<Value>>,
+    pub emit_depth: usize,
+    pub alerts: Vec<Value>,
+    pub referrals: Vec<Value>,
+    pub store_open: bool,
+    /// The time of the last FHIR bundle of patients loaded (clock zero for export_fhir).
+    pub fhir_base: Option<String>,
+    /// When the run started: whole seconds since 1970 (UTC), as in Python.
+    pub started: f64,
+}
+
+/// A dose that was given: which agent action proposed it, for whom, how much, and when.
+pub struct Dose {
+    pub source: String,
+    pub patient: Option<u64>,
+    pub rid: Option<String>,
+    pub value: Value,
+    pub time: f64,
+    pub by: Option<String>,
+    pub trace: Option<String>,
 }
 
 impl Vm {
     pub fn new(p: Program, out: Box<dyn Write>) -> Vm {
         let n = p.global_names.len();
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
-        Vm { p, globals: vec![Value::None; n], stack: Vec::with_capacity(1024), out, silent: false, rng: Rng::new(seed), limits: HashMap::new(), depth: 0, clock: 0.0 }
+        Vm { p, globals: vec![Value::None; n], stack: Vec::with_capacity(1024), out, silent: false, rng: Rng::new(seed), limits: HashMap::new(), depth: 0, clock: 0.0, audit: Default::default(),
+             uid: 0, last_trace: Value::None, violations: None, current: None, history: vec![],
+             event_values: vec![], emit_depth: 0, alerts: vec![], referrals: vec![], store_open: false, fhir_base: None,
+             started: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as f64).unwrap_or(0.0) }
+    }
+
+    pub fn next_uid(&mut self) -> u64 {
+        self.uid += 1;
+        self.uid
     }
 
     pub fn init_globals(&mut self) -> R<()> {
@@ -135,6 +169,20 @@ impl Vm {
             Value::Set(x) => format!("{{{}}}", x.borrow().iter().map(|v| self.fmt(v)).collect::<Vec<_>>().join(", ")),
             Value::Code(_, c) => c.to_string(),
             Value::Queue(q) => format!("Queue[{}]", q.borrow().iter().map(|e| self.fmt(&e.value)).collect::<Vec<_>>().join(", ")),
+            Value::Agent(a) => format!("<agent {}>", self.p.agents[*a as usize].name),
+            Value::Answer(a) => format!("ModelAnswer({}, reason: \"{}\")", self.fmt(&a.0), a.1),
+            Value::Proposal(p) => {
+                let p = p.borrow();
+                let mut s = format!("Proposal({}, status: {}, because: \"{}\"", self.fmt(&p.value), p.status, self.trace_str(&p.trace));
+                if !p.violations.is_empty() {
+                    s.push_str(&format!(", violations: [{}]", p.violations.join(", ")));
+                }
+                if !p.conflicts.is_empty() {
+                    s.push_str(&format!(", conflicts: [{}]", p.conflicts.join(", ")));
+                }
+                s.push(')');
+                s
+            }
         }
     }
 
@@ -147,7 +195,7 @@ impl Vm {
 
     // ---- equality and arithmetic ------------------------------------------------------------
 
-    fn si(&self, v: f64, u: &Units) -> f64 {
+    pub fn si(&self, v: f64, u: &Units) -> f64 {
         if u.is_none() { v } else { v * self.p.units.scale_of(u) }
     }
 
@@ -187,6 +235,9 @@ impl Vm {
             (Value::Set(x), Value::Set(y)) => Rc::ptr_eq(x, y),
             (Value::Code(a, b), Value::Code(c, d)) => a == c && b == d,
             (Value::Queue(x), Value::Queue(y)) => Rc::ptr_eq(x, y),
+            (Value::Agent(x), Value::Agent(y)) => x == y,
+            (Value::Answer(x), Value::Answer(y)) => Rc::ptr_eq(x, y),
+            (Value::Proposal(x), Value::Proposal(y)) => Rc::ptr_eq(x, y),
             _ => false,
         }
     }
@@ -321,7 +372,7 @@ impl Vm {
         }
     }
 
-    fn coerce(&self, v: Value, nt: u32) -> R<Value> {
+    pub fn coerce(&self, v: Value, nt: u32) -> R<Value> {
         let to = &self.p.numtypes[nt as usize].units;
         match v {
             Value::Num(x, u) if to.is_some() => {
@@ -334,7 +385,7 @@ impl Vm {
 
     // ---- calls ------------------------------------------------------------------------------
 
-    fn bind(&mut self, fid: u32, mut pos_args: Vec<Value>, kw: &[(String, Value)]) -> R<Vec<Value>> {
+    pub fn bind(&mut self, fid: u32, mut pos_args: Vec<Value>, kw: &[(String, Value)]) -> R<Vec<Value>> {
         let n = self.p.funcs[fid as usize].nparams;
         if pos_args.len() == n && kw.is_empty() {
             return Ok(pos_args);
@@ -513,7 +564,8 @@ impl Vm {
                     Op::New(cid, _pos) => {
                         let n = self.p.classes[cid as usize].fields.len();
                         let vals = self.stack.split_off(self.stack.len() - n);
-                        let o = Obj { class: cid, fields: RefCell::new(vals.into_iter().map(Some).collect()), deid: false };
+                        let uid = self.next_uid();
+                        let o = Obj { uid, class: cid, fields: RefCell::new(vals.into_iter().map(Some).collect()), deid: false, rid: RefCell::new(None) };
                         self.stack.push(Value::Obj(Rc::new(o)));
                     }
                     Op::GetField(name, pos) => {
@@ -651,6 +703,10 @@ impl Vm {
                     Op::AssertFail(pos) => {
                         let v = self.stack.pop().unwrap();
                         if pos & 0x8000_0000 != 0 {
+                            if let Some(list) = self.violations.as_mut() {
+                                list.push(v);
+                                return Ok(());
+                            }
                             return err("SafetyViolation", format!("require failed: {}", self.fmt(&v)), pos & 0x7fff_ffff);
                         }
                         return err("AssertionFailed", self.fmt(&v), pos);
@@ -675,6 +731,24 @@ impl Vm {
                         let v = self.stack.last().unwrap().clone();
                         self.check_limit(cid, fi, &v, pos)?;
                     }
+                    Op::MakeAgent(a) => self.stack.push(Value::Agent(a)),
+                    Op::Object => {
+                        let v = self.stack.pop().unwrap();
+                        match self.violations.as_mut() {
+                            Some(list) => list.push(v),
+                            None => return internal("object outside a review"),
+                        }
+                    }
+                    Op::SetTrace => self.last_trace = self.stack.pop().unwrap(),
+                    Op::Consult(id, pos) => {
+                        let prompt = self.stack.pop().unwrap();
+                        let v = self.consult(id, prompt, pos)?;
+                        self.stack.push(v);
+                    }
+                    Op::Emit(ev, pos) => {
+                        let v = self.stack.pop().unwrap();
+                        self.emit_event(ev, v, pos)?;
+                    }
                     Op::Unsupported(c) => {
                         let what = self.fmt(&self.p.consts[c as usize]);
                         return err("Unsupported", what, u32::MAX);
@@ -693,12 +767,15 @@ impl Vm {
                             return Err(e);
                         }
                     };
-                    match &self.p.funcs[fid as usize].handlers[h as usize] {
+                    let handler = self.p.funcs[fid as usize].handlers[h as usize].clone();
+                    match &handler {
                         Handler::Catch { ip: hip, var } => {
                             if !CATCHABLE.contains(&e.kind.as_str()) {
                                 continue;
                             }
                             self.stack.truncate(depth);
+                            let line = self.line_of(e.pos);
+                            self.audit_rec("error_caught", vec![("kind", crate::audit::Py::s(&e.kind)), ("line", crate::audit::Py::Int(line))]);
                             if let Some(v) = var {
                                 locals[*v as usize] = Value::Text(Rc::from(e.msg.as_str()));
                             }
@@ -730,6 +807,8 @@ impl Vm {
                                 continue;
                             }
                             self.stack.truncate(depth);
+                            let line = self.line_of(*pos);
+                            self.audit_rec("expected_error", vec![("kind", crate::audit::Py::s(&e.kind)), ("line", crate::audit::Py::Int(line))]);
                             ip = *hip as usize;
                             break;
                         }
@@ -802,6 +881,24 @@ impl Vm {
                 "display" => Ok(Value::text(&self.p.describe(sys, code))),
                 _ => internal("code member"),
             },
+            Value::Answer(a) => match n.as_str() {
+                "value" => Ok(a.0.clone()),
+                _ => Ok(Value::text(&a.1)),
+            },
+            Value::Proposal(p) => {
+                let p = p.borrow();
+                let texts = |l: &Vec<String>| Value::list(l.iter().map(|x| Value::text(x)).collect());
+                match n.as_str() {
+                    "value" => Ok(p.value.clone()),
+                    "trace" => Ok(p.trace.clone()),
+                    "status" => Ok(Value::text(&p.status)),
+                    "approved" => Ok(Value::Bool(p.status == "approved")),
+                    "violations" => Ok(texts(&p.violations)),
+                    "conflicts" => Ok(texts(&p.conflicts)),
+                    "reviews" => Ok(texts(&p.reviews)),
+                    _ => internal("proposal member"),
+                }
+            }
             _ if n == "length" => Ok(Value::num(self.len(&obj) as f64)),
             _ => internal(&format!("member {n}")),
         }
@@ -839,7 +936,16 @@ impl Vm {
         if has_limits {
             self.check_limit(o.class, i as u32, &v, pos)?;
         }
+        let conf = self.p.classes[o.class as usize].fields[i].confidential;
+        let red = "<redacted>".to_string();
+        let old = o.fields.borrow()[i].clone();
+        let olds = if conf { red.clone() } else { old.map(|x| self.fmt(&x)).unwrap_or_else(|| "none".into()) };
+        let news = if conf { red } else { self.fmt(&v) };
+        let cname = self.p.classes[o.class as usize].name.clone();
         o.fields.borrow_mut()[i] = Some(v);
+        use crate::audit::Py;
+        self.record("field_update", vec![("object", Py::Str(cname)), ("field", Py::Str(n.clone())),
+            ("old", Py::Str(olds)), ("new", Py::Str(news))], pos);
         Ok(())
     }
 
@@ -873,12 +979,20 @@ impl Vm {
     fn method(&mut self, cs: u32, obj: Value, args: Vec<Value>, kwv: Vec<Value>) -> R<Value> {
         let name = self.p.callsites[cs as usize].name.clone();
         let pos = self.p.callsites[cs as usize].pos;
+        if let Value::Agent(aid) = obj {
+            let kw: Vec<(String, Value)> = self.p.callsites[cs as usize].kw.iter().cloned().zip(kwv.into_iter()).collect();
+            return self.call_agent(aid, &name, args, kw, pos);
+        }
         if let Value::Obj(o) = &obj {
             if &*name == "deidentify" {
+                let ki = self.p.callsites[cs as usize].kw.iter().position(|k| k == "standard");
+                let std = ki.and_then(|i| kwv.get(i)).map(|v| self.fmt(v)).unwrap_or_else(|| "HIPAA_SAFE_HARBOR".into());
+                let cname = self.p.classes[o.class as usize].name.clone();
+                self.record("deidentify", vec![("object", crate::audit::Py::Str(cname)), ("standard", crate::audit::Py::Str(std))], pos);
                 let ci = &self.p.classes[o.class as usize];
                 let fields: Vec<Option<Value>> = o.fields.borrow().iter().enumerate()
                     .map(|(i, v)| if ci.fields[i].confidential { None } else { v.clone() }).collect();
-                return Ok(Value::Obj(Rc::new(Obj { class: o.class, fields: RefCell::new(fields), deid: true })));
+                return Ok(Value::Obj(Rc::new(Obj { uid: o.uid, class: o.class, fields: RefCell::new(fields), deid: true, rid: RefCell::new(o.rid.borrow().clone()) })));
             }
             let fid = match self.p.classes[o.class as usize].methods.get(&*name) {
                 Some(&f) => f,
@@ -903,6 +1017,28 @@ impl Vm {
         match v {
             Value::Enum(_, i) => Some(*i as f64),
             _ => None,
+        }
+    }
+
+    pub fn line_of(&self, pos: u32) -> i64 {
+        self.p.positions.get(pos as usize).map(|p| p.0 as i64).unwrap_or(0)
+    }
+
+    pub fn record(&mut self, event: &str, mut detail: Vec<(&str, crate::audit::Py)>, pos: u32) {
+        detail.push(("line", crate::audit::Py::Int(self.line_of(pos))));
+        self.audit_rec(event, detail);
+    }
+
+    /// Add an audit entry; with records() open, the database keeps a copy too.
+    pub fn audit_rec(&mut self, event: &str, detail: Vec<(&str, crate::audit::Py)>) {
+        self.audit.record(event, detail);
+        if self.store_open {
+            let mut body = self.audit.last_body();
+            if self.p.user.is_some() {
+                body.insert("user".into(), serde_json::json!(self.who()));
+            }
+            let req = serde_json::json!({"op": "store", "method": "append_audit", "args": [body]});
+            let _ = self.host(req, u32::MAX);
         }
     }
 
@@ -937,6 +1073,15 @@ impl Vm {
         }
         if let Some(m) = marker {
             return crate::read::call(self, &name, &m, args, pos);
+        }
+        if crate::services::NAMES.contains(&&*name) {
+            return crate::services::call(self, &name, args, &kw, pos);
+        }
+        if crate::events::NAMES.contains(&&*name) {
+            return crate::events::call(self, &name, args, &kw, pos);
+        }
+        if crate::agent::NAMES.contains(&&*name) {
+            return crate::agent::call(self, &name, args, &kw, pos);
         }
         crate::builtins::call(self, &name, args, kw, unit_hint, pos)
     }
