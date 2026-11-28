@@ -1,0 +1,110 @@
+/// Dose calculations: body surface area, weight- and surface-based doses, ceilings,
+/// infusion and drip rates, volumes to draw up, dilutions, ideal and adjusted body weight,
+/// and renal adjustment. Always check a calculated dose against the drug's own label.
+
+// ---- body size ---------------------------------------------------------------------------
+
+/// Body surface area, Mosteller: sqrt(height cm x weight kg / 3600).
+function m^2 bsa_mosteller(cm height, kg weight) {
+    if (height <= 0 cm || weight <= 0 kg) { throw "height and weight must be more than 0"; }
+    return sqrt((height / 1 cm) * (weight / 1 kg) / 3600) * 1 m^2;
+}
+
+/// Body surface area, Du Bois: 0.007184 x weight^0.425 x height^0.725.
+function m^2 bsa_dubois(cm height, kg weight) {
+    if (height <= 0 cm || weight <= 0 kg) { throw "height and weight must be more than 0"; }
+    return 0.007184 * pow(weight / 1 kg, 0.425) * pow(height / 1 cm, 0.725) * 1 m^2;
+}
+
+/// Ideal body weight (Devine): 50 kg (men) or 45.5 kg (women) + 2.3 kg per inch over 5 feet.
+function kg ideal_body_weight(cm height, bool female) {
+    Number inches_over = max((height / 1 cm) / 2.54 - 60, 0);
+    return (female ? 45.5 : 50) * 1 kg + inches_over * 2.3 kg;
+}
+
+/// Adjusted body weight for obesity: ideal + 0.4 x (actual - ideal).
+function kg adjusted_body_weight(cm height, kg actual, bool female) {
+    kg ideal = ideal_body_weight(height, female);
+    if (actual <= ideal) { return actual; }
+    return ideal + 0.4 * (actual - ideal);
+}
+
+// ---- doses -------------------------------------------------------------------------------
+
+/// Weight-based dose, never above the ceiling.
+function mg dose_by_weight(kg weight, mg/kg rate, mg ceiling) {
+    return min(weight * rate, ceiling);
+}
+
+/// Surface-based dose (chemotherapy and others), never above the ceiling.
+function mg dose_by_surface(m^2 surface, mg/m^2 rate, mg ceiling) {
+    return min(surface * rate, ceiling);
+}
+
+/// A dose rounded down to what can be measured, e.g. to the nearest 10 mg or 0.5 mL.
+function mg round_down_to(mg dose, mg step) {
+    if (step <= 0 mg) { throw "step must be more than 0"; }
+    return floor(dose / step) * step;
+}
+
+/// Divide a daily total into equal doses.
+function mg divided_dose(mg daily, int times_a_day) {
+    if (times_a_day < 1) { throw "at least one dose a day"; }
+    return daily / times_a_day;
+}
+
+/// Whether a dose given this many times a day stays within the daily maximum.
+function bool within_daily_max(mg dose, int times_a_day, mg daily_max) {
+    return dose * times_a_day <= daily_max;
+}
+
+/// A dose reduced for kidney function: the full dose at or above the threshold clearance,
+/// else the dose times the fraction from the drug label (for example 0.5).
+function mg renal_adjusted_dose(mg dose, mL/min clearance, mL/min threshold, Number fraction) {
+    if (fraction <= 0 || fraction > 1) { throw "fraction must be more than 0 and at most 1"; }
+    return clearance >= threshold ? dose : dose * fraction;
+}
+
+// ---- liquids and infusions ---------------------------------------------------------------
+
+/// Volume of a liquid medicine that holds the dose, e.g. 240 mg of 120 mg/5 mL -> 10 mL.
+function mL volume_for_dose(mg dose, mg/mL concentration) {
+    if (concentration <= 0 mg/mL) { throw "concentration must be more than 0"; }
+    return dose / concentration;
+}
+
+/// Pump rate for a dose per hour, e.g. 50 mg/h of a 1 mg/mL infusion -> 50 mL/h.
+function mL/hours infusion_rate(mg/hours dose_rate, mg/mL concentration) {
+    if (concentration <= 0 mg/mL) { throw "concentration must be more than 0"; }
+    return dose_rate / concentration;
+}
+
+/// Pump rate for a weight-based infusion, e.g. dopamine 5 mcg/kg/min.
+function mL/hours infusion_rate_per_kg(mcg/kg/min dose_rate, kg weight, mg/mL concentration) {
+    if (concentration <= 0 mg/mL) { throw "concentration must be more than 0"; }
+    return dose_rate * weight / concentration;
+}
+
+/// The dose a running infusion is giving, per kg per minute.
+function mcg/kg/min dose_from_rate(mL/hours rate, mg/mL concentration, kg weight) {
+    return rate * concentration / weight;
+}
+
+/// Gravity drip: drops per minute for a volume over a time, with the giving set's
+/// drop factor (drops per mL: 20 for most adult sets, 60 for paediatric micro-drip sets).
+function Number drops_per_minute(mL volume, hours time, Number drop_factor) {
+    if (time <= 0 hours) { throw "time must be more than 0"; }
+    return round(volume / 1 mL * drop_factor / (time / 1 min));
+}
+
+/// Volume of stock to dilute to a final volume at the target strength (C1 V1 = C2 V2).
+function mL stock_volume(mg/mL stock, mg/mL target, mL final_volume) {
+    if (target > stock) { throw "the target can't be stronger than the stock"; }
+    return target * final_volume / stock;
+}
+
+/// Concentration after adding a dose to a volume of fluid.
+function mg/mL concentration_of(mg dose, mL volume) {
+    if (volume <= 0 mL) { throw "volume must be more than 0"; }
+    return dose / volume;
+}

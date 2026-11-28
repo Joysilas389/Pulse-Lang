@@ -1,0 +1,32 @@
+import "renal.pulse";
+
+test "unit conversion of creatinine" {
+    assert round(creatinine_to_mg_dl(88.4 umol/L), 2) == 1 mg/dL;
+    assert round(creatinine_to_umol_l(1.2 mg/dL)) == 106 umol/L;
+}
+
+test "CKD-EPI 2021 reference values" {
+    // worked by hand from the equation: female 50 y, 0.7 mg/dL -> 105; male 60 y, 1.0 mg/dL -> 86
+    assert round(egfr_ckd_epi(0.7 mg/dL, 50, true)) == 105 mL/min;
+    assert round(egfr_ckd_epi(1.0 mg/dL, 60, false)) == 86 mL/min;
+    assert throws "Thrown" { egfr_ckd_epi(1.0 mg/dL, 12, false); }
+}
+
+test "Schwartz and Cockcroft-Gault" {
+    assert round(egfr_schwartz(110 cm, 0.5 mg/dL)) == 91 mL/min;
+    assert round(creatinine_clearance(60, 70 kg, 1.0 mg/dL, false)) == 78 mL/min;
+    assert round(creatinine_clearance(60, 70 kg, 1.0 mg/dL, true)) == 66 mL/min;
+}
+
+test "stages" {
+    assert ckd_stage(95 mL/min) == "G1";
+    assert ckd_stage(50 mL/min) == "G3a";
+    assert ckd_stage(10 mL/min) == "G5";
+    assert ckd_stage_meaning("G4") == "severely decreased";
+    assert albuminuria_stage(35 mg/mmol) == "A3";
+    assert aki_stage(1.0 mg/dL, 1.6 mg/dL, 0.6 mg/dL) == 1;
+    assert aki_stage(1.0 mg/dL, 2.4 mg/dL, 1.4 mg/dL) == 2;
+    assert aki_stage(1.0 mg/dL, 1.1 mg/dL, 0.1 mg/dL) == 0;
+    assert aki_stage_urine(0.4 mL/kg/h, 13) == 2;
+    assert renal_dose_band(25 mL/min) == "10-29";
+}

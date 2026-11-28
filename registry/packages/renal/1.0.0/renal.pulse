@@ -1,0 +1,101 @@
+/// Kidney function: eGFR, creatinine clearance, CKD and AKI stages, dose bands.
+/// Formulas: CKD-EPI 2021 (race-free), bedside Schwartz (children), Cockcroft-Gault,
+/// KDIGO 2012 CKD and AKI staging. Check results against your local guidelines.
+
+/// eGFR in mL/min per 1.73 m^2 of body surface (the usual way eGFR is reported).
+type EGFR = mL/min;
+
+/// Creatinine in micromol/L (most labs outside the USA) to mg/dL (88.4 micromol/L = 1 mg/dL).
+function mg/dL creatinine_to_mg_dl(umol/L creatinine) {
+    return creatinine / (1 umol/L) / 88.4 * 1 mg/dL;
+}
+
+/// Creatinine in mg/dL to micromol/L.
+function umol/L creatinine_to_umol_l(mg/dL creatinine) {
+    return creatinine / (1 mg/dL) * 88.4 * 1 umol/L;
+}
+
+/// Adults (18 and over): CKD-EPI 2021 creatinine equation, without race.
+function EGFR egfr_ckd_epi(mg/dL creatinine, int age, bool female) {
+    if (age < 18) { throw "CKD-EPI is for adults: use egfr_schwartz for children"; }
+    if (creatinine <= 0 mg/dL) { throw "creatinine must be more than 0"; }
+    Number kappa = female ? 0.7 : 0.9;
+    Number alpha = female ? -0.241 : -0.302;
+    Number ratio = creatinine / (1 mg/dL) / kappa;
+    Number value = 142 * pow(min(ratio, 1), alpha) * pow(max(ratio, 1), -1.2) * pow(0.9938, age);
+    if (female) { value = value * 1.012; }
+    return value * 1 mL/min;
+}
+
+/// Children: bedside Schwartz, 0.413 x height (cm) / creatinine (mg/dL).
+function EGFR egfr_schwartz(cm height, mg/dL creatinine) {
+    if (creatinine <= 0 mg/dL) { throw "creatinine must be more than 0"; }
+    return 0.413 * (height / 1 cm) / (creatinine / 1 mg/dL) * 1 mL/min;
+}
+
+/// Creatinine clearance (Cockcroft-Gault), used by many drug labels for dose adjustment.
+function mL/min creatinine_clearance(int age, kg weight, mg/dL creatinine, bool female) {
+    if (creatinine <= 0 mg/dL) { throw "creatinine must be more than 0"; }
+    Number value = (140 - age) * (weight / 1 kg) / (72 * (creatinine / 1 mg/dL));
+    if (female) { value = value * 0.85; }
+    return value * 1 mL/min;
+}
+
+/// KDIGO GFR category: "G1", "G2", "G3a", "G3b", "G4" or "G5".
+function Text ckd_stage(EGFR egfr) {
+    if (egfr >= 90 mL/min) { return "G1"; }
+    if (egfr >= 60 mL/min) { return "G2"; }
+    if (egfr >= 45 mL/min) { return "G3a"; }
+    if (egfr >= 30 mL/min) { return "G3b"; }
+    if (egfr >= 15 mL/min) { return "G4"; }
+    return "G5";
+}
+
+/// Words for a GFR category.
+function Text ckd_stage_meaning(Text stage) {
+    switch (stage) {
+        case "G1" -> return "normal or high";
+        case "G2" -> return "mildly decreased";
+        case "G3a" -> return "mildly to moderately decreased";
+        case "G3b" -> return "moderately to severely decreased";
+        case "G4" -> return "severely decreased";
+        case "G5" -> return "kidney failure";
+        default -> throw "unknown GFR category: " + stage;
+    }
+}
+
+/// KDIGO albuminuria category from the urine albumin-to-creatinine ratio (mg/mmol): A1, A2, A3.
+function Text albuminuria_stage(mg/mmol acr) {
+    if (acr < 3 mg/mmol) { return "A1"; }
+    if (acr <= 30 mg/mmol) { return "A2"; }
+    return "A3";
+}
+
+/// KDIGO AKI stage (0 = no AKI) from creatinine: the current value against the baseline,
+/// and the rise within 48 hours. Urine output criteria are in aki_stage_urine.
+function int aki_stage(mg/dL baseline, mg/dL current, mg/dL rise_48h) {
+    if (baseline <= 0 mg/dL) { throw "baseline creatinine must be more than 0"; }
+    Number ratio = current / baseline;
+    if (ratio >= 3 || current >= 4 mg/dL) { return 3; }
+    if (ratio >= 2) { return 2; }
+    if (ratio >= 1.5 || rise_48h >= 0.3 mg/dL) { return 1; }
+    return 0;
+}
+
+/// KDIGO AKI stage from urine output: mL/kg/h sustained for the given number of hours,
+/// or anuria for 12 hours or more.
+function int aki_stage_urine(mL/kg/h output, Number hours) {
+    if (output == 0 mL/kg/h && hours >= 12) { return 3; }
+    if (output < 0.3 mL/kg/h && hours >= 24) { return 3; }
+    if (output < 0.5 mL/kg/h && hours >= 12) { return 2; }
+    if (output < 0.5 mL/kg/h && hours >= 6) { return 1; }
+    return 0;
+}
+
+/// The usual dose-adjustment band for a drug label: ">= 50", "30-49", "10-29" or "< 10" mL/min.
+function Text renal_dose_band(mL/min clearance) {
+    if (clearance >= 50 mL/min) { return ">= 50"; }
+    if (clearance >= 30 mL/min) { return "30-49"; }
+    if (clearance >= 10 mL/min) { return "10-29"; }
+    return "< 10";
+}

@@ -1,0 +1,39 @@
+import "vitals.pulse";
+
+test "NEWS2 of a well adult is 0" {
+    var n = news2(16 breaths/min, 98 percent, false, false, 125 mmHg, 72 bpm, true, 36.8 degC);
+    assert n.total == 0;
+    assert n.risk == "low";
+}
+
+test "NEWS2 red score and high risk" {
+    var one = news2(16 breaths/min, 98 percent, false, false, 125 mmHg, 72 bpm, false, 36.8 degC);
+    assert one.total == 3 && one.red_score && one.risk == "low-medium";
+    var sick = news2(26 breaths/min, 90 percent, false, true, 95 mmHg, 125 bpm, true, 39.4 degC);
+    assert sick.total == 3 + 3 + 2 + 2 + 2 + 2;
+    assert sick.risk == "high";
+    assert news2_response("medium").contains("urgent");
+}
+
+test "NEWS2 scale 2" {
+    var air = news2(16 breaths/min, 89 percent, true, false, 125 mmHg, 72 bpm, true, 36.8 degC);
+    assert air.total == 0;
+    var o2 = news2(16 breaths/min, 97 percent, true, true, 125 mmHg, 72 bpm, true, 36.8 degC);
+    assert o2.total == 3 + 2;
+}
+
+test "sepsis screens" {
+    assert qsofa(24 breaths/min, 98 mmHg, false) == 2;
+    assert sirs(38.5 degC, 110 bpm, 18 breaths/min, 13) == 3;
+    assert round(shock_index(120 bpm, 100 mmHg), 1) == 1.2;
+    assert mean_arterial_pressure(120 mmHg, 60 mmHg) == 80 mmHg;
+}
+
+test "children" {
+    assert child_heart_rate_flag(3, 150 bpm) == "high";
+    assert child_heart_rate_flag(0, 130 bpm) == "normal";
+    assert child_resp_rate_flag(8, 18 breaths/min) == "low";
+    assert child_systolic_low(1) == 80 mmHg;
+    assert imci_fast_breathing(6, 52 breaths/min);
+    assert !imci_fast_breathing(30, 38 breaths/min);
+}
