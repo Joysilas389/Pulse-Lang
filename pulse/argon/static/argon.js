@@ -339,36 +339,72 @@ function completeWords() {
   if (tab && tab.kind === "file") (tab.content.match(/[A-Za-z_][A-Za-z0-9_]{2,}/g) || []).forEach(w => words.has(w) || words.set(w, "in file"));
   return words;
 }
+let compSeq = 0;
 function completeUpdate(force = false) {
   if (!editor || !editor.tab) return;
   const ta = editor.ta, a = ta.selectionStart;
   const before = ta.value.slice(0, a);
   const m = before.match(/[A-Za-z_$][A-Za-z0-9_]*$/);
   const word = m ? m[0].replace(/^\$/, "") : "";
-  if ((!force && word.length < 2) || /\/\/[^\n]*$/.test(before.slice(lineStart(ta.value, a)))) return completeHide();
+  const inComment = /\/\/[^\n]*$/.test(before.slice(lineStart(ta.value, a)));
+  if (inComment) return completeHide();
+  // after a dot: ask Argon what this object, enum or library has
+  if (/[A-Za-z0-9_)\]]\s*\.[A-Za-z0-9_]*$/.test(before) && !/\d\.\d*$/.test(before)) return completeDot();
+  if (!force && word.length < 2) return completeHide();
   const words = completeWords();
   const lw = word.toLowerCase();
   const items = [...words.entries()].filter(([w]) => w !== word && w.toLowerCase().startsWith(lw))
-    .sort((x, y) => (x[1] === "yours" ? -1 : 0) - (y[1] === "yours" ? -1 : 0) || x[0].length - y[0].length).slice(0, 40);
+    .sort((x, y) => (x[1] === "yours" ? -1 : 0) - (y[1] === "yours" ? -1 : 0) || x[0].length - y[0].length).slice(0, 40)
+    .map(([w, kind]) => ({ label: w, insert: w, kind, detail: "", back: 0 }));
+  completeShow(items, a - word.length, null);
+}
+function completeDot() {
+  const ta = editor.ta, tab = editor.tab, seq = ++compSeq;
+  const offset = ta.selectionStart;
+  api("complete", { path: tab.path, content: ta.value, offset }).then(r => {
+    if (seq !== compSeq || editor.tab !== tab || ta.selectionStart !== offset) return;
+    const typed = ta.value.slice(r.start, offset).split(".").pop();
+    if (!r.items || !r.items.length || (r.items.length === 1 && r.items[0].label === typed)) return completeHide();
+    completeShow(r.items, r.start, r);
+  }).catch(() => completeHide());
+}
+function completeShow(items, start, info) {
   if (!items.length) return completeHide();
-  comp = { items, i: 0, start: a - word.length, open: true };
+  const a = editor.ta.selectionStart;
+  comp = { items, i: 0, start, open: true, info };
   const box = $("#complete");
   box.innerHTML = "";
-  items.forEach(([w, kind], k) => box.append(el("div", { class: k === 0 ? "on" : "", onmousedown: ev => { ev.preventDefault(); comp.i = k; completeAccept(); } },
-    el("span", { text: w }), el("small", { text: kind }))));
+  if (info && info.type) box.append(el("p", { class: "comp-head", text: info.lib ? `${info.lib} library${info.imported ? "" : " · adds import " + info.lib + ";"}` : info.type }));
+  items.forEach((it, k) => box.append(el("div", { class: k === 0 ? "on" : "", title: it.detail || "", onmousedown: ev => { ev.preventDefault(); comp.i = k; completeAccept(); } },
+    el("span", { text: it.label }), el("em", { text: it.detail || "" }), el("small", { text: it.kind }))));
   const p = editor.pos(a);
   const r = editor.box.getBoundingClientRect();
   const x = r.left + 10 + (p.col - 1) * editor.charW - editor.ta.scrollLeft;
   const y = r.top + 4 + p.line * editor.lineH - editor.ta.scrollTop;
-  box.style.left = Math.min(x, innerWidth - 200) + "px";
-  box.style.top = (y + 210 > innerHeight ? y - editor.lineH - Math.min(220, items.length * 20 + 4) : y) + "px";
+  box.style.maxWidth = (innerWidth - 8) + "px";
+  box.style.top = (y + 230 > innerHeight ? y - editor.lineH - Math.min(240, items.length * 20 + 24) : y) + "px";
+  box.style.left = "0px";
   box.classList.remove("hidden");
+  box.style.left = Math.max(4, Math.min(x, innerWidth - box.offsetWidth - 4)) + "px";
 }
-function completeHide() { comp.open = false; $("#complete").classList.add("hidden"); }
+function completeHide() { comp.open = false; compSeq++; $("#complete").classList.add("hidden"); }
 function completeAccept() {
-  const [w] = comp.items[comp.i];
+  const it = comp.items[comp.i], info = comp.info;
   const ta = editor.ta;
-  ta.setRangeText(w, comp.start, ta.selectionStart, "end");
+  let start = comp.start, end = ta.selectionStart;
+  let ins = it.insert;
+  // don't double the brackets if they are already there
+  if (ins.endsWith("()") && ta.value.slice(end, end + 1) === "(") ins = ins.slice(0, -2);
+  ta.setRangeText(ins, start, end, "end");
+  if (it.back && ins.endsWith(")")) ta.selectionStart = ta.selectionEnd = ta.selectionStart - it.back;
+  if (info && info.lib && !info.imported) {
+    const caret = ta.selectionStart;
+    const imports = [...ta.value.matchAll(/^\s*import\s[^\n]*\n/gm)];
+    const at = imports.length ? imports[imports.length - 1].index + imports[imports.length - 1][0].length : 0;
+    const line = `import ${info.lib};\n` + (imports.length ? "" : "\n");
+    ta.setRangeText(line, at, at, "preserve");
+    ta.selectionStart = ta.selectionEnd = caret + line.length;
+  }
   completeHide(); ta.dispatchEvent(new Event("input")); completeHide();
 }
 function completeKey(e) {

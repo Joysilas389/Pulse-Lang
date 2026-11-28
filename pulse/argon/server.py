@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import re
 import os
 import secrets
 import shutil
@@ -156,6 +157,7 @@ class Argon:
         self.root = os.path.realpath(root)
         self.token = secrets.token_urlsafe(24)
         self.terminals: dict = {}
+        self.compiled: dict = {}      # path -> (prog, syms) of the last version that compiled
         self.bin = self._make_bin()
 
     def _make_bin(self) -> str:
@@ -294,7 +296,34 @@ class Argon:
         except RecursionError:
             return {"problems": [{"kind": "SyntaxError", "message": "the code is nested too deeply", "line": 1,
                                   "col": 1, "hint": None, "severity": "error", "file": rel}], "outline": None}
+        self.compiled[os.path.realpath(p)] = (prog, syms)
         return {"problems": [self._diag(d) for d in warnings], "outline": self._outline(prog, syms, p)}
+
+    def complete(self, rel: str, content: str, offset: int) -> dict:
+        """What can follow the dot at `offset`: fields, actions, enum values or a library's functions."""
+        from .complete import complete
+        from ..packages import library_root
+        p = self.path(rel, must_exist=False)
+        offset = max(0, min(int(offset), len(content)))
+        # Compile the code as it is now, without the half-typed `.name`, so new variables are known;
+        # if that fails, use the last version that compiled.
+        before = content[:offset]
+        m = re.search(r"\.[A-Za-z_0-9]*$", before)
+        compiled = None
+        if m:
+            ls, le = before.rfind("\n") + 1, content.find("\n", offset)
+            le = len(content) if le < 0 else le
+            # first without `.name`, then without the whole line (`echo patient` alone may be a PHI error)
+            for attempt in (before[:m.start()] + content[offset:], content[:ls] + content[le:]):
+                try:
+                    prog, syms, _ = compile_source(attempt, p)
+                    compiled = self.compiled[os.path.realpath(p)] = (prog, syms)
+                    break
+                except (CompileErrors, PulseError, RecursionError):
+                    pass
+            else:
+                compiled = self.compiled.get(os.path.realpath(p))
+        return complete(compiled, p, content, offset, library_root(os.path.dirname(p) or self.root))
 
     def _diag(self, d) -> dict:
         f = d.file
@@ -585,6 +614,8 @@ def make_handler(app: Argon):
                 return app.delete(d.get("path", ""))
             if route == "check":
                 return app.check(d.get("path", "untitled.pulse"), d.get("content", ""))
+            if route == "complete":
+                return app.complete(d.get("path", ""), d.get("content", ""), d.get("offset", 0))
             if route == "simulate":
                 return app.simulate(d.get("path", "untitled.pulse"), d.get("content", ""))
             if route == "doc":

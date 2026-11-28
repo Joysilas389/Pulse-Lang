@@ -41,6 +41,14 @@ answered there), **Test** (runs its `test` blocks), **Safety doc** (the clinical
 The Run and Terminal windows each have a **Copy** button. It copies everything in the window, or
 only the part you selected if you highlighted some text first.
 
+## Dot completion
+
+Typing a dot drops down what can follow it, with types: a class's fields and actions after
+`child.`, Text and list actions after `note.` or `kids.`, `year/month/day` after a date,
+`code/system/display` after a code, an enum's values after `Triage.`, and everything a
+library offers after `fluids.` (accepting adds `import fluids;` if needed). It uses the
+types the checker worked out, so chains like `kids.first().born.` work too.
+
 ## Keys
 
 | Keys | Action |

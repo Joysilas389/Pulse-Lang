@@ -197,6 +197,7 @@ def _safe_file(rel: str) -> None:
 
 def install(root: str, spec: str, out=print, _seen: set | None = None) -> dict:
     """Install `name`, `name@1.2.0` or a local folder path. Returns the library's pulse-lib.json."""
+    top = _seen is None
     _seen = _seen if _seen is not None else set()
     if os.path.isdir(spec):
         meta, files = _from_folder(spec)
@@ -208,6 +209,9 @@ def install(root: str, spec: str, out=print, _seen: set | None = None) -> dict:
     if name in _seen:
         return meta
     _seen.add(name)
+    # dependencies first, so a library that imports another one can be checked
+    for dep, ver in (meta.get("dependencies") or {}).items():
+        install(root, f"{dep}@{ver}" if ver and ver != "*" else dep, out, _seen)
     have = installed(root).get(name)
     target = os.path.join(root, MODULES, name)
     if have and have.get("version") == meta["version"]:
@@ -231,10 +235,8 @@ def install(root: str, spec: str, out=print, _seen: set | None = None) -> dict:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
         out(f"installed {name} {meta['version']}" + (f" (was {have['version']})" if have else ""))
-    for dep, ver in (meta.get("dependencies") or {}).items():
-        install(root, f"{dep}@{ver}" if ver and ver != "*" else dep, out, _seen)
     manifest = read_manifest(root)
-    if manifest is not None and os.path.isfile(os.path.join(root, MANIFEST)) and len(_seen) == 1:
+    if manifest is not None and os.path.isfile(os.path.join(root, MANIFEST)) and top:
         deps = manifest.setdefault("dependencies", {})
         if deps.get(name) != meta["version"]:
             deps[name] = meta["version"]
