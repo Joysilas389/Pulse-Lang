@@ -1,6 +1,6 @@
 # The Pulse Language Specification
 
-**Version 1.7 (draft).** This document defines what a valid Pulse program is and what it
+**Version 1.8 (draft).** This document defines what a valid Pulse program is and what it
 means. When the implementation and this document disagree, that is a bug in one of them.
 
 Pulse runs a program in two phases:
@@ -839,6 +839,28 @@ tests.
 **Not included (on purpose).** Threads and async (handlers run one at a time, which keeps
 clinical logic predictable), a general `null` (missing values are explicit), reflection,
 and namespaces (use `import "file.pulse"`).
+
+## 9i. PostgreSQL records (v1.8)
+
+`records("postgres://USER@HOST[:PORT]/DATABASE[?sslmode=MODE]", encrypted: true)` keeps
+records in PostgreSQL instead of a SQLite file (`postgresql://` also works). Behaviour is
+the same as SQLite: versions, doses, the audit hash chain, encryption with `PULSE_DB_KEY`,
+and one transaction per run or api call. It needs the `pg8000` package; without it,
+`records()` is a `DataError` that says how to install it.
+
+- The password comes from `PULSE_DB_PASSWORD`. A password inside any `scheme://user:pw@`
+  address written in the program is a compile error (`SecretInCode`); this also applies
+  to `http_get` / `http_post`.
+- `sslmode`: `verify-full` (default for other computers; `PULSE_DB_CA` names a private CA
+  file), `require`, `prefer` (default for localhost) or `disable`. `prefer` and `disable`
+  are refused for other computers. A literal address is checked at compile time.
+- Tables are prefixed `pulse_`. Table creation, record numbers (`INSERT ... ON CONFLICT
+  ... RETURNING`), record versions (`SELECT ... FOR UPDATE`) and audit appends (table
+  lock) are safe with several computers writing at once.
+- `find()` returns records in the order they were first saved.
+- The audit log records the address without its query string.
+
+Setup and a safety checklist for servers are in `docs/POSTGRES.md`.
 
 ## 10. Privacy: PHI taint
 

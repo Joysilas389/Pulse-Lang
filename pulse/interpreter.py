@@ -638,8 +638,8 @@ class Interpreter:
                 raise PulseError("DataError", str(err))
         self.user = user
         if getattr(self, "store_path", None):
-            from .store import Store
-            self.store = Store(self.store_path, getattr(self, "store_key", None))
+            from .store import open_store
+            self.store = open_store(self.store_path, getattr(self, "store_key", None))
         try:
             self.record("api_call", {"function": name, "line": mi.decl.line})
             value, _ = self.invoke(mi, None, Env(), values=([], kwargs))
@@ -1559,9 +1559,10 @@ class Interpreter:
         if n == "records":
             if self.store is not None:
                 self.fail(e, "DataError", "records() is already open")
-            from .store import Store, StoreError
+            from .store import StoreError, is_postgres, open_store, safe_url
             base = os.path.dirname(getattr(e, "file", None) or "")
-            full = args[0] if os.path.isabs(args[0]) else os.path.join(base, args[0])
+            pg = is_postgres(args[0])
+            full = args[0] if pg or os.path.isabs(args[0]) else os.path.join(base, args[0])
             passphrase = None
             if kw.get("encrypted"):
                 passphrase = os.environ.get("PULSE_DB_KEY")
@@ -1569,7 +1570,7 @@ class Interpreter:
                     self.fail(e, "DataError", "encrypted records need a passphrase in PULSE_DB_KEY",
                               "in Termux: export PULSE_DB_KEY='a long phrase only you know' (never put it in the code)")
             try:
-                self.store = Store(full, passphrase)
+                self.store = open_store(full, passphrase)
             except StoreError as err:
                 self.fail(e, "DataError", str(err))
             self.store_path, self.store_key = full, passphrase
@@ -1578,7 +1579,7 @@ class Interpreter:
                 self.history.append({"source": d["source"], "patient": None, "ref": d["patient"],
                                      "value": Quantity(d["value"], dict(d["units"])), "time": d["at"] - start,
                                      "by": d["by"], "trace": d["trace"], "anon": None})
-            self.record("records", {"file": os.path.basename(args[0]), "line": e.line})
+            self.record("records", {"file": safe_url(args[0]) if pg else os.path.basename(args[0]), "line": e.line})
             return None
         if n == "save":
             self.need_store(e, "save()")

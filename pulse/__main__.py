@@ -344,6 +344,11 @@ SNOMED CT code fails its check digit (usually a typing mistake). Examples:
 did not get that error. Run 'pulse test file.pulse' to see every failing test.""",
     "LoopLimit": """A while loop ran over 10 million times and was stopped. Check that its
 condition eventually becomes false.""",
+    "SecretInCode": """A password is written inside a database or web address in the program, e.g.
+records("postgres://pulse:secret@host/ward"). Anyone who can read the code (or its git
+history) could read it. Remove it and set it in the terminal instead:
+    export PULSE_DB_PASSWORD='...'
+Pulse reads it from there when it connects.""",
     "RegexError": """A pattern given to matches(), find_all() or replace_all() is not a valid
 regular expression, e.g. an unclosed [ or (. Escape special characters with a
 backslash: "\\." for a dot, "\\(" for a bracket.""",

@@ -1,0 +1,30 @@
+// Pulse v1.8: one clinic database shared by several computers (PostgreSQL).
+//
+// Before running (in the terminal, never in this file):
+//   export PULSE_DB_PASSWORD='the database password'
+//   export PULSE_DB_KEY='your own long phrase'      // encrypts names before they leave Pulse
+// See docs/POSTGRES.md to set up PostgreSQL on Termux or a hospital server.
+
+import ehr;
+
+/// The clinic's shared database. Change the user, host and database name for your server.
+/// Another computer would be e.g. postgres://pulse@db.clinic.local/clinic (TLS is then required).
+records("postgres://pulse@localhost/clinic", encrypted: true);
+
+function Patient findOrRegister(String mrn) {
+    for (Patient p : find(Patient)) {
+        if (p.mrn == mrn) { return p; }
+    }
+    Patient p = new Patient(name: "Ama Owusu", mrn: mrn, born: date("2022-03-14"), sex: Sex.female);
+    save(p);
+    return p;
+}
+
+Patient ama = findOrRegister("KBTH-001234");
+save(new Encounter(patient: id_of(ama), department: "Paediatrics", reason: "fever review", start: today()));
+
+int visits = find(Encounter).filter(e -> e.patient == id_of(ama)).length;
+echo "Patient record: " + id_of(ama);
+echo "Visits so far: " + visits;
+echo "Audit log intact: " + verify_audit();
+log("shared clinic run finished", level: "info");
