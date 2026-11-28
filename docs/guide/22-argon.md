@@ -58,6 +58,16 @@ and more) sits above the keyboard, because those are awkward to type on a phone.
   margin to read the message. The same messages are listed under **Problems**.
 - **Suggestions** appear as you type: names from your program, Pulse's built-ins, units
   and installed libraries. Press Enter or Tab to accept one.
+- **Type a dot** to see what can follow it, with each item's type:
+  - after a variable such as `child.`: the fields and actions of its class
+    (`weight  kg`, `dose()  → mg`). Confidential fields are marked, and after
+    `deidentify()` they are left out;
+  - after Text, a list, a map, a date, a code or a dose: their actions and parts
+    (`note.upper()`, `kids.first()`, `born.year`, `dx.display`, `dose.to(...)`);
+  - after an enum name such as `Triage.`: its values;
+  - after a library name such as `fluids.`: everything the library offers. Choosing one
+    writes just the function's name, since library functions are used without a prefix,
+    and adds `import fluids;` at the top if it isn't there yet.
 - Brackets and quotes close themselves.
 - Files save themselves a few seconds after you stop typing (or press Ctrl+S).
 

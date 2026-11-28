@@ -32,7 +32,7 @@ BUILTINS = {"consult", "panel", "resolve", "print", "text", "pseudonymize", "sig
             "extract", "mentions", "redact", "records", "save", "find", "id_of", "has_consent",
             "choose", "pick", "given_doses",
             # everyday tools (v1.1)
-            "number", "is_number", "range", "sum", "sqrt", "pow",
+            "number", "is_number", "range", "sum", "sqrt", "pow", "ln", "exp", "log10",
             "read_text", "write_text", "append_text", "file_exists",
             "to_json", "from_json", "read_json", "write_json",
             # dates and codes (v1.3)
@@ -62,7 +62,7 @@ METHOD_ALIASES = {"startsWith": "starts_with", "endsWith": "ends_with", "indexOf
                   "isEmpty": "is_empty", "removeAt": "remove_at", "toLowerCase": "lower",
                   "toUpperCase": "upper", "toUpper": "upper", "toLower": "lower",
                   "replaceAll": "replace_all", "findAll": "find_all"}
-STDLIB_FUNCS = {"number", "is_number", "range", "sum", "sqrt", "pow", "read_text", "write_text",
+STDLIB_FUNCS = {"number", "is_number", "range", "sum", "sqrt", "pow", "ln", "exp", "log10", "read_text", "write_text",
                 "append_text", "file_exists", "to_json", "from_json", "read_json", "write_json",
                 "date", "today", "age_years", "age_months", "age_days",
                 "format", "random_int", "shuffle", "random_seed", "log", "http_get", "http_post",
@@ -136,6 +136,7 @@ class Symbols:
     protocols: dict = field(default_factory=dict)  # name -> ProtocolDecl
     tests: list = field(default_factory=list)      # TestDecl
     top_vars: dict = field(default_factory=dict)   # name -> (type text, confidential?) after top level
+    decls: list = field(default_factory=list)      # (name, T, line, file) of every variable, for Argon's completion
 
 
 @dataclass
@@ -500,6 +501,7 @@ class Checker:
         if name in self.scopes[-1]:
             self.err(node, "NameError", f"'{name}' is already declared in this scope")
         self.scopes[-1][name] = Var(t, taint)
+        self.syms.decls.append((name, t, getattr(node, "line", 0), getattr(node, "file", None)))
 
     def lookup(self, name: str) -> Var | None:
         for s in reversed(self.scopes):
@@ -1363,6 +1365,8 @@ class Checker:
                 return BOOL, taint
             if op == "+" and isinstance(lt, TextT) and isinstance(rt, TextT):
                 return TEXT, taint
+            if op in ("<", "<=", ">", ">=") and isinstance(lt, TextT) and isinstance(rt, TextT):
+                return BOOL, taint            # alphabetical order, e.g. code ranges "A00" <= c < "C00"
             if op in ("==", "!=") and (self.assignable(lt, rt) or self.assignable(rt, lt)):
                 return BOOL, taint
             self.err(e, "TypeError", f"unsupported operands for '{op}': {lt} and {rt}",
@@ -1841,6 +1845,12 @@ class Checker:
                 for a, (t, _) in zip(e.args, args):
                     if not plain_number(t):
                         self.err(a, "TypeError", f"pow() works on plain Numbers, got {t}")
+            return NUMBER, taint
+        if name in ("ln", "exp", "log10"):
+            if need(1, f"{name}() takes one plain Number, e.g. {name}(2)"):
+                if not plain_number(args[0][0]):
+                    self.err(e.args[0], "TypeError", f"{name}() works on plain Numbers, got {args[0][0]}",
+                             "divide by the unit first, e.g. ln(creatinine / 1 mg/dL)")
             return NUMBER, taint
         if name == "read_text":
             if need(1, 'read_text() takes a file name, e.g. read_text("note.txt")') and not is_text(0):

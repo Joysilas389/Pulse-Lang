@@ -1405,6 +1405,15 @@ class Interpreter:
             if q.value < 0:
                 self.fail(e, "ArithmeticError", "square root of a negative number")
             return Quantity(math.sqrt(q.value), {u: x // 2 for u, x in q.units.items()})
+        if n in ("ln", "exp", "log10"):
+            import math
+            x = float(args[0].value)
+            if n != "exp" and x <= 0:
+                self.fail(e, "ArithmeticError", f"{n}() of a number that is not above 0")
+            try:
+                return Quantity({"ln": math.log, "exp": math.exp, "log10": math.log10}[n](x))
+            except OverflowError:
+                self.fail(e, "ArithmeticError", f"{n}() result is too large")
         if n == "pow":
             try:
                 v = float(args[0].value) ** float(args[1].value)
@@ -2020,6 +2029,8 @@ class Interpreter:
             return self.equal(a, b)
         if op == "!=":
             return not self.equal(a, b)
+        if isinstance(a, str) and isinstance(b, str) and op in ("<", "<=", ">", ">="):
+            return {"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]
         if isinstance(a, str) or isinstance(b, str):
             return (a if isinstance(a, str) else fmt(a)) + (b if isinstance(b, str) else fmt(b))
         if isinstance(a, _date) or isinstance(b, _date):
