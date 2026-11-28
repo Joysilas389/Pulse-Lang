@@ -1,0 +1,49 @@
+import "terminology.pulse";
+
+test "ICD-11 chapters and parts" {
+    assert icd11_chapter("1F40") == 1;
+    assert icd11_chapter("CA40.0") == 12;
+    assert icd11_chapter("ba00") == 11;
+    assert icd11_chapter("XN6P4") == 0;
+    assert icd11_chapter_title(12) == "Diseases of the respiratory system";
+    assert icd11_stem("CA40.0&XN6P4") == "CA40.0";
+    assert icd11_category("CA40.0&XN6P4") == "CA40";
+    assert icd11_extensions("CA40.0&XN6P4&XK8G") == ["XN6P4", "XK8G"];
+    assert throws "Thrown" { icd11_chapter("I99"); }
+}
+
+test "ICD-10" {
+    assert icd10_chapter("J18.9") == 10;
+    assert icd10_chapter("D64") == 3;
+    assert icd10_chapter("H66") == 8;
+    assert icd10_chapter_title(1) == "Certain infectious and parasitic diseases";
+    assert icd10_to_icd11("J18.9") == "CA40";
+    assert icd10_to_icd11("e11.65") == "5A11";
+    assert icd10_to_icd11("Z00") == "";
+}
+
+test "LOINC" {
+    assert loinc_check_digit("2345") == 7;
+    assert loinc_valid("2345-7");
+    assert loinc_valid("59408-5");
+    assert !loinc_valid("2345-8");
+    assert !loinc_valid("abc");
+    assert loinc_for("Glucose") == "2345-7";
+    assert loinc_valid(loinc_for("heart_rate"));
+}
+
+test "SNOMED CT" {
+    assert snomed_valid("38341003");
+    assert snomed_valid(snomed_for("malaria"));
+    assert !snomed_valid("38341004");
+    assert snomed_kind("38341003") == "concept";
+    assert snomed_for("unknown thing") == "";
+}
+
+test "guess the system" {
+    assert code_system_of("2345-7") == "LOINC";
+    assert code_system_of("38341003") == "SNOMED";
+    assert code_system_of("J18.9") == "ICD10";
+    assert code_system_of("CA40.0") == "ICD11";
+    assert code_system_of("hello") == "unknown";
+}

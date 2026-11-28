@@ -1,0 +1,36 @@
+import "scores.pulse";
+
+test "GCS and APGAR" {
+    assert gcs_total(4, 5, 6) == 15;
+    assert gcs_severity(gcs_total(2, 2, 4)) == "severe";
+    assert throws "Thrown" { gcs_total(5, 5, 6); }
+    assert apgar(2, 2, 1, 2, 2) == 9;
+    assert apgar_band(5) == "moderately abnormal";
+}
+
+test "CURB-65" {
+    assert curb65(true, 8 mmol/L, 32 breaths/min, 85 mmHg, 50 mmHg, 70) == 5;
+    assert curb65(false, 5 mmol/L, 18 breaths/min, 120 mmHg, 80 mmHg, 40) == 0;
+    assert curb65_advice(2).contains("moderate");
+}
+
+test "atrial fibrillation scores" {
+    assert cha2ds2_vasc(false, true, 78, false, false, false, true) == 4;
+    assert cha2ds2_vasc(false, false, 50, false, false, false, false) == 0;
+    assert has_bled(true, false, false, false, true, false, 70, false, false) == 3;
+}
+
+test "Wells and McIsaac" {
+    assert wells_pe(true, true, 110 bpm, false, false, false, false) == 7.5;
+    assert wells_pe_band(4) == "PE unlikely";
+    assert mcisaac(true, true, 38.5 degC, false, 10) == 5;
+    assert mcisaac(false, false, 37 degC, true, 50) == -1;
+}
+
+test "liver" {
+    assert child_pugh(1.5 mg/dL, 3.6 g/dL, 1.2, 1, 1) == 5;
+    assert child_pugh_class(child_pugh(2.5 mg/dL, 3.0 g/dL, 2.0, 2, 1)) == "B";
+    assert child_pugh(15 mg/L, 36 g/L, 1.0, 1, 1) == 5;     // other units convert
+    assert meld(1 mg/dL, 1, 1 mg/dL, false) == 6;
+    assert meld(3 mg/dL, 2, 2 mg/dL, false) == 25;
+}

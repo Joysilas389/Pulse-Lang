@@ -1,0 +1,12 @@
+{
+ "name": "dosing",
+ "version": "1.0.0",
+ "description": "Dose calculations: body surface area, ideal and adjusted body weight, dose by weight or surface with ceilings, renal adjustment, volumes, infusion rates, drip rates, dilutions",
+ "main": "dosing.pulse",
+ "files": [
+  "dosing.pulse",
+  "dosing_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {}
+}

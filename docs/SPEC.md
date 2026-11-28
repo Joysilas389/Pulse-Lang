@@ -582,7 +582,7 @@ Java spellings are accepted for the same methods: `startsWith`, `endsWith`, `ind
 **Functions:** `number(text)` (a `DataError` if it is not a number), `is_number(text)`,
 `range(n)` (0 to n-1), `range(a, b)` (a to b-1), `sum(list)` (keeps the unit:
 `sum(doses)` is in mg), `sqrt(x)` (units with even powers only: `sqrt(4 m^2)` is `2 m`),
-`pow(a, b)` (plain Numbers), `floor(x)`, `ceil(x)`, `round(x[, digits])`.
+`pow(a, b)` (plain Numbers), `ln(x)`, `exp(x)`, `log10(x)` (plain Numbers; `ln` and `log10` of 0 or less stop with an `ArithmeticError`), `floor(x)`, `ceil(x)`, `round(x[, digits])`.
 
 **Files** (paths are relative to the program file): `read_text(path)`,
 `write_text(path, text)`, `append_text(path, text)`, `file_exists(path)`.
@@ -894,6 +894,17 @@ program with a throwaway file folder and database, no web or AI calls, nobody to
 * `find()` on SQLite returns records in the order they were first saved, as on PostgreSQL.
 * Answers piped into `form`, `choose`, `pick` and `confirm` are echoed, so a transcript reads like
   the terminal session.
+
+## 9l. Version 1.10.1 and 1.11 additions
+
+* **Text comparison.** `<`, `<=`, `>`, `>=` compare two Text values alphabetically (by character
+  code), giving a Bool: `"J18" < "K00"` is true.
+* **Logarithms.** `ln(x)`, `exp(x)`, `log10(x)` on plain Numbers.
+* **Library dependencies.** `pulse install` installs a library's dependencies before checking it,
+  so a library may `import` another library it depends on.
+* **Foundation libraries** in the registry: `renal`, `vitals`, `scores`, `dosing`, `labs`,
+  `terminology` (see `docs/LIBRARIES.md`).
+* **Argon dot completion** (`docs/ARGON.md`).
 
 ## 10. Privacy: PHI taint
 

@@ -111,6 +111,19 @@ brackets because it is a property, not an action.
 
 Methods can be chained: `note.trim().lower()` trims, then lowers.
 
+Text can be compared with `==` and `!=`, and also with `<`, `<=`, `>` and `>=`, which
+compare alphabetically (capitals before small letters, as in a dictionary of codes):
+
+```pulse
+echo "J18" < "K00";
+echo "apple" > "banana";
+```
+
+```output
+true
+false
+```
+
 Java spellings also work: `toUpperCase()`, `toLowerCase()`, `startsWith()`,
 `endsWith()`, `indexOf()`, `isEmpty()`.
 

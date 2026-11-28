@@ -1,0 +1,243 @@
+/// Clinical terminologies: ICD-11, ICD-10, LOINC and SNOMED CT.
+/// Chapters from codes, check digits (LOINC mod 10, SNOMED Verhoeff), names for common
+/// codes, and a starter ICD-10 to ICD-11 map for conditions seen every day.
+/// The maps hold a small set of common codes. For production use, load the official tables:
+/// WHO's ICD-10/ICD-11 mapping files, the LOINC table, and a licensed SNOMED CT release.
+
+// ---- ICD-11 ---------------------------------------------------------------------------
+
+/// The ICD-11 chapter number (1-26) of a stem code, from its first character.
+/// "V" (functioning) and "X" (extension codes) return 0: they are not chapters of diseases.
+function int icd11_chapter(Text code) {
+    Text c = code.trim().upper();
+    if (c.is_empty()) { throw "empty ICD-11 code"; }
+    Text first = c.substring(0, 1);
+    Text order = "123456789ABCDEFGHJKLMNPQRS";
+    if (first == "V" || first == "X") { return 0; }
+    int k = order.index_of(first);
+    if (k < 0) { throw "not an ICD-11 code: " + code; }
+    return k + 1;
+}
+
+/// The title of an ICD-11 chapter.
+function Text icd11_chapter_title(int chapter) {
+    List<Text> titles = [
+        "Certain infectious or parasitic diseases", "Neoplasms",
+        "Diseases of the blood or blood-forming organs", "Diseases of the immune system",
+        "Endocrine, nutritional or metabolic diseases", "Mental, behavioural or neurodevelopmental disorders",
+        "Sleep-wake disorders", "Diseases of the nervous system", "Diseases of the visual system",
+        "Diseases of the ear or mastoid process", "Diseases of the circulatory system",
+        "Diseases of the respiratory system", "Diseases of the digestive system", "Diseases of the skin",
+        "Diseases of the musculoskeletal system or connective tissue", "Diseases of the genitourinary system",
+        "Conditions related to sexual health", "Pregnancy, childbirth or the puerperium",
+        "Certain conditions originating in the perinatal period", "Developmental anomalies",
+        "Symptoms, signs or clinical findings, not elsewhere classified",
+        "Injury, poisoning or certain other consequences of external causes",
+        "External causes of morbidity or mortality", "Factors influencing health status or contact with health services",
+        "Codes for special purposes", "Supplementary chapter: traditional medicine conditions"];
+    if (chapter == 0) { return "Supplementary codes (functioning or extension codes)"; }
+    if (chapter < 1 || chapter > 26) { throw "ICD-11 has chapters 1 to 26"; }
+    return titles[chapter - 1];
+}
+
+/// The stem of a postcoordinated ICD-11 code: "CA40.0&XN6P4" gives "CA40.0", "BA00/BA01" gives "BA00".
+function Text icd11_stem(Text code) {
+    Text c = code.trim().upper();
+    int amp = c.index_of("&");
+    if (amp >= 0) { c = c.substring(0, amp); }
+    int slash = c.index_of("/");
+    if (slash >= 0) { c = c.substring(0, slash); }
+    return c;
+}
+
+/// The extension codes of a postcoordinated ICD-11 code: "CA40.0&XN6P4&XK8G" gives ["XN6P4", "XK8G"].
+function List<Text> icd11_extensions(Text code) {
+    List<Text> parts = code.trim().upper().split("&");
+    List<Text> out = [];
+    for (int i = 1; i < parts.length; i++) {
+        out.append(parts[i]);
+    }
+    return out;
+}
+
+/// The ICD-11 category (the 4-character code before any dot): "CA40.0" gives "CA40".
+function Text icd11_category(Text code) {
+    Text s = icd11_stem(code);
+    int dot = s.index_of(".");
+    return dot >= 0 ? s.substring(0, dot) : s;
+}
+
+/// Starter map from common ICD-10 codes to ICD-11 stem codes. Returns "" when the code is not in it.
+function Text icd10_to_icd11(Text icd10) {
+    Map<Text, Text> m = {
+        "A00": "1A00", "A01.0": "1A07", "A15": "1B10", "B50": "1F40", "B50.9": "1F40",
+        "A41.9": "1G40", "E11": "5A11", "E11.9": "5A11", "I10": "BA00", "J45": "CA23", "J45.9": "CA23",
+        "J18": "CA40", "J18.9": "CA40", "N39.0": "GC08", "R50.9": "MG26", "D57": "3A51"};
+    Text k = icd10.trim().upper();
+    if (m.has(k)) { return m[k]; }
+    int dot = k.index_of(".");
+    if (dot >= 0 && m.has(k.substring(0, dot))) { return m[k.substring(0, dot)]; }
+    return "";
+}
+
+// ---- ICD-10 -----------------------------------------------------------------------------
+
+/// The ICD-10 chapter (1-22) of a code such as "J18.9".
+function int icd10_chapter(Text code) {
+    Text c = code.trim().upper();
+    if (c.length < 3) { throw "not an ICD-10 code: " + code; }
+    Text letter = c.substring(0, 1);
+    Number n = number(c.substring(1, 3));
+    switch (letter) {
+        case "A" -> return 1;
+        case "B" -> return 1;
+        case "C" -> return 2;
+        case "D" -> return n < 50 ? 2 : 3;
+        case "E" -> return 4;
+        case "F" -> return 5;
+        case "G" -> return 6;
+        case "H" -> return n < 60 ? 7 : 8;
+        case "I" -> return 9;
+        case "J" -> return 10;
+        case "K" -> return 11;
+        case "L" -> return 12;
+        case "M" -> return 13;
+        case "N" -> return 14;
+        case "O" -> return 15;
+        case "P" -> return 16;
+        case "Q" -> return 17;
+        case "R" -> return 18;
+        case "S" -> return 19;
+        case "T" -> return 19;
+        case "Z" -> return 21;
+        case "U" -> return 22;
+        default -> return 20;
+    }
+}
+
+/// The title of an ICD-10 chapter.
+function Text icd10_chapter_title(int chapter) {
+    List<Text> titles = [
+        "Certain infectious and parasitic diseases", "Neoplasms",
+        "Diseases of the blood and blood-forming organs and certain disorders involving the immune mechanism",
+        "Endocrine, nutritional and metabolic diseases", "Mental and behavioural disorders",
+        "Diseases of the nervous system", "Diseases of the eye and adnexa", "Diseases of the ear and mastoid process",
+        "Diseases of the circulatory system", "Diseases of the respiratory system", "Diseases of the digestive system",
+        "Diseases of the skin and subcutaneous tissue", "Diseases of the musculoskeletal system and connective tissue",
+        "Diseases of the genitourinary system", "Pregnancy, childbirth and the puerperium",
+        "Certain conditions originating in the perinatal period",
+        "Congenital malformations, deformations and chromosomal abnormalities",
+        "Symptoms, signs and abnormal clinical and laboratory findings, not elsewhere classified",
+        "Injury, poisoning and certain other consequences of external causes",
+        "External causes of morbidity and mortality", "Factors influencing health status and contact with health services",
+        "Codes for special purposes"];
+    if (chapter < 1 || chapter > 22) { throw "ICD-10 has chapters 1 to 22"; }
+    return titles[chapter - 1];
+}
+
+// ---- LOINC ------------------------------------------------------------------------------
+
+/// The LOINC mod 10 check digit for the part before the dash ("2345" gives 7).
+function int loinc_check_digit(Text number_part) {
+    Text digits = number_part.trim();
+    int total = 0;
+    int position = 0;
+    for (int i = digits.length - 1; i >= 0; i--) {
+        int d = number(digits.substring(i, i + 1));
+        if (position % 2 == 0) {
+            d = d * 2;
+            if (d > 9) { d = d - 9; }
+        }
+        total = total + d;
+        position = position + 1;
+    }
+    return (10 - total % 10) % 10;
+}
+
+/// Whether a LOINC code such as "2345-7" has the right shape and check digit.
+function bool loinc_valid(Text code) {
+    Text c = code.trim();
+    if (!c.matches("[0-9]{1,7}-[0-9]")) { return false; }
+    List<Text> parts = c.split("-");
+    return loinc_check_digit(parts[0]) == number(parts[1]);
+}
+
+/// The LOINC code of a common test or observation, by a short name such as "glucose" or "heart_rate".
+/// Returns "" for names not in the table.
+function Text loinc_for(Text name) {
+    Map<Text, Text> m = {
+        "glucose": "2345-7", "sodium": "2951-2", "potassium": "2823-3", "chloride": "2075-0",
+        "bicarbonate": "1963-8", "urea": "3091-6", "creatinine": "2160-0", "calcium": "17861-6",
+        "albumin": "1751-7", "bilirubin": "1975-2", "alt": "1742-6", "ast": "1920-8",
+        "haemoglobin": "718-7", "wbc": "6690-2", "platelets": "777-3", "hba1c": "4548-4",
+        "inr": "6301-6", "lactate": "2524-7", "crp": "1988-5",
+        "heart_rate": "8867-4", "resp_rate": "9279-1", "temperature": "8310-5", "systolic": "8480-6",
+        "diastolic": "8462-4", "spo2": "59408-5", "weight": "29463-7", "height": "8302-2", "bmi": "39156-5"};
+    Text k = name.trim().lower();
+    return m.has(k) ? m[k] : "";
+}
+
+// ---- SNOMED CT --------------------------------------------------------------------------
+
+/// Whether a SNOMED CT identifier has a valid Verhoeff check digit (the last digit).
+function bool snomed_valid(Text id) {
+    Text s = id.trim();
+    if (!s.matches("[0-9]{6,18}")) { return false; }
+    List<List<int>> d = [
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 2, 3, 4, 0, 6, 7, 8, 9, 5], [2, 3, 4, 0, 1, 7, 8, 9, 5, 6],
+        [3, 4, 0, 1, 2, 8, 9, 5, 6, 7], [4, 0, 1, 2, 3, 9, 5, 6, 7, 8], [5, 9, 8, 7, 6, 0, 4, 3, 2, 1],
+        [6, 5, 9, 8, 7, 1, 0, 4, 3, 2], [7, 6, 5, 9, 8, 2, 1, 0, 4, 3], [8, 7, 6, 5, 9, 3, 2, 1, 0, 4],
+        [9, 8, 7, 6, 5, 4, 3, 2, 1, 0]];
+    List<List<int>> p = [
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 5, 7, 6, 2, 8, 3, 0, 9, 4], [5, 8, 0, 3, 7, 9, 6, 1, 4, 2],
+        [8, 9, 1, 6, 0, 4, 3, 5, 2, 7], [9, 4, 5, 3, 1, 2, 6, 8, 7, 0], [4, 2, 8, 6, 5, 7, 3, 9, 0, 1],
+        [2, 7, 9, 3, 8, 0, 6, 4, 1, 5], [7, 0, 4, 6, 9, 1, 3, 2, 5, 8]];
+    int c = 0;
+    int position = 0;
+    for (int i = s.length - 1; i >= 0; i--) {
+        int digit = number(s.substring(i, i + 1));
+        c = d[c][p[position % 8][digit]];
+        position = position + 1;
+    }
+    return c == 0;
+}
+
+/// What a SNOMED CT identifier names: "concept", "description" or "relationship",
+/// from its partition identifier (the two digits before the check digit).
+function Text snomed_kind(Text id) {
+    Text s = id.trim();
+    if (s.length < 6) { throw "not a SNOMED CT identifier: " + id; }
+    Text partition = s.substring(s.length - 3, s.length - 1);
+    switch (partition) {
+        case "00" -> return "concept";
+        case "10" -> return "concept";
+        case "01" -> return "description";
+        case "11" -> return "description";
+        case "02" -> return "relationship";
+        case "12" -> return "relationship";
+        default -> return "other";
+    }
+}
+
+/// The SNOMED CT concept for a common condition, by a short name. Returns "" for names not in the table.
+function Text snomed_for(Text name) {
+    Map<Text, Text> m = {
+        "hypertension": "38341003", "type_2_diabetes": "44054006", "asthma": "195967001",
+        "pneumonia": "233604007", "malaria": "61462000", "sepsis": "91302008",
+        "urinary_tract_infection": "68566005", "fever": "386661006", "myocardial_infarction": "22298006",
+        "sickle_cell_anaemia": "127040003", "tuberculosis": "56717001", "hiv": "86406008"};
+    Text k = name.trim().lower();
+    return m.has(k) ? m[k] : "";
+}
+
+// ---- across systems ------------------------------------------------------------------
+
+/// Guess which system a code belongs to from its shape: "ICD11", "ICD10", "LOINC", "SNOMED" or "unknown".
+function Text code_system_of(Text code) {
+    Text c = code.trim().upper();
+    if (c.matches("[0-9]{1,7}-[0-9]")) { return "LOINC"; }
+    if (c.matches("[0-9]{6,18}")) { return "SNOMED"; }
+    if (c.matches("[A-Z][0-9]{2}(\\.[0-9A-Z]{1,4})?")) { return "ICD10"; }
+    if (c.matches("[0-9A-HJ-NP-Z][A-HJ-NP-Z][0-9][0-9A-HJ-NP-Z](\\.[0-9A-HJ-NP-Z]{1,2})?([&/].*)?")) { return "ICD11"; }
+    return "unknown";
+}

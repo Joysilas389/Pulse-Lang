@@ -1,0 +1,183 @@
+/// Vital signs: NEWS2, qSOFA, SIRS, shock index, mean arterial pressure, and normal ranges
+/// for children by age (APLS bands). Check against your local early-warning policy.
+
+/// The result of a NEWS2 score.
+class News2 {
+    int total;
+    /// true when any single parameter scored 3 (an urgent ward review even if the total is low)
+    bool red_score;
+    /// "low", "low-medium", "medium" or "high"
+    String risk;
+}
+
+/// NEWS2 (Royal College of Physicians, 2017). Use scale 2 for SpO2 only in confirmed
+/// hypercapnic respiratory failure. alert = false means new confusion, voice, pain or unresponsive.
+function News2 news2(breaths/min resp_rate, percent spo2, bool scale2, bool on_oxygen,
+                     mmHg systolic, bpm pulse, bool alert, degC temperature) {
+    List<Number> parts = [];
+
+    if (resp_rate <= 8 breaths/min) { parts.append(3); }
+    elseif (resp_rate <= 11 breaths/min) { parts.append(1); }
+    elseif (resp_rate <= 20 breaths/min) { parts.append(0); }
+    elseif (resp_rate <= 24 breaths/min) { parts.append(2); }
+    else { parts.append(3); }
+
+    if (!scale2) {
+        if (spo2 <= 91 percent) { parts.append(3); }
+        elseif (spo2 <= 93 percent) { parts.append(2); }
+        elseif (spo2 <= 95 percent) { parts.append(1); }
+        else { parts.append(0); }
+    } else {
+        if (spo2 <= 83 percent) { parts.append(3); }
+        elseif (spo2 <= 85 percent) { parts.append(2); }
+        elseif (spo2 <= 87 percent) { parts.append(1); }
+        elseif (spo2 <= 92 percent || !on_oxygen) { parts.append(0); }
+        elseif (spo2 <= 94 percent) { parts.append(1); }
+        elseif (spo2 <= 96 percent) { parts.append(2); }
+        else { parts.append(3); }
+    }
+
+    parts.append(on_oxygen ? 2 : 0);
+
+    if (systolic <= 90 mmHg) { parts.append(3); }
+    elseif (systolic <= 100 mmHg) { parts.append(2); }
+    elseif (systolic <= 110 mmHg) { parts.append(1); }
+    elseif (systolic <= 219 mmHg) { parts.append(0); }
+    else { parts.append(3); }
+
+    if (pulse <= 40 bpm) { parts.append(3); }
+    elseif (pulse <= 50 bpm) { parts.append(1); }
+    elseif (pulse <= 90 bpm) { parts.append(0); }
+    elseif (pulse <= 110 bpm) { parts.append(1); }
+    elseif (pulse <= 130 bpm) { parts.append(2); }
+    else { parts.append(3); }
+
+    parts.append(alert ? 0 : 3);
+
+    if (temperature <= 35 degC) { parts.append(3); }
+    elseif (temperature <= 36 degC) { parts.append(1); }
+    elseif (temperature <= 38 degC) { parts.append(0); }
+    elseif (temperature <= 39 degC) { parts.append(1); }
+    else { parts.append(2); }
+
+    int total = sum(parts);
+    bool red = parts.any(p -> p == 3);
+    String risk = "low";
+    if (total >= 7) { risk = "high"; }
+    elseif (total >= 5) { risk = "medium"; }
+    elseif (red) { risk = "low-medium"; }
+    return new News2(total: total, red_score: red, risk: risk);
+}
+
+/// What the NEWS2 risk asks for.
+function Text news2_response(String risk) {
+    switch (risk) {
+        case "low" -> return "ward-based response: continue routine observations";
+        case "low-medium" -> return "urgent ward-based response: a clinician reviews the patient";
+        case "medium" -> return "key threshold for urgent response: urgent review by a clinician with acute-illness skills";
+        case "high" -> return "urgent or emergency response: clinical team with critical-care skills";
+        default -> throw "unknown NEWS2 risk: " + risk;
+    }
+}
+
+/// qSOFA (Sepsis-3): one point each for RR >= 22, systolic <= 100 and altered mentation.
+/// A score of 2 or more outside the ICU flags a higher risk of a poor outcome.
+function int qsofa(breaths/min resp_rate, mmHg systolic, bool altered_mentation) {
+    int s = 0;
+    if (resp_rate >= 22 breaths/min) { s++; }
+    if (systolic <= 100 mmHg) { s++; }
+    if (altered_mentation) { s++; }
+    return s;
+}
+
+/// SIRS criteria met (0 to 4): temperature > 38 or < 36, heart rate > 90, RR > 20,
+/// white cells > 12 or < 4 (x 10^9 per litre).
+function int sirs(degC temperature, bpm heart_rate, breaths/min resp_rate, Number wbc_10e9_per_l) {
+    int s = 0;
+    if (temperature > 38 degC || temperature < 36 degC) { s++; }
+    if (heart_rate > 90 bpm) { s++; }
+    if (resp_rate > 20 breaths/min) { s++; }
+    if (wbc_10e9_per_l > 12 || wbc_10e9_per_l < 4) { s++; }
+    return s;
+}
+
+/// Shock index: heart rate / systolic pressure. Above 0.9 in adults suggests shock.
+function Number shock_index(bpm heart_rate, mmHg systolic) {
+    if (systolic <= 0 mmHg) { throw "systolic pressure must be more than 0"; }
+    return (heart_rate / 1 bpm) / (systolic / 1 mmHg);
+}
+
+/// Mean arterial pressure: (systolic + 2 x diastolic) / 3.
+function mmHg mean_arterial_pressure(mmHg systolic, mmHg diastolic) {
+    return (systolic + 2 * diastolic) / 3;
+}
+
+/// Normal ranges for children by age in years (APLS bands): heart rate.
+function bpm child_heart_rate_low(int age) {
+    if (age < 1) { return 110 bpm; }
+    if (age < 2) { return 100 bpm; }
+    if (age < 5) { return 95 bpm; }
+    if (age < 12) { return 80 bpm; }
+    return 60 bpm;
+}
+function bpm child_heart_rate_high(int age) {
+    if (age < 1) { return 160 bpm; }
+    if (age < 2) { return 150 bpm; }
+    if (age < 5) { return 140 bpm; }
+    if (age < 12) { return 120 bpm; }
+    return 100 bpm;
+}
+
+/// Normal respiratory rate range for children (APLS bands).
+function breaths/min child_resp_rate_low(int age) {
+    if (age < 1) { return 30 breaths/min; }
+    if (age < 2) { return 25 breaths/min; }
+    if (age < 5) { return 25 breaths/min; }
+    if (age < 12) { return 20 breaths/min; }
+    return 15 breaths/min;
+}
+function breaths/min child_resp_rate_high(int age) {
+    if (age < 1) { return 40 breaths/min; }
+    if (age < 2) { return 35 breaths/min; }
+    if (age < 5) { return 30 breaths/min; }
+    if (age < 12) { return 25 breaths/min; }
+    return 20 breaths/min;
+}
+
+/// Normal systolic pressure range for children (APLS bands).
+function mmHg child_systolic_low(int age) {
+    if (age < 1) { return 70 mmHg; }
+    if (age < 2) { return 80 mmHg; }
+    if (age < 5) { return 80 mmHg; }
+    if (age < 12) { return 90 mmHg; }
+    return 100 mmHg;
+}
+function mmHg child_systolic_high(int age) {
+    if (age < 1) { return 90 mmHg; }
+    if (age < 2) { return 95 mmHg; }
+    if (age < 5) { return 100 mmHg; }
+    if (age < 12) { return 110 mmHg; }
+    return 120 mmHg;
+}
+
+/// "low", "normal" or "high" for a child's heart rate.
+function Text child_heart_rate_flag(int age, bpm heart_rate) {
+    if (heart_rate < child_heart_rate_low(age)) { return "low"; }
+    if (heart_rate > child_heart_rate_high(age)) { return "high"; }
+    return "normal";
+}
+
+/// "low", "normal" or "high" for a child's respiratory rate.
+function Text child_resp_rate_flag(int age, breaths/min resp_rate) {
+    if (resp_rate < child_resp_rate_low(age)) { return "low"; }
+    if (resp_rate > child_resp_rate_high(age)) { return "high"; }
+    return "normal";
+}
+
+/// WHO IMCI fast breathing for a child with cough: 60 or more (under 2 months),
+/// 50 or more (2 to 11 months), 40 or more (12 months to 5 years).
+function bool imci_fast_breathing(int age_months, breaths/min resp_rate) {
+    if (age_months < 2) { return resp_rate >= 60 breaths/min; }
+    if (age_months < 12) { return resp_rate >= 50 breaths/min; }
+    return resp_rate >= 40 breaths/min;
+}

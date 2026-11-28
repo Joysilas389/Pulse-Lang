@@ -1,0 +1,30 @@
+import "dosing.pulse";
+
+test "body surface area and weight" {
+    assert round(bsa_mosteller(170 cm, 65 kg), 2) == 1.75 m^2;
+    assert round(bsa_dubois(170 cm, 65 kg), 2) == 1.75 m^2;
+    assert round(ideal_body_weight(180 cm, false), 1) == 75 kg;
+    assert round(adjusted_body_weight(180 cm, 120 kg, false), 1) == 93 kg;
+    assert adjusted_body_weight(180 cm, 70 kg, false) == 70 kg;
+}
+
+test "doses" {
+    assert dose_by_weight(16 kg, 15 mg/kg, 1 g) == 240 mg;
+    assert dose_by_weight(80 kg, 15 mg/kg, 1 g) == 1000 mg;
+    assert dose_by_surface(1.6 m^2, 75 mg/m^2, 200 mg) == 120 mg;
+    assert round_down_to(246 mg, 10 mg) == 240 mg;
+    assert divided_dose(960 mg, 4) == 240 mg;
+    assert within_daily_max(240 mg, 4, 960 mg);
+    assert !within_daily_max(250 mg, 4, 960 mg);
+    assert renal_adjusted_dose(500 mg, 25 mL/min, 30 mL/min, 0.5) == 250 mg;
+}
+
+test "liquids and infusions" {
+    assert volume_for_dose(240 mg, 120 mg / 5 mL) == 10 mL;
+    assert infusion_rate(50 mg/hours, 1 mg/mL) == 50 mL/hours;
+    assert infusion_rate_per_kg(5 mcg/kg/min, 20 kg, 1.6 mg/mL) == 3.75 mL/hours;
+    assert round(dose_from_rate(3.75 mL/hours, 1.6 mg/mL, 20 kg), 2) == 5 mcg/kg/min;
+    assert drops_per_minute(1000 mL, 8 hours, 20) == 42;
+    assert stock_volume(10 mg/mL, 1 mg/mL, 50 mL) == 5 mL;
+    assert concentration_of(400 mg, 100 mL) == 4 mg/mL;
+}

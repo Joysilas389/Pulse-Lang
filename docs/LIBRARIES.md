@@ -24,6 +24,15 @@ echo maintenance_rate(14 kg);      // 48 mL/h
 | `fluids` | Holliday-Segar maintenance fluids (`maintenance_rate`, `maintenance_rate_capped`, `maintenance_daily`) and `deficit(weight, dehydration)` |
 | `gcs` | Glasgow Coma Scale: `gcs_total(eye, verbal, motor)`, `gcs_severity(total)`, `airway_at_risk(total)` |
 | `bmi` | Adult body mass index: `bmi(weight, height)`, `bmi_category(value)` (WHO bands; not for children) |
+| `renal` | eGFR (CKD-EPI 2021, bedside Schwartz), Cockcroft-Gault, KDIGO CKD, albuminuria and AKI stages, renal dose bands |
+| `vitals` | NEWS2 and its response, qSOFA, SIRS, shock index, MAP, APLS normal ranges for children, IMCI fast breathing |
+| `scores` | GCS, APGAR, CURB-65, CHA2DS2-VASc, HAS-BLED, Wells PE, McIsaac, Child-Pugh, MELD |
+| `dosing` | body surface area, ideal and adjusted body weight, dose by weight or surface with ceilings, renal adjustment, volumes, infusion and drip rates, dilutions |
+| `labs` | reference ranges with L/H/LL/HH flags, WHO anaemia grades, conventional/SI unit conversion, HbA1c, anion gap, corrected calcium and sodium, osmolality, LDL |
+| `terminology` | ICD-11 and ICD-10 chapters, ICD-11 stems and extension codes, an ICD-10 to ICD-11 starter map, LOINC and SNOMED CT check digits and common codes |
+
+A library can depend on another (`"dependencies"` in its `pulse-lib.json`); `pulse install`
+installs the dependencies first.
 
 Each library's README is in Argon's **Docs** panel once it is installed. Always check clinical
 formulas against your local guidelines.

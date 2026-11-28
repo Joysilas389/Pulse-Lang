@@ -80,9 +80,27 @@ The libraries available today:
 | `fluids` | Holliday-Segar maintenance fluids and dehydration deficits |
 | `gcs` | Glasgow Coma Scale totals and severity |
 | `bmi` | adult body mass index and WHO categories |
+| `renal` | eGFR (adults and children), creatinine clearance, CKD and AKI stages |
+| `vitals` | NEWS2, qSOFA, SIRS, shock index, normal ranges for children |
+| `scores` | GCS, APGAR, CURB-65, CHA2DS2-VASc, HAS-BLED, Wells, Child-Pugh, MELD |
+| `dosing` | body surface area, doses by weight or surface, infusion and drip rates |
+| `labs` | reference ranges and flags, unit conversion, anion gap, corrected calcium |
+| `terminology` | ICD-11, ICD-10, LOINC and SNOMED CT helpers |
 
-A much larger standard library for clinical informatics, bioinformatics and clinical
-trials is being built next.
+More libraries for clinical care, clinical trials (CDISC, MedDRA, OpenClinica-style
+eCRFs), bioinformatics and data standards (FHIR, OMOP) are being built next.
+
+For example, with `renal` and `labs` installed:
+
+<!-- run: no -->
+```pulse
+import renal;
+import labs;
+var egfr = egfr_ckd_epi(1.0 mg/dL, 60, false);
+echo ckd_stage(egfr);                       // G2
+echo flag_potassium(6.8 mmol/L);            // HH: critically high
+echo anion_gap(140 mmol/L, 100 mmol/L, 12 mmol/L);   // 28 mmol/L
+```
 
 Each installed library's README appears in Argon's Docs panel. As always, check
 clinical formulas against your local guidelines.

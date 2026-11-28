@@ -25,7 +25,7 @@ Everything in the guide on one page. The numbers in brackets are the chapters.
 | `dose.to(mcg)` | convert on purpose |
 | `weight / 1 kg` | a plain number |
 | `type SystolicBP = mmHg;` | a unit with a clinical meaning |
-| `round(x, 1)`, `format(x, decimals: 2)`, `min`, `max`, `abs`, `floor`, `ceil`, `sqrt`, `pow` | number helpers |
+| `round(x, 1)`, `format(x, decimals: 2)`, `min`, `max`, `abs`, `floor`, `ceil`, `sqrt`, `pow`, `ln`, `exp`, `log10` | number helpers |
 
 ## Text (4)
 

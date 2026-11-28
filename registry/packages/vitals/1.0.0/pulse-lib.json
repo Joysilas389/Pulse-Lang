@@ -1,0 +1,12 @@
+{
+ "name": "vitals",
+ "version": "1.0.0",
+ "description": "Vital signs: NEWS2 with its response, qSOFA, SIRS, shock index, mean arterial pressure, APLS normal ranges for children, IMCI fast breathing",
+ "main": "vitals.pulse",
+ "files": [
+  "vitals.pulse",
+  "vitals_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {}
+}

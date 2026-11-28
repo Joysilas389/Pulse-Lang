@@ -1,0 +1,12 @@
+{
+ "name": "terminology",
+ "version": "1.0.0",
+ "description": "Clinical terminologies: ICD-11 and ICD-10 chapters, ICD-11 stems and extension codes, a starter ICD-10 to ICD-11 map, LOINC and SNOMED CT check digits, common LOINC and SNOMED codes",
+ "main": "terminology.pulse",
+ "files": [
+  "terminology.pulse",
+  "terminology_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {}
+}
