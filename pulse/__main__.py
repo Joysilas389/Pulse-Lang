@@ -66,7 +66,7 @@ def _compile(path: str):
     return prog, syms, src, sources
 
 
-def cmd_app(path: str, mock: str | None, port: int, host: str) -> int:
+def cmd_app(path: str, mock: str | None, port: int, host: str, staff_file: str | None = None) -> int:
     compiled = _compile(path)
     if compiled is None:
         return 1
@@ -82,15 +82,25 @@ def cmd_app(path: str, mock: str | None, port: int, host: str) -> int:
         make_model = lambda: ScriptedProvider(mock)   # noqa: E731  (fresh answers on "Start over")
     else:
         make_model = AnthropicProvider
+    staff = None
+    if staff_file:
+        from .app import load_staff
+        try:
+            staff = load_staff(staff_file)
+        except OSError as e:
+            print(f"pulse: cannot read {staff_file}: {e.strerror}", file=sys.stderr)
+            return 1
+        print(f"Sign-in required: {len(staff)} staff loaded from {os.path.basename(staff_file)}")
     try:
-        serve(prog, syms, src, path, sources, make_model, host=host, port=port)
+        serve(prog, syms, src, path, sources, make_model, host=host, port=port, staff=staff)
     except OSError as e:
         print(f"pulse: cannot start the app on port {port}: {e.strerror}. Try --port 8001", file=sys.stderr)
         return 1
     return 0
 
 
-def cmd_run(path: str, check_only: bool, mock: str | None = None) -> int:
+def cmd_run(path: str, check_only: bool, mock: str | None = None,
+            user_name: str | None = None, user_role: str | None = None) -> int:
     compiled = _compile(path)
     if compiled is None:
         return 1
@@ -107,7 +117,8 @@ def cmd_run(path: str, check_only: bool, mock: str | None = None) -> int:
             print(f"pulse: {e}", file=sys.stderr)
             return 1
     try:
-        Interpreter(syms, model=model).run(prog)
+        user = {"name": user_name, "role": user_role} if user_name else None
+        Interpreter(syms, model=model, user=user).run(prog)
     except PulseError as e:
         sys.stdout.flush()
         print(e.diag.render(src, path, sources).replace(" error ", " runtime error ", 1), file=sys.stderr)
@@ -212,8 +223,12 @@ def main(argv=None) -> int:
     p_app.add_argument("file")
     p_app.add_argument("--mock", metavar="ANSWERS.json", help="answer consult() calls from a JSON file")
     p_app.add_argument("--port", type=int, default=8000)
+    p_app.add_argument("--staff", metavar="STAFF.csv",
+                       help="require sign-in: a CSV with columns name, role, pin (or pin_sha256)")
     p_app.add_argument("--host", default="127.0.0.1",
                        help="address to listen on (default: this device only)")
+    p_run.add_argument("--user", metavar="NAME", help="who is running it (used by confirm() and the audit log)")
+    p_run.add_argument("--role", metavar="ROLE", default="Clinician", help="their role, e.g. Nurse or Doctor")
     p_check = sub.add_parser("check", help="verify a .pulse file without running it")
     p_check.add_argument("file")
     p_new = sub.add_parser("new", help="create a new project folder with a starter program")
@@ -223,9 +238,9 @@ def main(argv=None) -> int:
     sub.add_parser("version", help="print the Pulse version")
     ns = ap.parse_args(argv)
     if ns.command == "run":
-        return cmd_run(ns.file, False, ns.mock)
+        return cmd_run(ns.file, False, ns.mock, ns.user, ns.role)
     if ns.command == "app":
-        return cmd_app(ns.file, ns.mock, ns.port, ns.host)
+        return cmd_app(ns.file, ns.mock, ns.port, ns.host, ns.staff)
     if ns.command == "check":
         return cmd_run(ns.file, True)
     if ns.command == "new":

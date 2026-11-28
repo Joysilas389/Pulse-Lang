@@ -1,6 +1,6 @@
 # The Pulse Language Specification
 
-**Version 0.8 (draft).** This document defines what a valid Pulse program is and what it
+**Version 0.9 (draft).** This document defines what a valid Pulse program is and what it
 means. When the implementation and this document disagree, that is a bug in one of them.
 
 Pulse runs a program in two phases:
@@ -158,6 +158,10 @@ Arguments may be positional or named, positional first: `dose_for(70 kg)`,
 | `form(Class)`, `confirm(p, role: "Nurse")` | ask a person for an object, or for a decision (§8.6) |
 | `load_fhir(Class, from: "bundle.json")`, `export_fhir(to: "file.json")` | read FHIR records; save given doses as FHIR (§8.7) |
 | `redact(text, names: [...])`, `extract(text, as: Class)`, `mentions(text, "term")` | medical language tools (§8.9) |
+| `records("ward.db")`, `save(obj)`, `find(Class)`, `id_of(obj)` | saved records (§8.10) |
+| `given_doses(patient)` | the doses given to a patient, as text lines (§8.10) |
+| `has_consent(p, "research")` | whether a record's `consent` list holds a purpose (§8.11) |
+| `choose(question, options)`, `pick(list, show: "field")` | ask a person to choose an option or a record (§8.12) |
 | `same_patient(a, b)` | whether two records belong to the same patient, without revealing who (§8.7) |
 
 | On | Members |
@@ -428,6 +432,61 @@ Clinical notes are free text. Three built-ins work on them, deterministically:
 
 A typical pipeline: `let note = redact(record.note, names: [record.name])`, then `extract`
 and `mentions` on `note`, then an agent that consults with `note` in its prompt.
+
+### 8.10 Saved records
+
+`records("ward.db")` opens (or creates) a record file next to the program; call it once,
+in the main program. Then:
+
+* `save(obj)` stores an object. The first save gives it an id such as `Child/1` (objects
+  loaded from FHIR keep their FHIR id); saving it again stores a new version and keeps the
+  old one. De-identified copies cannot be saved.
+* `find(Child)` returns every saved `Child`. A field added to the class later must have a
+  default value.
+* `id_of(obj)` is the saved object's id, as `Text`. It is not PHI, so records can point to
+  each other, e.g. `VitalsRecord(of: id_of(child), ...)`.
+* Every dose given with `administer` is stored too, so `doses_given` and `total_given` see
+  doses from earlier runs (by wall-clock time), and `given_doses(child)` lists them.
+* The audit log is appended to the file, with its hash chain continuing across runs.
+
+One run of a program is one **transaction**: if it stops with an error, nothing it saved is
+kept. In `pulse app`, a task is saved when the program reaches its end.
+
+The file is SQLite and holds confidential fields as written: protect it like any patient
+record. Pulse does not encrypt it.
+
+### 8.11 Roles and consent
+
+An agent may say who can approve its proposals:
+
+```pulse
+agent FeverAgent {
+    ...
+    signoff by "Nurse", "Doctor"
+}
+```
+
+Then `signoff(p, by: "...", role: "...")` needs a listed role (`SafetyCage`, checked before
+running when the role is written in the code), and `confirm(p)` refuses a person whose role
+is not listed. The person running the program is given by `pulse run --user "Akua" --role
+Nurse`, or by signing in to `pulse app --staff staff.csv` (columns `name`, `role`, `pin` or
+`pin_sha256`); their name is used for sign-off and recorded in the saved audit log.
+
+**Consent.** A class may have a field `consent: List<Text>` listing what the patient agreed
+to. If an object passed to an agent action that uses `consult()` has a `consent` list
+without `"ai"`, the model is not called: the proposal is `blocked` with the violation
+`consent: the patient has not consented to AI ("ai")`. `has_consent(p, "research")` checks
+any other purpose in code.
+
+### 8.12 Choosing and picking
+
+`choose("What would you like to do?", ["Admit a child", "View a chart"])` asks a person to
+pick one option and returns it; `pick(children, show: "name")` shows the given field of each
+record and returns the chosen record. `pick` may show a confidential field, because it is
+how staff find a patient; every pick is recorded in the audit log as a `view` of that
+record, with who did it. Neither may be used inside an agent. In `pulse app` they are
+buttons, in the terminal numbered lists. Together with `form` and `confirm`, they make a
+program into a small multi-page application.
 
 ### 8.8 Money
 

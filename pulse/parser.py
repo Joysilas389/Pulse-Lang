@@ -156,7 +156,7 @@ class Parser:
         t = self.kw("agent")
         name = self.ident("agent name").value
         self.sym("{")
-        methods, constraints, reviews = [], [], []
+        methods, constraints, reviews, roles = [], [], [], []
         while not self.at_sym("}"):
             if self.at_kw("review"):
                 r = self.next()
@@ -176,13 +176,28 @@ class Parser:
                 constraints.append(A.ConstraintDecl(c.line, c.col, cname, ps[0], self.block(), ps[1:]))
             elif self.at_kw("action"):
                 methods.append(self.action_decl())
+            elif self.tok.kind == "IDENT" and self.tok.value == "signoff":
+                st = self.next()
+                b = self.tok
+                if not (b.kind == "IDENT" and b.value == "by"):
+                    raise PulseError("SyntaxError", 'write: signoff by "Doctor", "Consultant"', b.line, b.col)
+                self.next()
+                while True:
+                    r = self.tok
+                    if r.kind != "STRING":
+                        raise PulseError("SyntaxError", 'roles are text, e.g. signoff by "Doctor"', r.line, r.col)
+                    self.next()
+                    roles.append(r.value)
+                    if not self.at_sym(","):
+                        break
+                    self.next()
             else:
                 t2 = self.tok
                 raise PulseError("SyntaxError",
-                                 f"expected 'action', 'constraint' or 'review' in agent, found {t2.value!r}",
+                                 f"expected 'action', 'constraint', 'review' or 'signoff by' in agent, found {t2.value!r}",
                                  t2.line, t2.col)
         self.sym("}")
-        return A.AgentDecl(t.line, t.col, name, methods, constraints, reviews)
+        return A.AgentDecl(t.line, t.col, name, methods, constraints, reviews, roles)
 
     # ---- types ---------------------------------------------------------
     def unit_expr(self) -> dict:

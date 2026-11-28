@@ -44,6 +44,8 @@ def field_specs(ci: ClassInfo) -> list[dict]:
     specs = []
     for name, fi in ci.fields.items():
         t = fi.type
+        if not isinstance(t, (NumT, BoolT, TextT)) and fi.decl.default is not None:
+            continue                 # lists and the like keep their default; set them in code
         if isinstance(t, NumT):
             kind, unit = ("quantity", format_units(t.units)) if t.units else ("number", "")
         elif isinstance(t, BoolT):
@@ -106,9 +108,19 @@ class TerminalAsker:
                     label += " [Enter to skip]"
                 answers[f["name"]] = input(f"  {label}: ")
             return answers
+        if kind in ("choose", "pick"):
+            print(spec["question"])
+            for i, o in enumerate(spec["options"], start=1):
+                print(f"  {i}. {o}")
+            while True:
+                raw = input("  Number: ").strip()
+                if raw.isdigit() and 1 <= int(raw) <= len(spec["options"]):
+                    i = int(raw) - 1
+                    return spec["options"][i] if kind == "choose" else str(i)
+                print("  Please type one of the numbers.")
         print(f"{spec['role']}, please review: {spec['proposal']}")
         yes = input("  Approve? [yes/no]: ").strip().lower() in ("y", "yes")
-        name = input("  Your name: ").strip()
+        name = spec["user"]["name"] if spec.get("user") else input("  Your name: ").strip()
         note = "" if yes else input("  Why not? ").strip()
         return {"approve": yes, "name": name, "note": note}
 
@@ -216,8 +228,11 @@ def fmt(v) -> str:
 
 
 class Interpreter:
-    def __init__(self, syms: Symbols, out=print, model=None, ask=None):
+    def __init__(self, syms: Symbols, out=print, model=None, ask=None, user: dict | None = None):
         self.syms = syms
+        self.user = user                    # {"name": ..., "role": ...} of the person running it, if known
+        self.store = None                   # saved records, after records("file.db")
+        self._consults: dict = {}
         self.ask = ask or TerminalAsker()   # answers form() and confirm()
         self.clock = 0.0                    # seconds since the program started (moved by wait())
         self.history: list[dict] = []       # administered doses: source, patient, value, time
@@ -252,6 +267,11 @@ class Interpreter:
         entry["hash"] = hashlib.sha256((prev + json.dumps({k: v for k, v in entry.items() if k != "hash"},
                                                          sort_keys=True)).encode()).hexdigest()
         self.audit.append(entry)
+        if self.store is not None:
+            body = {k: v for k, v in entry.items() if k not in ("seq", "prev", "hash")}
+            if self.user:
+                body["user"] = f"{self.user['name']} ({self.user['role']})"
+            self.store.append_audit(body)
 
     def verify_audit(self) -> bool:
         prev = "0" * 64
@@ -274,6 +294,63 @@ class Interpreter:
         if not (lo.si() - tol <= value.si() <= hi.si() + tol):
             self.fail(node, "PhysiologicalLimit",
                       f"{ci.name}.{fname} = {fmt(value)} is outside the allowed range {fmt(lo)} .. {fmt(hi)}")
+
+    # ---- saved records -------------------------------------------------------
+    def to_json(self, v):
+        if isinstance(v, Quantity):
+            return {"q": v.value, "u": v.units}
+        if isinstance(v, list):
+            return [self.to_json(x) for x in v]
+        if isinstance(v, dict):
+            return {"map": [[k, self.to_json(x)] for k, x in v.items()]}
+        if isinstance(v, Instance):
+            return {"obj": v.cls.name, "ref": v.ref, "fields": {k: self.to_json(x) for k, x in v.fields.items()}}
+        return v
+
+    def from_json(self, d):
+        if isinstance(d, list):
+            return [self.from_json(x) for x in d]
+        if isinstance(d, dict):
+            if "q" in d:
+                return Quantity(d["q"], dict(d["u"]))
+            if "map" in d:
+                return {k: self.from_json(x) for k, x in d["map"]}
+            if "obj" in d:
+                ci = self.syms.classes[d["obj"]]
+                inst = self.new_instance(ci, {k: self.from_json(x) for k, x in d["fields"].items() if k in ci.fields})
+                inst.ref = d.get("ref")
+                return inst
+        return d
+
+    def need_store(self, e, what: str):
+        if self.store is None:
+            self.fail(e, "DataError", f"{what} needs saved records: call records(\"ward.db\") first")
+
+    def who(self) -> str | None:
+        return f"{self.user['name']} ({self.user['role']})" if self.user else None
+
+    def uses_consult(self, mi: MethodInfo) -> bool:
+        key = id(mi)
+        if key not in self._consults:
+            found = False
+
+            def walk(n):
+                nonlocal found
+                if found:
+                    return
+                if isinstance(n, A.Consult):
+                    found = True
+                    return
+                if isinstance(n, list):
+                    for x in n:
+                        walk(x)
+                elif isinstance(n, A.Node):
+                    for v in vars(n).values():
+                        if isinstance(v, (list, A.Node)):
+                            walk(v)
+            walk(mi.decl.body)
+            self._consults[key] = found
+        return self._consults[key]
 
     def pseudonym(self, text: str) -> str:
         return "anon-" + hmac.new(self.pseudo_key, text.encode(), hashlib.sha256).hexdigest()[:10]
@@ -330,6 +407,11 @@ class Interpreter:
             out.append(self.build_from_text(e, ci, clean, f"{os.path.basename(path)} row {i}"))
         self.record("load", {"class": ci.name, "file": os.path.basename(path), "rows": len(out), "line": e.line})
         return out
+
+    def roles_for(self, p) -> list:
+        agent = p.source.split(".")[0]
+        info = self.syms.agents.get(agent)
+        return list(info.decl.signoff_roles) if info else []
 
     @staticmethod
     def patient_of(p) -> "Instance | None":
@@ -410,8 +492,11 @@ class Interpreter:
     def given(self, patient: Instance, within: Quantity) -> list:
         source, _ = self.current
         start = self.clock - within.si()
-        return [h for h in self.history
-                if h["source"] == source and h["patient"] == patient.uid and h["time"] > start]
+        def same(h):
+            if patient.ref is not None and h.get("ref") is not None:
+                return h["ref"] == patient.ref
+            return h["patient"] == patient.uid
+        return [h for h in self.history if h["source"] == source and same(h) and h["time"] > start]
 
     def hours(self, seconds: float) -> str:
         return fmt(Quantity(round(seconds / 3600, 4), {"hours": 1}))
@@ -419,10 +504,19 @@ class Interpreter:
     # ---- program -----------------------------------------------------
     def run(self, prog: A.Program) -> None:
         env = Env()
-        for item in prog.items:
-            if isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport)):
-                continue
-            self.exec(item, env)
+        try:
+            for item in prog.items:
+                if isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport)):
+                    continue
+                self.exec(item, env)
+        except BaseException:
+            if self.store is not None:
+                self.store.rollback()      # one run is one transaction: keep nothing from a failed run
+                self.store = None
+            raise
+        if self.store is not None:
+            self.store.commit()
+            self.store = None
 
     def exec_block(self, stmts, env) -> None:
         for s in stmts:
@@ -515,9 +609,12 @@ class Interpreter:
             raise AssertionError(type(s))
 
     # ---- calls -------------------------------------------------------
-    def invoke(self, mi: MethodInfo, call: A.Call, env, self_val=None, bound: dict | None = None):
-        args = [self.eval(a, env) for a in call.args]
-        kwargs = {k: self.eval(a, env) for k, a in call.kwargs.items()}
+    def invoke(self, mi: MethodInfo, call: A.Call, env, self_val=None, bound: dict | None = None, values=None):
+        if values is not None:
+            args, kwargs = values
+        else:
+            args = [self.eval(a, env) for a in call.args]
+            kwargs = {k: self.eval(a, env) for k, a in call.kwargs.items()}
         frame = Env()
         if self_val is not None:
             frame.vars["self"] = self_val
@@ -534,7 +631,18 @@ class Interpreter:
 
     def call_agent(self, agent: AgentObj, mi: MethodInfo, call: A.Call, env) -> Proposal:
         inputs: dict = {}
-        value, trace = self.invoke(mi, call, env, agent, bound=inputs)
+        values = ([self.eval(a, env) for a in call.args], {k: self.eval(a, env) for k, a in call.kwargs.items()})
+        if self.uses_consult(mi):
+            for v in values[0] + list(values[1].values()):
+                if isinstance(v, Instance) and isinstance(v.fields.get("consent"), list) \
+                        and "ai" not in v.fields["consent"]:
+                    p = Proposal(None, "not run: no consent for AI", f"{agent.info.name}.{mi.name}",
+                                 status="blocked", violations=["consent: the patient has not consented to AI (\"ai\")"],
+                                 method=mi)
+                    self.record("proposal", {"source": p.source, "value": "none", "status": "blocked",
+                                             "trace": p.trace, "line": call.line})
+                    return p
+        value, trace = self.invoke(mi, call, env, agent, bound=inputs, values=values)
         p = Proposal(value, trace, f"{agent.info.name}.{mi.name}", inputs=inputs, method=mi)
         for c in agent.info.constraints:
             binding = self.resolver.constraint_binding(c, mi)
@@ -665,6 +773,21 @@ class Interpreter:
             self.record("extract", {"class": ci.name,
                                     "found": ", ".join(k for k, v in texts.items() if v is not None), "line": e.line})
             return obj
+        if n == "find":
+            ci = self.syms.classes[e.args[0].name]
+            self.need_store(e, "find()")
+            out = []
+            for rid, data in self.store.find(ci.name):
+                inst = self.new_instance(ci, {k: self.from_json(v) for k, v in data.items() if k in ci.fields})
+                inst.ref = rid
+                for fname, fi in ci.fields.items():       # fields added to the class since it was saved
+                    if fname not in inst.fields:
+                        if fi.decl.default is None:
+                            self.fail(e, "DataError", f"{rid} has no '{fname}' (added to {ci.name} later?): give it a default")
+                        inst.fields[fname] = self.coerce(self.eval(fi.decl.default, Env()), fi.type)
+                out.append(inst)
+            self.record("find", {"class": ci.name, "records": len(out), "line": e.line})
+            return out
         if n in ("load", "load_fhir", "form"):        # first argument is a class name, not a value
             ci = self.syms.classes[e.args[0].name]
             if n == "load":
@@ -694,6 +817,74 @@ class Interpreter:
             return fmt(args[0])
         if n == "pseudonymize":
             return self.pseudonym(fmt(args[0]))
+        if n == "records":
+            if self.store is not None:
+                self.fail(e, "DataError", "records() is already open")
+            from .store import Store, StoreError
+            base = os.path.dirname(getattr(e, "file", None) or "")
+            full = args[0] if os.path.isabs(args[0]) else os.path.join(base, args[0])
+            try:
+                self.store = Store(full)
+            except StoreError as err:
+                self.fail(e, "DataError", str(err))
+            start = self.started_at.timestamp()
+            for d in self.store.doses():
+                self.history.append({"source": d["source"], "patient": None, "ref": d["patient"],
+                                     "value": Quantity(d["value"], dict(d["units"])), "time": d["at"] - start,
+                                     "by": d["by"], "trace": d["trace"], "anon": None})
+            self.record("records", {"file": os.path.basename(args[0]), "line": e.line})
+            return None
+        if n == "save":
+            self.need_store(e, "save()")
+            obj = args[0]
+            if obj.deid:
+                self.fail(e, "DataError", "save the full record, not a de-identified copy")
+            if obj.ref is None:
+                obj.ref = self.store.new_id(obj.cls.name)
+            data = {k: self.to_json(v) for k, v in obj.fields.items()}
+            version = self.store.save(obj.ref, obj.cls.name, data, self.who())
+            self.record("save", {"record": obj.ref, "version": version, "line": e.line})
+            return None
+        if n == "given_doses":
+            from datetime import timedelta
+            target = args[0]
+            lines = []
+            for h in self.history:
+                same = (h.get("ref") == target.ref) if (target.ref and h.get("ref")) else (h["patient"] == target.uid)
+                if same:
+                    when = (self.started_at + timedelta(seconds=h["time"])).strftime("%Y-%m-%d %H:%M UTC")
+                    drug = h["source"].split(".")[-1].replace("propose_", "").replace("_", " ")
+                    lines.append(f"{when}: {fmt(h['value'])} {drug}, signed off by {h.get('by') or 'unknown'}")
+            return lines
+        if n == "id_of":
+            if args[0].ref is None:
+                self.fail(e, "DataError", "this record has no id yet: save() it first")
+            return args[0].ref
+        if n == "has_consent":
+            return args[1] in (args[0].fields.get("consent") or [])
+        if n == "choose":
+            question, options = args
+            if not options:
+                self.fail(e, "DataError", "choose() needs at least one option")
+            ans = self.ask("choose", {"question": question, "options": list(options), "user": self.user})
+            if ans not in options:
+                self.fail(e, "DataError", f"'{ans}' is not one of the options")
+            return ans
+        if n == "pick":
+            items = args[0]
+            fname = kw["show"]
+            if not items:
+                self.fail(e, "DataError", "nothing to pick from: the list is empty")
+            labels = [fmt(it.fields.get(fname)) for it in items]
+            ans = self.ask("pick", {"question": kw.get("question", "Choose one"), "options": labels,
+                                    "user": self.user})
+            try:
+                i = int(ans)
+                chosen = items[i]
+            except (ValueError, IndexError, TypeError):
+                self.fail(e, "DataError", f"'{ans}' is not one of the options")
+            self.record("view", {"record": chosen.ref or chosen.cls.name, "field": fname, "line": e.line})
+            return chosen
         if n == "mentions":
             from . import nlp
             return nlp.mentions(args[0], args[1])
@@ -731,8 +922,14 @@ class Interpreter:
                           "a clinician must settle it first with resolve(p, by:, accept:, note:)")
             if p.status == "rejected":
                 self.fail(e, "SafetyCage", f"proposal from {p.source} was rejected by a clinician")
-            p.status, p.signed_by = "approved", kw["by"]
-            self.record("signoff", {"source": p.source, "by": kw["by"], "line": e.line})
+            roles = self.roles_for(p)
+            role = kw.get("role")
+            if roles and role not in roles:
+                self.fail(e, "SafetyCage", f"proposal from {p.source} must be signed off by: {', '.join(roles)}"
+                                           + (f" (not {role})" if role else ""))
+            by = kw["by"] + (f" ({role})" if role else "")
+            p.status, p.signed_by = "approved", by
+            self.record("signoff", {"source": p.source, "by": by, "line": e.line})
             return None
         if n == "administer":
             p = args[0]
@@ -748,6 +945,10 @@ class Interpreter:
                                  "time": self.clock, "ref": who.ref if who else None,
                                  "anon": ("patient " + self.pseudonym(str(who.uid))) if who else None,
                                  "by": p.signed_by, "trace": p.trace})
+            if self.store is not None:
+                self.store.add_dose(p.source, who.ref if who else None, p.value.value if isinstance(p.value, Quantity) else 0,
+                                    p.value.units if isinstance(p.value, Quantity) else {},
+                                    self.started_at.timestamp() + self.clock, p.signed_by, p.trace)
             detail = {"source": p.source, "value": fmt(p.value), "line": e.line}
             if self.clock:
                 detail["at"] = self.hours(self.clock)
@@ -778,13 +979,23 @@ class Interpreter:
             if p.status != "pending_signoff":
                 self.out(f"Not sent for confirmation: proposal is '{p.status}'")
                 return False
-            role = kw.get("role", "Clinician")
+            roles = self.roles_for(p)
+            if self.user:
+                role = self.user["role"]
+                if "role" in kw and kw["role"] != role and not roles:
+                    roles = [kw["role"]]
+            else:
+                role = kw.get("role", roles[0] if roles else "Clinician")
+            if roles and role not in roles:
+                self.out(f"Needs sign-off by {' or '.join(roles)}; {self.who() or role} cannot approve it.")
+                self.record("refused", {"source": p.source, "reason": f"role {role} may not sign off", "line": e.line})
+                return False
             try:
                 ans = self.ask("confirm", {"role": role, "proposal": fmt(p), "value": fmt(p.value),
-                                           "trace": p.trace or ""})
+                                           "trace": p.trace or "", "user": self.user})
             except EOFError:
                 self.fail(e, "SafetyCage", "confirm(): no answer was given, so nothing is approved")
-            name = (ans.get("name") or "").strip()
+            name = (self.user["name"] if self.user else (ans.get("name") or "")).strip()
             if not name:
                 self.fail(e, "SafetyCage", "confirm() needs the name of the person deciding")
             if ans.get("approve"):

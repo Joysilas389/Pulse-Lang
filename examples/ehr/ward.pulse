@@ -1,0 +1,130 @@
+// A mini electronic health record for a children's ward (Pulse v0.9).
+//
+//   pulse app examples/ehr/ward.pulse --staff examples/ehr/staff.csv
+//       then open http://127.0.0.1:8000 and sign in (e.g. Akua Mensah, PIN 1234)
+//   pulse app examples/ehr/ward.pulse --staff examples/ehr/staff.csv --mock examples/ehr/answers.json
+//       the same, with practice AI answers
+//   pulse run examples/ehr/ward.pulse --user "Akua Mensah" --role Nurse
+//       the same questions in the terminal
+//
+// Everything is saved in ward.db next to this file: children, notes, doses given and the
+// audit log. Each finished task is saved; a task that stops halfway saves nothing.
+//
+// Teaching example only: not validated for clinical use. Protect ward.db like any patient record.
+
+class Child {
+    confidential name: Text
+    confidential phone: Text = ""
+    age: Number
+    weight: kg limit 2 kg .. 80 kg
+    consent: List<Text> = ["treatment"]
+}
+
+class NoteEntry {
+    confidential text: Text
+}
+
+class Vitals {
+    temperature: degC
+    heart_rate: bpm
+    spo2: percent
+}
+
+class VitalsRecord {
+    of: Text
+    temperature: degC
+    heart_rate: bpm
+    spo2: percent
+    note: Text
+}
+
+agent FeverAgent {
+    action propose_paracetamol(c: Deidentified<Child>, temperature: degC) -> mg {
+        let a = consult(
+            "Suggest one oral paracetamol dose for a child aged {c.age} years weighing {c.weight} with temperature {temperature}.",
+            expect: mg
+        )
+        return a.value because a.reason
+    }
+
+    constraint per_dose(dose: mg, c: Deidentified<Child>) {
+        require dose <= c.weight * 15 mg/kg else "more than 15 mg/kg"
+        require dose <= 1 g else "more than 1 g"
+    }
+
+    constraint schedule(dose: mg, c: Deidentified<Child>) {
+        require doses_given(c, within: 4 hours) == 0 else "the last dose was less than 4 hours ago"
+        require doses_given(c, within: 24 hours) < 4 else "already 4 doses in 24 hours"
+    }
+
+    signoff by "Nurse", "Doctor"
+}
+
+records("ward.db")
+let children = find(Child)
+
+let task = choose("What would you like to do?",
+                  ["Admit a child", "Add a nurse's note", "Fever medicine", "View a chart"])
+
+if task == "Admit a child" {
+    let child = form(Child)
+    if choose("Does the family agree to AI decision support?", ["yes", "no"]) == "yes" {
+        child.consent = ["treatment", "ai"]
+    }
+    save(child)
+    print("Admitted as {id_of(child)}.")
+} else if children.length == 0 {
+    print("No children admitted yet.")
+} else {
+    let child = pick(children, show: "name", question: "Which child?")
+    let c = child.deidentify()
+    let id = id_of(child)
+
+    if task == "Add a nurse's note" {
+        let entry = form(NoteEntry)
+        let note = redact(entry.text, names: [child.name])
+        let v = extract(note, as: Vitals)
+        save(VitalsRecord(of: id, temperature: v.temperature, heart_rate: v.heart_rate, spo2: v.spo2, note: note))
+        print("Saved: T {v.temperature}, HR {v.heart_rate}, SpO2 {v.spo2}")
+        print("Note as stored: {note}")
+    }
+
+    if task == "Fever medicine" {
+        let found = false
+        let temperature = 0 degC
+        for r in find(VitalsRecord) {
+            if r.of == id {
+                found = true
+                temperature = r.temperature
+            }
+        }
+        if not found {
+            print("Add a nurse's note with a temperature first.")
+        } else if temperature < 38 degC {
+            print("Latest temperature {temperature}: no fever medicine needed.")
+        } else {
+            let p = FeverAgent().propose_paracetamol(c, temperature)
+            print("Proposal: {p.value} ({p.trace})")
+            if p.status != "pending_signoff" {
+                print("Not possible: {p.violations}")
+            } else if confirm(p) {
+                administer(p)
+            } else {
+                print("Not given.")
+            }
+        }
+    }
+
+    if task == "View a chart" {
+        print("{id}: age {c.age}, weight {c.weight}, consent {c.consent}")
+        for r in find(VitalsRecord) {
+            if r.of == id {
+                print("  vitals: T {r.temperature}, HR {r.heart_rate}, SpO2 {r.spo2}")
+                print("  note: {r.note}")
+            }
+        }
+        for d in given_doses(child) {
+            print("  given: {d}")
+        }
+    }
+}
