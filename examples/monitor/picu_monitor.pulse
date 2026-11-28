@@ -1,0 +1,50 @@
+// Watching a child's vital signs and raising alerts (Pulse v1.5 events).
+//
+//   pulse run examples/monitor/picu_monitor.pulse
+//
+// Each reading from readings.csv (one every 15 minutes) is emitted as an event. Handlers
+// react: 'when' picks the readings they care about, and the second parameter gives them
+// the earlier readings so they can spot trends. Alerts with a key are not repeated until
+// they are cleared, to avoid alarm fatigue.
+// Teaching example only: thresholds are illustrative, not validated for clinical use.
+
+class Reading {
+    int minutes;
+    degC temperature limit 30 degC .. 45 degC;
+    bpm heart_rate limit 20 bpm .. 300 bpm;
+    breaths/min resp_rate;
+    percent spo2 limit 50 percent .. 100 percent;
+}
+
+const LOW_SPO2 = 92 percent;
+
+on reading(Reading r) when r.spo2 < LOW_SPO2 {
+    alert("SpO2 {r.spo2} at {r.minutes} min: start oxygen", level: "critical", key: "spo2");
+}
+
+on reading(Reading r) when r.spo2 >= 94 percent {
+    clear_alert("spo2");
+}
+
+on reading(Reading r) when r.heart_rate > 150 bpm {
+    alert("heart rate {r.heart_rate}: review for sepsis", level: "urgent", key: "hr");
+}
+
+// Trend: temperature has risen at every one of the last three readings.
+on reading(Reading r, List<Reading> before) when before.length >= 2 {
+    Reading a = before[before.length - 2];
+    Reading b = before.last();
+    if (a.temperature < b.temperature && b.temperature < r.temperature) {
+        alert("temperature rising over 3 readings, now {r.temperature}", level: "warning", key: "temp-trend");
+    }
+}
+
+foreach (load(Reading, from: "readings.csv") as $r) {
+    emit reading(r);
+}
+
+echo "";
+echo "{alerts().length} alerts:";
+foreach (alerts() as $a) {
+    echo "  {a.level}: {a.message} ({a.status})";
+}

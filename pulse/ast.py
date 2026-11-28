@@ -336,3 +336,18 @@ class DepartmentDecl(Node):
     name: str
     roles: list
     agents: list
+
+
+# ---- v1.5: events -----------------------------------------------------------
+@dataclass
+class OnDecl(Node):
+    event: str
+    params: list           # 1 or 2 Params: the value, and optionally the earlier values
+    cond: Any
+    body: list
+
+
+@dataclass
+class Emit(Node):
+    event: str
+    expr: Any

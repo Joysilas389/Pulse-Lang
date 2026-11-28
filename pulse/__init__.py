@@ -9,9 +9,9 @@ from .errors import CompileErrors, Diagnostic, PulseError
 from .interpreter import Interpreter
 from .parser import parse
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
-_DECLS = (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl)
+_DECLS = (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl)
 
 
 def _tag_file(node, path: str) -> None:
@@ -87,6 +87,18 @@ class Referral {
 """
 
 
+# Always available: one alert raised with alert(...).
+ALERT_CLASS = """
+class Alert {
+    String message;
+    String level;
+    String key = "";
+    String status = "active";
+    Number at_hours = 0;
+}
+"""
+
+
 def compile_source(src: str, path: str | None = None, sources: dict | None = None):
     """Parse and verify. Returns (program, symbols, warnings); raises CompileErrors on failure.
 
@@ -107,6 +119,8 @@ def compile_source(src: str, path: str | None = None, sources: dict | None = Non
     prog.items = _resolve_imports(prog, base, path, sources, seen, diags)
     if diags:
         raise CompileErrors(diags)
+    if not any(isinstance(i, A.ClassDecl) and i.name == "Alert" for i in prog.items):
+        prog.items = parse(ALERT_CLASS).items + prog.items
     if any(isinstance(i, A.DepartmentDecl) for i in prog.items) and \
             not any(isinstance(i, A.ClassDecl) and i.name == "Referral" for i in prog.items):
         prog.items = parse(REFERRAL_CLASS).items + prog.items

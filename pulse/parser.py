@@ -169,6 +169,20 @@ class Parser:
                 self.skip_semis()
             self.sym("}")
             return A.DepartmentDecl(t.line, t.col, name, roles, agents)
+        if t.kind == "IDENT" and t.value == "on" and self.peek().kind == "IDENT" and \
+                self.peek(2).kind == "SYMBOL" and self.peek(2).value == "(":
+            self.next()
+            event = self.ident("event name").value
+            params = self.params()
+            if not 1 <= len(params) <= 2:
+                raise PulseError("SyntaxError", "an event handler takes the new value, and optionally the earlier ones",
+                                 t.line, t.col, "e.g. on reading(Vitals v, List<Vitals> before) when v.spo2 < 92 percent { ... }")
+            cond = None
+            w = self.tok
+            if w.kind == "IDENT" and w.value == "when":
+                self.next()
+                cond = self.expression()
+            return A.OnDecl(t.line, t.col, event, params, cond, self.block())
         if t.kind == "IDENT" and t.value == "test" and self.peek().kind == "STRING":
             self.next()
             name = self.next().value
@@ -475,6 +489,14 @@ class Parser:
                 st = A.Let(t.line, t.col, got[1].value, got[0], self.expression())
             st.const = True
             return st
+        if t.kind == "IDENT" and t.value == "emit" and self.peek().kind == "IDENT" and \
+                self.peek(2).kind == "SYMBOL" and self.peek(2).value == "(":
+            self.next()
+            event = self.next().value
+            self.sym("(")
+            value = self.expression()
+            self.sym(")")
+            return A.Emit(t.line, t.col, event, value)
         if t.kind == "IDENT" and t.value == "switch" and self.peek().kind == "SYMBOL" and self.peek().value == "(":
             return self.switch_stmt()
         if t.kind == "IDENT" and t.value == "assert" and self.peek().line == t.line and \
