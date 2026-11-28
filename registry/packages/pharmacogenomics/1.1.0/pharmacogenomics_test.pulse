@@ -1,0 +1,70 @@
+import "pharmacogenomics.pulse";
+
+test "diplotypes" {
+    assert alleles("*1/*4") == ["*1", "*4"];
+    assert copies("*2x2") == 2;
+    assert base_allele("*2x2") == "*2";
+    assert throws "Thrown" { alleles("1/4"); }
+}
+
+test "CYP2D6" {
+    assert cyp2d6("*1/*1").phenotype == "normal metabolizer";
+    assert cyp2d6("*4/*4").phenotype == "poor metabolizer";
+    assert cyp2d6("*1/*4").phenotype == "intermediate metabolizer";
+    assert cyp2d6("*17/*29").activity == 1;
+    assert cyp2d6("*17/*29").phenotype == "intermediate metabolizer";
+    assert cyp2d6("*1/*10").activity == 1.25;
+    assert cyp2d6("*1/*10").phenotype == "normal metabolizer";
+    assert cyp2d6("*1/*2x2").phenotype == "ultrarapid metabolizer";
+    assert cyp2d6("*1/*4").describe() == "CYP2D6 *1/*4: intermediate metabolizer (activity score 1)";
+    assert cyp2d6("*1/*99").phenotype == "indeterminate";
+}
+
+test "CYP2C19, CYP2B6, TPMT, DPYD" {
+    assert cyp2c19("*2/*3").phenotype == "poor metabolizer";
+    assert cyp2c19("*1/*2").phenotype == "intermediate metabolizer";
+    assert cyp2c19("*1/*17").phenotype == "rapid metabolizer";
+    assert cyp2c19("*17/*17").phenotype == "ultrarapid metabolizer";
+    assert cyp2b6("*6/*6").phenotype == "poor metabolizer";
+    assert cyp2b6("*1/*18").phenotype == "intermediate metabolizer";
+    assert tpmt("*3A/*3C").phenotype == "poor metabolizer";
+    assert tpmt("*1/*3A").phenotype == "intermediate metabolizer";
+    assert dpyd("c.1905+1G>A", "normal").phenotype == "intermediate metabolizer";
+    assert dpyd("c.1905+1G>A", "c.1679T>G").phenotype == "poor metabolizer";
+    assert dpyd("c.2846A>T", "normal").activity == 1.5;
+}
+
+test "advice" {
+    PgxAdvice a = codeine_advice(cyp2d6("*1/*2x2"));
+    assert a.action_needed;
+    assert a.advice.starts_with("avoid codeine: risk of morphine toxicity");
+    assert !codeine_advice(cyp2d6("*1/*1")).action_needed;
+    assert clopidogrel_advice(cyp2c19("*1/*2")).advice.starts_with("clopidogrel works less well");
+    assert efavirenz_advice(cyp2b6("*6/*6")).advice == "high levels and side effects likely: consider starting at 400 or 200 mg a day";
+    assert thiopurine_advice(tpmt("*1/*3A")).action_needed;
+    assert fluoropyrimidine_advice(dpyd("c.1905+1G>A", "c.1679T>G")).advice.starts_with("avoid");
+    List<PgxResult> panel = [cyp2d6("*1/*4"), cyp2b6("*1/*6")];
+    assert advice_for("Efavirenz", panel).describe() == "efavirenz (CYP2B6 intermediate metabolizer): consider starting at 400 mg a day";
+    assert throws "Thrown" { advice_for("clopidogrel", panel); }
+    assert throws "Thrown" { codeine_advice(tpmt("*1/*1")); }
+}
+
+test "unknown or uncalled alleles are indeterminate, never *1" {
+    PgxResult r = cyp2c19("*1/*8");
+    assert r.phenotype == "indeterminate" && r.flag.contains("CYP2C19 alleles here");
+    assert cyp2b6("./.").phenotype == "indeterminate";
+    assert tpmt("*1/?").phenotype == "indeterminate";
+    assert dpyd("c.557A>G", "normal").phenotype == "indeterminate";
+    PgxAdvice a = efavirenz_advice(cyp2b6("*1/*22"));
+    assert a.action_needed && a.advice.starts_with("CYP2B6 result indeterminate");
+    assert !well_formed("*1/?") && well_formed("*1/*2x2") && well_formed("*1/*1xN");
+}
+
+test "CYP2D6 copy number: gene deletion and duplications" {
+    assert cyp2d6("*5/*5").phenotype == "poor metabolizer";
+    assert cyp2d6("*4/*5").activity == 0;
+    assert cyp2d6("*1/*2x2").activity == 3 && cyp2d6("*1/*2x2").phenotype == "ultrarapid metabolizer";
+    assert cyp2d6("*1/*1xN").phenotype == "ultrarapid metabolizer";
+    assert cyp2d6("*4x2/*10").activity == 0.25;
+    assert cyp2d6("*17/*29").phenotype == "intermediate metabolizer";
+}

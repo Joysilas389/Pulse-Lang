@@ -12,9 +12,11 @@ List<Text> on_discharge = ["metformin", "warfarin", "metronidazole", "insulin"];
 
 echo "started: " + started(at_home, on_discharge).join(", ");
 echo "stopped (document why): " + stopped(at_home, on_discharge).join(", ");
-foreach (interactions_in(on_discharge) as $i) {
+InteractionReport check = interaction_report(on_discharge);
+foreach (check.pairs as $i) {
     echo "INTERACTION " + i.describe();
 }
+echo check.warning;
 foreach ($on_discharge as $d) {
     if (is_high_alert(d)) { echo "high-alert: {d} needs a second check"; }
 }

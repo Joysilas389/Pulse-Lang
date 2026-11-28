@@ -1,0 +1,88 @@
+import "ecrf.pulse";
+
+Form vitals() {
+    return Form(oid: "F.VITALS", name: "Vital signs", items: [
+        Item(oid: "I.DATE", question: "Date of assessment", kind: "date"),
+        Item(oid: "I.TEMP", question: "Temperature", kind: "float", low: 34, high: 42, unit: "C"),
+        Item(oid: "I.HR", question: "Heart rate", kind: "integer", low: 40, high: 220, unit: "beats/min"),
+        Item(oid: "I.FEVER", question: "Fever since last visit?", kind: "yesno"),
+        Item(oid: "I.ROUTE", question: "Temperature route", kind: "choice", choices: ["axillary", "oral", "rectal"], required: false)]);
+}
+
+test "edit checks" {
+    Form f = vitals();
+    Map<Text, Text> good = {"I.DATE": "2026-03-07", "I.TEMP": "38.2", "I.HR": "128", "I.FEVER": "Y", "I.ROUTE": "axillary"};
+    assert check_form(f, good).is_empty();
+    Map<Text, Text> bad = {"I.DATE": "07/03/2026", "I.TEMP": "382", "I.HR": "12.5", "I.FEVER": "yes", "I.WT": "14"};
+    List<Query> q = check_form(f, bad);
+    assert q.length == 5;
+    assert q[0].describe() == "[open] I.DATE: \"07/03/2026\" is not a date written YYYY-MM-DD";
+    assert q[1].message == "382 C is outside the expected range 34-42: please confirm";
+    assert q[4].message == "not an item of form F.VITALS";
+    assert check_item(f.items[0], "").length == 1;
+    assert check_item(f.items[4], "").is_empty();
+    assert completeness(f, {"I.DATE": "2026-03-07", "I.TEMP": "38.2"}) == 50 percent;
+}
+
+test "queries and record status" {
+    Form f = vitals();
+    CrfRecord r = enter(f, "GH01-0001", "SE.DAY7", {"I.DATE": "2026-03-07", "I.TEMP": "43.1", "I.HR": "128", "I.FEVER": "Y"});
+    assert r.open_queries() == 1;
+    assert throws "Thrown" { advance(r, "complete"); }
+    answer_query(r.queries[0], "confirmed: rectal temperature in a febrile child");
+    assert r.queries[0].status == "answered";
+    close_query(r.queries[0]);
+    advance(r, "complete");
+    assert throws "Thrown" { advance(r, "locked"); }
+    advance(r, "verified");
+    advance(r, "locked");
+    assert r.status == "locked";
+    assert throws "Thrown" { advance(r, "verified"); }
+}
+
+test "double data entry" {
+    Form f = vitals();
+    List<Text> d = entry_differences(f, {"I.TEMP": "38.2", "I.HR": "128"}, {"I.TEMP": "38.2", "I.HR": "126"});
+    assert d == ["I.HR: \"128\" vs \"126\""];
+}
+
+test "CDISC ODM export" {
+    Form f = vitals();
+    Text meta = odm_metadata("S.MAL301", "Malaria trial", [f], "2026-03-14T09:30:00");
+    assert meta.contains("ODMVersion=\"1.3.2\"");
+    assert meta.contains("<FormDef OID=\"F.VITALS\" Name=\"Vital signs\" Repeating=\"No\">");
+    assert meta.contains("<ItemDef OID=\"I.TEMP\" Name=\"I.TEMP\" DataType=\"float\">");
+    assert meta.contains("<CodeListItem CodedValue=\"rectal\">");
+    CrfRecord r = enter(f, "GH01-0001", "SE.DAY7", {"I.DATE": "2026-03-07", "I.TEMP": "38.2", "I.HR": "128", "I.FEVER": "Y"});
+    Text data = odm_clinical_data("S.MAL301", [f], [r], "2026-03-14T09:30:00");
+    assert data.contains("<SubjectData SubjectKey=\"GH01-0001\">");
+    assert data.contains("<ItemData ItemOID=\"I.TEMP\" Value=\"38.2\"/>");
+    assert !data.contains("I.ROUTE");
+    assert xml_escape("a<b & \"c\"") == "a&lt;b &amp; &quot;c&quot;";
+}
+
+test "audit trail: every change logged, hash-chained, locked records protected" {
+    Form f = vitals();
+    CrfRecord r = enter(f, "GH01-0001", "DAY 3", {"I.DATE": "2026-03-07", "I.TEMP": "38.2", "I.HR": "128", "I.FEVER": "Y"});
+    change_value(r, "I.TEMP", "38.4", "crc-12", "transcription error", "2026-03-07T10:00:00Z");
+    assert r.values["I.TEMP"] == "38.4" && r.audit.length == 1;
+    assert r.audit[0].old_value == "38.2" && r.audit[0].prev_hash == ZERO_HASH;
+    assert throws "Thrown" { change_value(r, "I.HR", "130", "crc-12", "", "2026-03-07T10:05:00Z"); }
+    assert throws "Thrown" { change_value(r, "I.HR", "130", "crc-12", "typo", "2026-03-07 10:05"); }
+    assert throws "Thrown" { change_value(r, "I.HR", "130", "crc-12", "typo", "2026-03-07T09:00:00Z"); }
+    advance_signed(r, "complete", "crc-12", "2026-03-07T10:10:00Z");
+    advance_signed(r, "verified", "cra-3", "2026-03-08T09:00:00Z");
+    advance_signed(r, "locked", "dm-1", "2026-03-09T09:00:00Z");
+    assert audit_trail_valid(r) && r.audit.length == 4;
+    assert throws "Thrown" { change_value(r, "I.HR", "130", "crc-12", "late fix", "2026-03-10T09:00:00Z"); }
+    assert throws "Thrown" { unlock(r, "crc-12", "site staff", "late fix", "2026-03-10T09:00:00Z"); }
+    unlock(r, "cra-3", "monitor", "heart rate source shows 130", "2026-03-10T09:00:00Z");
+    change_value(r, "I.HR", "130", "crc-12", "corrected to source", "2026-03-10T09:30:00Z");
+    assert r.status == "data entry" && audit_trail_valid(r) && r.audit.length == 6;
+    r.audit[0].new_value = "39.9";
+    assert !audit_trail_valid(r);
+    r.audit[0].new_value = "38.4";
+    assert audit_trail_valid(r);
+    r.audit.remove_at(1);
+    assert !audit_trail_valid(r);
+}

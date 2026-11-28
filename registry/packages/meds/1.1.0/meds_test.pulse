@@ -1,0 +1,63 @@
+import "meds.pulse";
+
+MedicationOrder amox() {
+    return MedicationOrder(patient: "rec-1", drug: "amoxicillin", dose: 500 mg, route: "oral", every: 8 hours,
+                           start: date("2026-03-01"), days: 5);
+}
+
+test "frequencies and times" {
+    assert dose_interval("TDS") == 8 hours;
+    assert doses_per_day("bd") == 2;
+    assert doses_per_day("weekly") == 0;
+    assert dose_times("BD", 8) == ["08:00", "20:00"];
+    assert dose_times("Q6H", 6) == ["06:00", "12:00", "18:00", "00:00"];
+    assert throws "Thrown" { dose_interval("thrice"); }
+}
+
+test "orders" {
+    MedicationOrder o = amox();
+    assert order_doses_per_day(o) == 3;
+    assert order_active_on(o, date("2026-03-05"));
+    assert !order_active_on(o, date("2026-03-06"));
+    assert order_last_day(o) == date("2026-03-05");
+}
+
+test "dispensing" {
+    MedicationOrder o = amox();
+    assert tablets_to_dispense(o, 250 mg) == 30;
+    assert tablets_per_dose(375 mg, 250 mg) == 1.5;
+    assert throws "Thrown" { tablets_per_dose(300 mg, 250 mg); }
+    assert liquid_to_dispense(o, 50 mg/mL) == 150 mL;
+    assert bottles_needed(150 mL, 100 mL) == 2;
+    assert best_strength(500 mg, [125 mg, 250 mg, 500 mg]) == 500 mg;
+    assert best_strength(300 mg, [125 mg, 250 mg]) == 0 mg;
+}
+
+test "safety" {
+    assert is_high_alert("Insulin glargine");
+    assert is_high_alert("heparin");
+    assert !is_high_alert("paracetamol");
+    Interaction i = interaction("Aspirin", "warfarin");
+    assert i.severity == "major";
+    assert i.describe() == "aspirin + warfarin (major): more bleeding";
+    assert interaction("paracetamol", "amoxicillin").severity == "none";
+    List<Interaction> found = interactions_in(["warfarin", "metronidazole", "paracetamol", "fluconazole"]);
+    assert found.length == 2;
+}
+
+test "reconciliation" {
+    List<Text> home = ["metformin", "amlodipine", "aspirin"];
+    List<Text> ward = ["metformin", "insulin", "aspirin"];
+    assert started(home, ward) == ["insulin"];
+    assert stopped(home, ward) == ["amlodipine"];
+    assert continued(home, ward) == ["metformin", "aspirin"];
+}
+
+test "an interaction check never claims to be complete" {
+    InteractionReport r = interaction_report(["paracetamol", "amoxicillin"]);
+    assert r.pairs.is_empty() && !r.exhaustive;
+    assert r.describe().contains("no interactions found in the starter table");
+    assert r.describe().contains("not exhaustive") || r.warning.contains("verify");
+    InteractionReport w = interaction_report(["warfarin", "metronidazole"]);
+    assert w.pairs.length == 1 && w.medicines_checked == 2;
+}

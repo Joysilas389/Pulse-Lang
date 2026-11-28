@@ -1,0 +1,12 @@
+{
+ "name": "meds",
+ "version": "1.1.0",
+ "description": "Medicines: frequency abbreviations, dose times, active orders, tablets and liquid to dispense, best tablet strength, high-alert medicines, a starter set of serious interactions, medicine reconciliation (builds on ehr MedicationOrder)",
+ "main": "meds.pulse",
+ "files": [
+  "meds.pulse",
+  "meds_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {}
+}

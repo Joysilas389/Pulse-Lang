@@ -6,7 +6,10 @@ A small tool built on the bioinformatics libraries. It:
 2. reads `patient.vcf`, keeps the calls that passed the filters, describes the HBB variant and its zygosity, and combines ACMG evidence codes (`variants`, `genomics`);
 3. turns a CYP2B6 and CYP2D6 panel into advice for efavirenz and codeine in an HIV clinic (`pharmacogenomics`).
 
-The patient's name is confidential and never reaches the output.
+The patient's name and genotypes are confidential, and so is every result worked out from
+them. The report releases the zygosity and the prescribing advice with
+`declassify(..., reason: "...")`, and `pulse audit genomics_report.pulse` lists each release
+with its reason, the confidential fields and a SHA-256 of every library used.
 
 ```
 cd examples/genomics

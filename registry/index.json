@@ -18,7 +18,7 @@
     },
     "cdisc": {
       "description": "CDISC standards: SDTM DM, AE, VS, LB, CM and ADaM ADSL datasets, controlled terminology, study days, conformance checks, Dataset-JSON 1.1 and CSV export (builds on trials, safety and terminology)",
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": {
         "1.0.0": {
           "dependencies": {
@@ -32,12 +32,25 @@
             "cdisc_test.pulse": "d5d528779578817397bce37b9e76d8d980ecc1d6519ca400aa085b905143db33"
           },
           "main": "cdisc.pulse"
+        },
+        "1.1.0": {
+          "dependencies": {
+            "safety": "1.0.0",
+            "terminology": "1.0.0",
+            "trials": "1.0.0"
+          },
+          "files": {
+            "README.md": "6ff7c1e58577c025bbb2d804dd07955e108d72773be3431ea96e9edc1f25df2b",
+            "cdisc.pulse": "3c6b51778e8999e6efbf70c3b6c90631da890064064f557298c4d8c07411f4b0",
+            "cdisc_test.pulse": "9f9c0db8920a564a743ca7dee320025de97656ad8118cc6dff03dc6230821d20"
+          },
+          "main": "cdisc.pulse"
         }
       }
     },
     "dosing": {
       "description": "Dose calculations: body surface area, ideal and adjusted body weight, dose by weight or surface with ceilings, renal adjustment, volumes, infusion rates, drip rates, dilutions",
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": {
         "1.0.0": {
           "dependencies": {},
@@ -47,12 +60,21 @@
             "dosing_test.pulse": "5f8d66990973924ac94f170b55677f69fa14e0ae22fb96364b777ed6ab5c95b1"
           },
           "main": "dosing.pulse"
+        },
+        "1.1.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "3bee03906c12d7fd37cddff53dd86375ab901cbacaac35811b9b7063d9208a0c",
+            "dosing.pulse": "1fbfd50eb8ed01f5773baf52df7e860b1845eced16857494ca835864fa341c15",
+            "dosing_test.pulse": "91a93c4c0eae9ff0b093ac83099f337f43d78088c836f1fbb8eaca4fbd83ca9b"
+          },
+          "main": "dosing.pulse"
         }
       }
     },
     "ecrf": {
       "description": "Electronic case report forms (OpenClinica-style): items, edit checks, queries and their life cycle, record status and locking, double data entry, CDISC ODM 1.3.2 metadata and clinical data export",
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": {
         "1.0.0": {
           "dependencies": {},
@@ -60,6 +82,15 @@
             "README.md": "67c10437f3de8a681ff90312d47d7a4a4970c92bd23cdb1ff7e7387d81c717c1",
             "ecrf.pulse": "753a78307c2b11ce172aa5df4e10f07239e31b689feb13294f23f23983162169",
             "ecrf_test.pulse": "5ec547476ff250b55230db3d645d81c345ca7f81538b2473fee6a01e10f7edac"
+          },
+          "main": "ecrf.pulse"
+        },
+        "1.1.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "920a13276b6770ae5e3f5a52e92a8015bbd71a8091863210be7ccaefbcb5f0be",
+            "ecrf.pulse": "50ba7632c4231a38c11155f6f0472606d85459c638950033ab017c10efd458d7",
+            "ecrf_test.pulse": "4a12891e94946ce3ba350585cae06aa643eff96bc6f6743f3b2224b9c02cbea0"
           },
           "main": "ecrf.pulse"
         }
@@ -106,7 +137,7 @@
     },
     "genomics": {
       "description": "Genomics: genome builds, chromosome names and order, regions and overlaps, genes, HGVS parsing (c., g., p.), depth and breadth of coverage, FASTQ reads, Phred qualities and 3-prime trimming (uses sequence)",
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": {
         "1.0.0": {
           "dependencies": {
@@ -118,12 +149,23 @@
             "genomics_test.pulse": "4ac168099f8b61af28ea3aa92d827fcd35a230fa3858decb51dfc52480cca216"
           },
           "main": "genomics.pulse"
+        },
+        "1.1.0": {
+          "dependencies": {
+            "sequence": "1.1.0"
+          },
+          "files": {
+            "README.md": "e298b64bfecfa74c1f4e257526420132bd72768e6f3f206a6d12791c1fbf8c65",
+            "genomics.pulse": "2fc0fd7e70ae6bc2ac6d230f09663b851e7f342aece8aa54d5c63931c9489952",
+            "genomics_test.pulse": "bf66e82cbe3e29a05f4dc9f7526b53cb94c88b52f2a499e004f797b7bd8a28fe"
+          },
+          "main": "genomics.pulse"
         }
       }
     },
     "growth": {
       "description": "Child growth and nutrition: WHO z-scores (LMS), percentiles, WHO growth categories, MUAC, SAM/MAM and where to treat, expected weight, mid-parental height",
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": {
         "1.0.0": {
           "dependencies": {},
@@ -131,6 +173,15 @@
             "README.md": "8e8424ceec55308717172ac8952154356e8091d11c4139784883b9fbf004e9ff",
             "growth.pulse": "ce00bdc74a2805905584a4625d1d6fd3f3a54cc8e5925e7c207ca4fd54109f22",
             "growth_test.pulse": "79ea512f22eb1329cf22a69cb5f52cfc2f4b796ee2a9e9713b7221f790ec1213"
+          },
+          "main": "growth.pulse"
+        },
+        "1.1.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "05fc2d44f39a4bde6011d572988c77e2cf2dbb92d56f08ea2b304a77aec30bb6",
+            "growth.pulse": "f7514043d2f933159839e059fa1649d84e9a417c1d8589c8a557adcf0aa9aa34",
+            "growth_test.pulse": "d7280a5986f60f29e90762efb4ccf5a76fd1fd0657f7201dff7fdef7e4bc7c5d"
           },
           "main": "growth.pulse"
         }
@@ -162,7 +213,7 @@
     },
     "maternal": {
       "description": "Maternal and newborn care: gestational age and EDD, term categories, WHO ANC schedule, fundal height, hypertension in pregnancy, magnesium sulfate checks, Bishop score, partograph, PPH, obstetric shock index, birth-weight categories",
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": {
         "1.0.0": {
           "dependencies": {
@@ -174,12 +225,23 @@
             "maternal_test.pulse": "a84c33fb4f693ddda9f14ca5e988f16bf33128d9ee890a6385553963494fe450"
           },
           "main": "maternal.pulse"
+        },
+        "1.1.0": {
+          "dependencies": {
+            "vitals": "1.0.0"
+          },
+          "files": {
+            "README.md": "44985e562de344718ae7f830ace508f20dd84e18b66ff4a7a1f15384071dbfac",
+            "maternal.pulse": "1cea14a8da5c95bd8dfa2ce0f81c41e04ffdbf37003b303d3501f5da0ab85d9d",
+            "maternal_test.pulse": "895d51cf3f8782d1f3542f6c04beb34319ec1ef8f49bbb8779cc4a57e3f27d72"
+          },
+          "main": "maternal.pulse"
         }
       }
     },
     "meds": {
       "description": "Medicines: frequency abbreviations, dose times, active orders, tablets and liquid to dispense, best tablet strength, high-alert medicines, a starter set of serious interactions, medicine reconciliation (builds on ehr MedicationOrder)",
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": {
         "1.0.0": {
           "dependencies": {},
@@ -189,12 +251,21 @@
             "meds_test.pulse": "0da6cb1d1e2150f396fea0e5bb54d59e73cf47ee54229fa3b2faae153c7caee4"
           },
           "main": "meds.pulse"
+        },
+        "1.1.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "d791a710de8ab89c38da0b8425314440ad1350c2e96dd605bf426755fcffca75",
+            "meds.pulse": "c05d91e2fbebfcaf9f9bf4ea870822e8bf17dc5e99bad0f25e1139b3be75fff3",
+            "meds_test.pulse": "374d765876ad83eb48c479e5dcefff91ffa81aefa7aeca60702dd767272999e5"
+          },
+          "main": "meds.pulse"
         }
       }
     },
     "oncology": {
       "description": "Oncology: ECOG and Karnofsky, TNM parsing, carboplatin (Calvert), capped BSA, dose reduction and banding, anthracycline limits, cycle dates, RECIST 1.1, febrile neutropenia (builds on renal, dosing and labs)",
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": {
         "1.0.0": {
           "dependencies": {
@@ -208,12 +279,25 @@
             "oncology_test.pulse": "a628a27e776a40f848e9a0153770372477f067f393e6d88089dfb413acf27cc0"
           },
           "main": "oncology.pulse"
+        },
+        "1.1.0": {
+          "dependencies": {
+            "dosing": "1.1.0",
+            "labs": "1.1.0",
+            "renal": "1.0.0"
+          },
+          "files": {
+            "README.md": "873f826bbe090c43c0c90cf0645f1f4a85edb9981a66d6aef80bdb5e90259ce4",
+            "oncology.pulse": "ac100f08247c22d6bfb018bdbae2f84cc9ec1bea73f6977544b1329935cc83d0",
+            "oncology_test.pulse": "a3d7871846bc41ce3be75c87fdcb00fd7b7e755a17a1c6a48bf9ce77edd6247b"
+          },
+          "main": "oncology.pulse"
         }
       }
     },
     "pharmacogenomics": {
       "description": "Pharmacogenomics: star-allele diplotypes to activity scores and phenotypes (CYP2D6 incl. *17/*29, CYP2C19, CYP2B6 incl. *6/*18, TPMT, DPYD) and CPIC-style advice for codeine, clopidogrel, efavirenz, thiopurines and fluoropyrimidines",
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": {
         "1.0.0": {
           "dependencies": {},
@@ -221,6 +305,15 @@
             "README.md": "59280ff1a50129f34228f00dd8dab33746b5b2bd7d2d73cc2d4204c0ba79e67f",
             "pharmacogenomics.pulse": "abac910c67d203d67281c3350f99f162b2ec1efd7d8b326ca07d68f240fe6f73",
             "pharmacogenomics_test.pulse": "415145f0bcffa2713ee4dcd06d92290d426f1fad43e7188a3904516382b71a8f"
+          },
+          "main": "pharmacogenomics.pulse"
+        },
+        "1.1.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "cd53614957fa3af07dad186e97d95240822cd409c6caba2e4ff3a0fc8031cdae",
+            "pharmacogenomics.pulse": "085d88d32ac8c2f42890e2041f23b2916ab200409df6e41301c9ccebbb3b5d19",
+            "pharmacogenomics_test.pulse": "7cad622ee95673a737e1b0e2a75fbe160b2ae7e09f453fb055bde73a4d511ab3"
           },
           "main": "pharmacogenomics.pulse"
         }
@@ -284,7 +377,7 @@
     },
     "sequence": {
       "description": "Biological sequences: DNA/RNA/protein checks, complement and reverse complement, transcription, translation (standard code), ORFs, GC content, melting temperature, motifs, k-mers, Hamming distance, FASTA",
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": {
         "1.0.0": {
           "dependencies": {},
@@ -294,12 +387,21 @@
             "sequence_test.pulse": "ab442504c4dd24399cea1e707ca489ebb4f4def3a4f61054449b213e8a05a365"
           },
           "main": "sequence.pulse"
+        },
+        "1.1.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "88f41605ca791d0c84cda005c14625e0faf8079c5112cdbdd9373bcb9a4e9e34",
+            "sequence.pulse": "77653cc23f12581db7a0075d52713be97e73a45c454f79fe0221fb7430a985c7",
+            "sequence_test.pulse": "e84ed813c9777853189049d793e1f95f479594c171391dc39b2360ecb369feee"
+          },
+          "main": "sequence.pulse"
         }
       }
     },
     "standardize": {
       "description": "Clinical data standardization agents: rules map raw values (sex, yes/no, dates, units, vital-sign and lab test names, severity, outcome, route) to CDISC controlled terms and ISO 8601; an AI agent handles the rest inside the safety cage, blocked unless the answer is in the codelist, with human sign-off (builds on cdisc)",
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": {
         "1.0.0": {
           "dependencies": {
@@ -309,6 +411,17 @@
             "README.md": "684e91a5359db7f0d6fe7d855411de48328d865e2b84faf2edb35950f8d21542",
             "standardize.pulse": "3aca7d6344f1b4c1e39e134171b408162e8c43db9e8debc800fcf906320016a6",
             "standardize_test.pulse": "2fa410cc24e668988a66b309a519668e8d0172b922559cf796f97fcf2c994947"
+          },
+          "main": "standardize.pulse"
+        },
+        "1.1.0": {
+          "dependencies": {
+            "cdisc": "1.1.0"
+          },
+          "files": {
+            "README.md": "e0664b5a173b87f1aeaf092618e9827bcb6b99c7316879bd5fa6c7bf7c82e643",
+            "standardize.pulse": "d6d144a88b58a3f24983f365aa5a0b934a2fb064dc3a3311c3a9d15a2c8c2036",
+            "standardize_test.pulse": "a2a1925083e2482629276498d5ab04e9e74de5c79bbfb878bb50d7b9b9232677"
           },
           "main": "standardize.pulse"
         }
@@ -336,7 +449,7 @@
         "1.0.0": {
           "dependencies": {},
           "files": {
-            "README.md": "141b16e0fb773cf3fbb040b692490c001a8388cac58c4f29e69ecc4a92d57f9b",
+            "README.md": "1310634fae6dcdfb6b36d4abdc09c3d00bb8c86e0115fe81ec77782f233d6319",
             "trials.pulse": "a9dfbeefae3912eb2012c290a13e39f972be0ad22be75d748b7639643d3ddc6c",
             "trials_test.pulse": "2437039950568b72165763bbeb91af027f8ba043af3c75e9bb1dd5d4320104a9"
           },
@@ -346,7 +459,7 @@
     },
     "variants": {
       "description": "Genetic variants: VCF parsing (multi-allelic split, INFO, genotypes), variant types, Ti/Tv, frameshifts, zygosity, allele frequency, Hardy-Weinberg, carrier frequency, ACMG/AMP 2015 classification rules (uses genomics)",
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": {
         "1.0.0": {
           "dependencies": {
@@ -356,6 +469,17 @@
             "README.md": "d5ea8a5452f582aa8cee329de70118b15641ec9900c8f27080a66d9605fdc5e3",
             "variants.pulse": "f48b2ed1b249781fef2bec10a7e8e6c2107733070d8dafcbaef4f3ac23e1979d",
             "variants_test.pulse": "ac1ca7ad2edb4ceb30e22806d405c7cceb8b66d12d701fabf4db32ba33b02cdc"
+          },
+          "main": "variants.pulse"
+        },
+        "1.1.0": {
+          "dependencies": {
+            "genomics": "1.1.0"
+          },
+          "files": {
+            "README.md": "5d5d4ea7b0c13bcf32a15b496098d44cbbf4ba4b6b0baae2892e2045986889c8",
+            "variants.pulse": "90bfb7e845c13d543f61582b7b7cae94536373a29713d7311804379ef01c43aa",
+            "variants_test.pulse": "235ea2d9b1783743150d4d021686f58ca9cde7a77abace4853d29d79e89b45be"
           },
           "main": "variants.pulse"
         }

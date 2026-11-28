@@ -26,7 +26,7 @@ KNOWN_MODULES = {"security.privacy", "anatomy.oncology", "anatomy.cardiology",
 
 CONSTANTS = {"HIPAA_SAFE_HARBOR": TEXT, "GDPR": TEXT}
 
-BUILTINS = {"consult", "panel", "resolve", "print", "text", "pseudonymize", "signoff", "administer", "round", "floor", "ceil", "min", "max",
+BUILTINS = {"consult", "panel", "resolve", "print", "text", "pseudonymize", "declassify", "signoff", "administer", "round", "floor", "ceil", "min", "max",
             "abs", "audit_log", "verify_audit", "now", "wait", "doses_given", "total_given",
             "load", "form", "confirm", "load_fhir", "export_fhir", "same_patient",
             "extract", "mentions", "redact", "records", "save", "find", "id_of", "has_consent",
@@ -34,7 +34,7 @@ BUILTINS = {"consult", "panel", "resolve", "print", "text", "pseudonymize", "sig
             # everyday tools (v1.1)
             "number", "is_number", "range", "sum", "sqrt", "pow", "ln", "exp", "log10",
             "read_text", "write_text", "append_text", "file_exists",
-            "to_json", "from_json", "read_json", "write_json",
+            "to_json", "from_json", "read_json", "write_json", "sha256",
             # dates and codes (v1.3)
             "date", "today", "age_years", "age_months", "age_days",
             # departments (v1.4)
@@ -63,7 +63,7 @@ METHOD_ALIASES = {"startsWith": "starts_with", "endsWith": "ends_with", "indexOf
                   "toUpperCase": "upper", "toUpper": "upper", "toLower": "lower",
                   "replaceAll": "replace_all", "findAll": "find_all"}
 STDLIB_FUNCS = {"number", "is_number", "range", "sum", "sqrt", "pow", "ln", "exp", "log10", "read_text", "write_text",
-                "append_text", "file_exists", "to_json", "from_json", "read_json", "write_json",
+                "append_text", "file_exists", "to_json", "from_json", "read_json", "write_json", "sha256",
                 "date", "today", "age_years", "age_months", "age_days",
                 "format", "random_int", "shuffle", "random_seed", "log", "http_get", "http_post",
                 "hl7_field", "hl7_segments"}
@@ -137,6 +137,7 @@ class Symbols:
     tests: list = field(default_factory=list)      # TestDecl
     top_vars: dict = field(default_factory=dict)   # name -> (type text, confidential?) after top level
     decls: list = field(default_factory=list)      # (name, T, line, file) of every variable, for Argon's completion
+    declassified: list = field(default_factory=list)  # (file, line, col, reason) of every declassify(), for pulse audit
 
 
 @dataclass
@@ -144,6 +145,7 @@ class Var:
     type: T
     taint: bool
     const: bool = False
+    raw: bool = False      # holds a confidential field as it is (declassify() refuses it)
 
 
 @dataclass
@@ -171,6 +173,7 @@ class Checker:
         self.in_progress: set = set()
         self.analysis_stack: list = []     # methods being analysed, outermost first
         self.dependents: dict = {}         # id(method) -> methods that used its provisional result
+        self.conf_reads: set = set()       # id() of member reads of confidential fields (for declassify)
 
     # ---- diagnostics ----------------------------------------------------
     def err(self, node, kind: str, msg: str, hint: str | None = None) -> None:
@@ -789,6 +792,8 @@ class Checker:
             self.err(s, "TypeError", f"cannot infer the type of empty map '{s.name}'",
                      f"annotate it, e.g. 'let {s.name}: Map<Text, mg> = {{}}'")
         self.declare(s, s.name, t, taint or self.ctx.pc_taint)
+        if taint and self.raw_reads(s.expr):
+            self.scopes[-1][s.name].raw = True
 
     def s_Assign(self, s: A.Assign) -> None:
         t, taint = self.expr(s.expr)
@@ -1878,6 +1883,10 @@ class Checker:
                     or not all(isinstance(t, (DateT, AnyT)) for t, _ in kw.values()):
                 self.err(e, "TypeError", f"{name}() takes a date of birth, and optionally on: a date, e.g. {name}(child.born)")
             return NUMBER, taint
+        if name == "sha256":
+            if need(1, "sha256() takes one piece of Text") and not is_text(0):
+                self.err(e.args[0], "TypeError", "sha256() takes Text, e.g. sha256(raw + code)")
+            return TEXT, taint     # a hash of PHI can be reversed by guessing: it stays confidential
         if name == "to_json":
             if need(1, "to_json() takes one value") and isinstance(args[0][0], NoneT):
                 self.err(e.args[0], "TypeError", "cannot turn None into JSON")
@@ -1925,6 +1934,8 @@ class Checker:
                     return ANY, False
                 # field-sensitive: a PHI-carrying object's non-confidential fields are clean
                 ft_taint = fi.confidential or (taint and not self.phi_type(t))
+                if fi.confidential:
+                    self.conf_reads.add(id(e))
                 return fi.type, ft_taint or self.phi_type(fi.type)
             if e.name in ci.methods or e.name == "deidentify":
                 self.err(e, "TypeError", f"'{e.name}' is an action; call it with ()")
@@ -2219,7 +2230,13 @@ class Checker:
                 self.mismatch(a, fi.type, at, f"field '{ci.name}.{k}'")
                 continue
             if ataint and not fi.confidential:
-                self.err(a, "PHILeak", f"confidential data stored in non-confidential field '{ci.name}.{k}'")
+                if ci.has_phi:
+                    # field-sensitive class: its plain fields are trusted to be clean
+                    self.err(a, "PHILeak", f"confidential data stored in non-confidential field '{ci.name}.{k}'",
+                             f"mark '{k}' confidential, or keep this result in a class with no confidential fields")
+                else:
+                    # a result worked out from confidential data is confidential as a whole
+                    taint = True
             self.static_limit(a, fi)
         for fi in ci.fields.values():
             if fi.name not in e.kwargs and fi.decl.default is None:
@@ -2249,6 +2266,67 @@ class Checker:
         except Exception:
             pass
 
+    def raw_reads(self, node) -> list:
+        """Confidential fields (or variables holding one as it is) used directly in an expression,
+        not as inputs to a function: a function's result is a summary, its inputs stay inside."""
+        raw = []
+
+        def walk(n):
+            if isinstance(n, A.Call):
+                return
+            if isinstance(n, A.Member) and id(n) in self.conf_reads:
+                raw.append(n)
+            if isinstance(n, A.Name):
+                v = self.lookup(n.name)
+                if v is not None and v.raw:
+                    raw.append(n)
+            if isinstance(n, A.Node):
+                for v in vars(n).values():
+                    walk(v)
+            elif isinstance(n, list):
+                for x in n:
+                    walk(x)
+            elif isinstance(n, dict):
+                for x in n.values():
+                    walk(x)
+
+        walk(node)
+        return raw
+
+    def declassify(self, e: A.Call, args, kw):
+        """declassify(result, reason: "...") releases a clinical result worked out from confidential
+        data. It never releases the confidential data itself, and every use is listed by pulse audit."""
+        if len(args) != 1:
+            self.err(e, "TypeError", "declassify() takes one value and a reason",
+                     'fix: declassify(advice, reason: "efavirenz dose for the prescriber")')
+            return ANY, False
+        for k in kw:
+            if k != "reason":
+                self.err(e.kwargs[k], "TypeError", f"declassify() has no parameter '{k}'",
+                         'fix: declassify(value, reason: "why this result may be shown")')
+        reason = e.kwargs.get("reason")
+        if not (isinstance(reason, A.Str) and reason.value.strip()):
+            self.err(reason or e, "PHILeak", "declassify() needs a reason written as a text literal",
+                     'fix: declassify(advice, reason: "efavirenz dose for the prescriber")')
+        t, taint = args[0]
+        arg = e.args[0]
+        raw = self.raw_reads(arg)
+        if raw:
+            self.err(raw[0], "PHILeak", f"declassify() can't release the confidential value '{raw[0].name}' itself",
+                     "declassify a result worked out from it, e.g. declassify(advice_for(drug, panel), reason: ...)")
+        elif self.phi_type(t):
+            self.err(arg, "PHILeak", f"declassify() can't release {t}: it has confidential fields",
+                     "declassify one result, or use .deidentify() for the whole record")
+        elif not taint:
+            self.warn(arg, "PHILeak", "declassify() of a value that holds no confidential data",
+                      "remove declassify(): nothing needs releasing")
+        if raw or self.phi_type(t):
+            return ANY, False          # already reported; don't repeat it at the caller
+        entry = (getattr(e, "file", None), e.line, e.col, reason.value if isinstance(reason, A.Str) else "")
+        if entry not in self.syms.declassified:
+            self.syms.declassified.append(entry)
+        return t, False
+
     def check_fhir_class(self, e, ci) -> None:
         for node, msg, hint in _fhir_problems(self, ci):
             self.err(e, "FhirError", msg, hint)
@@ -2276,6 +2354,8 @@ class Checker:
             if len(args) != 1:
                 self.err(e, "TypeError", "pseudonymize() takes one argument")
             return TEXT, False
+        if name == "declassify":
+            return self.declassify(e, args, kw)
         if name == "panel":
             if not args or not isinstance(args[0][0], (ProposalT, AnyT)):
                 self.err(e, "SafetyCage", "panel() needs an agent Proposal first, then specialist agents")

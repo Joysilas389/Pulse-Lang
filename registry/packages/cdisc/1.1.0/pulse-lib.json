@@ -1,0 +1,16 @@
+{
+ "name": "cdisc",
+ "version": "1.1.0",
+ "description": "CDISC standards: SDTM DM, AE, VS, LB, CM and ADaM ADSL datasets, controlled terminology, study days, conformance checks, Dataset-JSON 1.1 and CSV export (builds on trials, safety and terminology)",
+ "main": "cdisc.pulse",
+ "files": [
+  "cdisc.pulse",
+  "cdisc_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {
+  "trials": "1.0.0",
+  "safety": "1.0.0",
+  "terminology": "1.0.0"
+ }
+}

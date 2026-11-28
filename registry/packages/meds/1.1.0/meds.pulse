@@ -1,0 +1,225 @@
+/// Medicines: frequency abbreviations, administration schedules, doses due, quantities to
+/// dispense, tablet strengths, high-alert medicines, a starter set of serious interactions and
+/// medicine reconciliation. Works with ehr's MedicationOrder (imported here); allergy checks
+/// are ehr's is_allergic() and dose arithmetic is in the dosing library.
+/// The interaction table is a small starter set, not a complete reference: check a full
+/// interaction checker or formulary before prescribing.
+
+import ehr;
+
+/// A serious interaction found between two medicines.
+class Interaction {
+    first: Text;
+    second: Text;
+    severity: Text;
+    effect: Text;
+
+    action describe() -> Text {
+        return "{self.first} + {self.second} ({self.severity}): {self.effect}";
+    }
+}
+
+const FREQUENCIES = {
+    "od": 24, "daily": 24, "mane": 24, "nocte": 24, "bd": 12, "bid": 12, "tds": 8, "tid": 8,
+    "qds": 6, "qid": 6, "q4h": 4, "q6h": 6, "q8h": 8, "q12h": 12, "weekly": 168
+};
+
+const HIGH_ALERT = [
+    "insulin", "heparin", "enoxaparin", "warfarin", "potassium chloride", "morphine", "fentanyl",
+    "oxytocin", "magnesium sulfate", "methotrexate", "digoxin", "amiodarone", "vincristine",
+    "cyclophosphamide", "propofol", "ketamine", "adrenaline", "noradrenaline", "dextrose 50%"
+];
+
+/// The version of the starter interaction table, shown in every report.
+const INTERACTION_TABLE_VERSION = "pulse-meds starter table 1.1 (2026-11)";
+
+/// The result of checking a medicine list. An empty list of pairs does NOT mean the list is
+/// safe: the table here is a starter set, so the report always says it is not exhaustive.
+class InteractionReport {
+    pairs: List<Interaction>;
+    medicines_checked: int;
+    table_version: Text;
+    exhaustive: bool = false;
+    warning: Text = "partial check against a starter table only: verify against a full interaction reference or a pharmacist";
+
+    action describe() -> Text {
+        Text found = self.pairs.is_empty() ? "no interactions found in the starter table" : "{self.pairs.length} interaction(s) found";
+        return "{found} among {self.medicines_checked} medicines ({self.table_version}); {self.warning}";
+    }
+}
+
+// "drug a|drug b" -> "severity|effect"; both orders are looked up
+const INTERACTIONS = {
+    "warfarin|aspirin": "major|more bleeding",
+    "warfarin|metronidazole": "major|INR rises: more bleeding",
+    "warfarin|fluconazole": "major|INR rises: more bleeding",
+    "warfarin|ciprofloxacin": "moderate|INR may rise",
+    "simvastatin|clarithromycin": "contraindicated|muscle breakdown (rhabdomyolysis)",
+    "methotrexate|co-trimoxazole": "major|bone marrow suppression",
+    "methotrexate|trimethoprim": "major|bone marrow suppression",
+    "spironolactone|lisinopril": "major|high potassium",
+    "spironolactone|enalapril": "major|high potassium",
+    "sildenafil|glyceryl trinitrate": "contraindicated|severe low blood pressure",
+    "sildenafil|isosorbide mononitrate": "contraindicated|severe low blood pressure",
+    "rifampicin|combined oral contraceptive": "major|contraceptive failure",
+    "rifampicin|nevirapine": "major|nevirapine levels fall",
+    "tramadol|fluoxetine": "major|serotonin syndrome, seizures",
+    "tramadol|sertraline": "major|serotonin syndrome, seizures",
+    "lithium|ibuprofen": "major|lithium toxicity",
+    "lithium|diclofenac": "major|lithium toxicity",
+    "digoxin|amiodarone": "major|digoxin toxicity",
+    "allopurinol|azathioprine": "major|bone marrow suppression",
+    "clopidogrel|omeprazole": "moderate|clopidogrel works less well",
+    "ciprofloxacin|theophylline": "major|theophylline toxicity, seizures",
+    "artemether-lumefantrine|halofantrine": "contraindicated|QT prolongation"
+};
+
+// ---- frequencies and schedules -------------------------------------------------------
+
+/// Hours between doses for a frequency abbreviation (OD, BD, TDS, QDS, Q4H ... Q12H, nocte, weekly).
+function hours dose_interval(Text frequency) {
+    Text f = frequency.trim().lower();
+    if (!FREQUENCIES.has(f)) { throw "unknown frequency '{frequency}': use OD, BD, TDS, QDS or Q<n>H"; }
+    return FREQUENCIES[f] * 1 hours;
+}
+
+/// Doses a day for a frequency abbreviation (BD gives 2). Weekly gives 0 (less than one a day).
+function Number doses_per_day(Text frequency) {
+    Number h = dose_interval(frequency) / 1 hours;
+    return h > 24 ? 0 : 24 / h;
+}
+
+/// Doses a day for an order, from its interval.
+function Number order_doses_per_day(MedicationOrder order) {
+    return 24 hours / order.every;
+}
+
+/// Clock times of the doses in a day, starting at first_hour (0-23): BD from 8 gives ["08:00", "20:00"].
+function List<Text> dose_times(Text frequency, Number first_hour) {
+    if (first_hour < 0 || first_hour > 23) { throw "first_hour is 0 to 23"; }
+    Number step = dose_interval(frequency) / 1 hours;
+    List<Text> out = [];
+    if (step > 24) { return ["once a week at {first_hour}:00"]; }
+    Number h = first_hour;
+    while (h < first_hour + 24) {
+        Number clock = h % 24;
+        out.append((clock < 10 ? "0" : "") + clock + ":00");
+        h = h + step;
+    }
+    return out;
+}
+
+/// Whether an order is still running on a date (from its start, for its number of days).
+function bool order_active_on(MedicationOrder order, Date day) {
+    if (order.status != "active") { return false; }
+    return day >= order.start && day < order.start + order.days * 1 days;
+}
+
+/// The last day of an order.
+function Date order_last_day(MedicationOrder order) {
+    return order.start + (order.days - 1) * 1 days;
+}
+
+// ---- dispensing ----------------------------------------------------------------------
+
+/// Tablets (or capsules) to dispense: dose / strength, for every dose of the order.
+/// Throws when the dose can't be made from whole or half tablets.
+function Number tablets_to_dispense(MedicationOrder order, mg strength) {
+    Number per_dose = tablets_per_dose(order.dose, strength);
+    return ceil(per_dose * order_doses_per_day(order) * order.days);
+}
+
+/// Tablets for one dose; only whole and half tablets are allowed.
+function Number tablets_per_dose(mg dose, mg strength) {
+    if (strength <= 0 mg) { throw "strength must be more than 0"; }
+    Number n = dose / strength;
+    if (n * 2 != floor(n * 2)) {
+        throw "{dose} can't be given as whole or half {strength} tablets";
+    }
+    return n;
+}
+
+/// Volume of a liquid to dispense for an order: every dose, at the given concentration.
+function mL liquid_to_dispense(MedicationOrder order, mg/mL concentration) {
+    return order.dose / concentration * order_doses_per_day(order) * order.days;
+}
+
+/// Bottles needed for a volume.
+function int bottles_needed(mL volume, mL bottle) {
+    return ceil(volume / bottle);
+}
+
+/// The strength (from those available) that gives a dose in the fewest whole tablets, or 0 mg if none does.
+function mg best_strength(mg dose, List<mg> strengths) {
+    mg best = 0 mg;
+    Number fewest = 1000000;
+    for (mg s : strengths) {
+        Number n = dose / s;
+        if (n == floor(n) && n < fewest) {
+            fewest = n;
+            best = s;
+        }
+    }
+    return best;
+}
+
+// ---- safety --------------------------------------------------------------------------
+
+/// High-alert medicine (ISMP-style list): errors with these cause the most harm, so use a second check.
+function bool is_high_alert(Text drug) {
+    Text d = drug.trim().lower();
+    for (Text h : HIGH_ALERT) {
+        if (d == h || d.starts_with(h + " ")) { return true; }
+    }
+    return false;
+}
+
+/// The interaction between two medicines from the starter table. When the table has none,
+/// severity is "none" (which does not prove the pair is safe).
+function Interaction interaction(Text a, Text b) {
+    Text x = a.trim().lower();
+    Text y = b.trim().lower();
+    Text found = "";
+    if (INTERACTIONS.has(x + "|" + y)) { found = INTERACTIONS[x + "|" + y]; }
+    elseif (INTERACTIONS.has(y + "|" + x)) { found = INTERACTIONS[y + "|" + x]; }
+    if (found.is_empty()) { found = "none|no interaction in the starter table"; }
+    List<Text> parts = found.split("|");
+    return Interaction(first: x, second: y, severity: parts[0], effect: parts[1]);
+}
+
+/// Check a medicine list: the interactions found, how many medicines were checked, the table
+/// version, and a warning that the check is not exhaustive. Prefer this to interactions_in()
+/// when showing results to a prescriber.
+function InteractionReport interaction_report(List<Text> drugs) {
+    return InteractionReport(pairs: interactions_in(drugs), medicines_checked: drugs.length,
+                             table_version: INTERACTION_TABLE_VERSION);
+}
+
+/// Every interaction between the medicines in a list (from the starter table only).
+function List<Interaction> interactions_in(List<Text> drugs) {
+    List<Interaction> out = [];
+    for (int i = 0; i < drugs.length; i++) {
+        for (int j = i + 1; j < drugs.length; j++) {
+            Interaction found = interaction(drugs[i], drugs[j]);
+            if (found.severity != "none") { out.append(found); }
+        }
+    }
+    return out;
+}
+
+// ---- reconciliation ------------------------------------------------------------------
+
+/// Medicines in `after` that were not in `before` (new at admission, transfer or discharge).
+function List<Text> started(List<Text> before, List<Text> after) {
+    return after.filter(d -> !before.contains(d));
+}
+
+/// Medicines in `before` that are missing from `after`: each needs a documented reason.
+function List<Text> stopped(List<Text> before, List<Text> after) {
+    return before.filter(d -> !after.contains(d));
+}
+
+/// Medicines in both lists.
+function List<Text> continued(List<Text> before, List<Text> after) {
+    return before.filter(d -> after.contains(d));
+}

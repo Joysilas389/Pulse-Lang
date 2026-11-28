@@ -1,0 +1,16 @@
+{
+ "name": "oncology",
+ "version": "1.1.0",
+ "description": "Oncology: ECOG and Karnofsky, TNM parsing, carboplatin (Calvert), capped BSA, dose reduction and banding, anthracycline limits, cycle dates, RECIST 1.1, febrile neutropenia (builds on renal, dosing and labs)",
+ "main": "oncology.pulse",
+ "files": [
+  "oncology.pulse",
+  "oncology_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {
+  "renal": "1.0.0",
+  "dosing": "1.1.0",
+  "labs": "1.1.0"
+ }
+}

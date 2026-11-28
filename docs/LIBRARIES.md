@@ -44,6 +44,18 @@ echo maintenance_rate(14 kg);      // 48 mL/h
 | `pharmacogenomics` | star-allele diplotypes, CPIC activity scores and phenotypes for CYP2D6, CYP2C19, CYP2B6, TPMT, DPYD, with advice for codeine, clopidogrel, efavirenz, thiopurines, fluoropyrimidines |
 | `terminology` | ICD-11 and ICD-10 chapters, ICD-11 stems and extension codes, an ICD-10 to ICD-11 starter map, LOINC and SNOMED CT check digits and common codes |
 
+**1.1.0 versions (Pulse 1.14.1).** After an outside review: `sequence` (IUPAC codes, soft-masked
+bases), `genomics` (BED intervals with `to_bed`/`from_bed`, Phred+64), `variants` (confidential
+genotypes, spanning deletions, per-allele genotypes at multi-allelic sites, exact Hardy-Weinberg
+test), `pharmacogenomics` (unknown alleles are "indeterminate", never *1; CYP2D6 copy number),
+`standardize` (input cleaning before the agent, SHA-256-signed sign-offs, partial and timed
+dates), `dosing` (impossible weights refused, rounding modes), `growth` (damaged WHO tables fail,
+the WHO 0.7 cm rule), `oncology` (`calvert_dose` with or without the 125 mL/min cap, carboplatin
+warnings, full RECIST 1.1), `maternal` (45-week limit, LMP versus ultrasound dating), `meds`
+(`InteractionReport` that is never "exhaustive"), `ecrf` (hash-chained audit trail, audited
+unlock) and `cdisc` (ISO 8601 partial dates and times, SDTM name checks, pinned CT version).
+Each README has a "New in 1.1.0" list. The 1.0.0 versions stay in the registry unchanged.
+
 **No overlaps.** Each formula lives in one library. A library that needs another's formula
 lists it in `"dependencies"` and imports it, and importing a library gives you everything it
 imports too (`import scores;` also gives `gcs_total`). No two libraries declare the same

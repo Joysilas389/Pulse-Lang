@@ -205,6 +205,74 @@ echo redact(note);
 [NAME] ([PHONE]) seen on [DATE], fever 3 days.
 ```
 
+### Release one result: declassify
+
+Some data is confidential even though it doesn't name anyone. A genotype is the clearest
+case: it identifies a person and says something about their family's health. Mark it
+`confidential` too. Everything worked out from it is then confidential as well, including
+the prescribing advice, so even the advice can't be printed.
+
+`declassify(result, reason: "...")` releases **one result** for a stated purpose. It
+compiles only for a result worked out from confidential data, never for the data itself:
+
+```pulse
+class Patient {
+    confidential String name;
+    confidential String cyp2b6;
+}
+class Advice {
+    drug: Text;
+    advice: Text;
+}
+function Advice efavirenz(Text genotype) {
+    return Advice(drug: "efavirenz", advice: genotype == "*6/*6" ? "start at 400 mg a day" : "standard 600 mg a day");
+}
+
+var kofi = new Patient(name: "Kofi Mensah", cyp2b6: "*6/*6");
+Advice a = declassify(efavirenz(kofi.cyp2b6), reason: "efavirenz dose for the prescriber");
+echo a.advice;
+```
+
+```output
+start at 400 mg a day
+```
+
+These don't compile:
+
+```pulse
+class Patient {
+    confidential String cyp2b6;
+}
+var kofi = new Patient(cyp2b6: "*6/*6");
+Text g = kofi.cyp2b6;
+echo declassify(kofi.cyp2b6, reason: "curious");   // the genotype itself
+echo declassify(g, reason: "curious");             // the genotype in a variable
+echo declassify(kofi, reason: "curious");          // a record with confidential fields
+```
+
+```output
+example.pulse:6:22: error [PHILeak] declassify() can't release the confidential value 'cyp2b6' itself
+      6 | echo declassify(kofi.cyp2b6, reason: "curious");   // the genotype itself
+        |                      ^
+        = hint: declassify a result worked out from it, e.g. declassify(advice_for(drug, panel), reason: ...)
+example.pulse:7:17: error [PHILeak] declassify() can't release the confidential value 'g' itself
+      7 | echo declassify(g, reason: "curious");             // the genotype in a variable
+        |                 ^
+        = hint: declassify a result worked out from it, e.g. declassify(advice_for(drug, panel), reason: ...)
+example.pulse:8:17: error [PHILeak] declassify() can't release Patient: it has confidential fields
+      8 | echo declassify(kofi, reason: "curious");          // a record with confidential fields
+        |                 ^
+        = hint: declassify one result, or use .deidentify() for the whole record
+
+verification failed: 3 error(s); nothing was executed
+for more about an error, run: pulse explain PHILeak
+```
+
+The reason must be written in the program, and every `declassify` is listed by
+`pulse audit file.pulse`, together with the confidential fields, the AI agents and their
+constraints, and a SHA-256 of every installed library. A reviewer can read that one report
+instead of the whole program.
+
 ## Who may see what
 
 Inside an organisation, some staff may see names. Pulse handles this with sign-in and

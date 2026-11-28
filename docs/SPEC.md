@@ -931,6 +931,22 @@ program with a throwaway file folder and database, no web or AI calls, nobody to
 * A character that can't be lexed inside `{...}` in a double-quoted string is reported at its
   own line and column, with the hint that a literal `{` needs a single-quoted string.
 
+## 9p. Version 1.14.1 additions (hardening)
+
+* `declassify(value, reason: "...")` and `pulse audit` (section 10).
+* Constructing a class that has **no** confidential fields from tainted values makes the whole
+  object tainted (reading any of its fields gives a tainted value), instead of an error. A class
+  that has confidential fields still refuses tainted values in its plain fields.
+* `random_int`, `shuffle` and `random_seed` use Pulse's own xoshiro256** generator seeded with
+  splitmix64, so a seed gives the same numbers on every platform and Python version.
+* Number comparison (`==`, `<`, `<=`, `>`, `>=`) treats values as equal when they agree to about
+  12 significant digits: a **relative** tolerance. (Before 1.14.1 any two values closer than
+  1e-12 were equal, so 1e-13 == 0 was true.)
+* `sha256(text)` gives the SHA-256 of a text as 64 hex digits. A hash of confidential data is
+  still confidential.
+* Libraries: `sequence`, `genomics`, `variants`, `pharmacogenomics`, `standardize`, `dosing`,
+  `growth`, `oncology`, `maternal`, `meds`, `ecrf` and `cdisc` 1.1.0 (see LIBRARIES.md).
+
 ## 10. Privacy: PHI taint
 
 A value is **tainted** (contains PHI) if it comes from:
@@ -954,8 +970,14 @@ It is a verification error (`PHILeak`) to:
 
 Taint is removed only by:
 
-* `.deidentify(...)`, which returns `Deidentified<C>` without the confidential fields, and
-* `pseudonymize(x)`.
+* `.deidentify(...)`, which returns `Deidentified<C>` without the confidential fields,
+* `pseudonymize(x)`, and
+* `declassify(value, reason: "...")` (1.14.1), which releases one result worked out from
+  confidential data. It is a `PHILeak` error when the reason is not a non-empty text literal,
+  when the value uses a `confidential` field directly (outside a function call) or a variable
+  initialised that way, or when its type carries PHI (a class with confidential fields, or a
+  list or map of one). Every accepted call is recorded at compile time (`Symbols.declassified`:
+  file, line, column, reason) and listed by `pulse audit`, and at run time in the audit log.
 
 Non-confidential fields of a PHI-carrying object, such as `patient.weight`, are not tainted.
 

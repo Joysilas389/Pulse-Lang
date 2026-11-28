@@ -5,7 +5,7 @@ Clinical trial design and conduct.
 ```pulse
 import trials;
 var study = Study(id: "MAL301", title: "Artesunate dosing", phase: "Phase 3", sponsor: "University", arms: ["A", "B"], ratio: [1, 1], target: 200);
-echo randomisation_list(study, 3, 2026);                          // [B, A, A, B, B, A]
+echo randomisation_list(study, 3, 2026);                          // [A, B, B, A, B, A]
 echo subject_id("GH01", 7);                                       // GH01-0007
 var day7 = Visit(name: "Day 7", day: 7, early: 1, late: 2);
 echo visit_window(date("2026-03-01"), day7);                      // 2026-03-07 (2026-03-06 to 2026-03-09)

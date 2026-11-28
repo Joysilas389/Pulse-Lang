@@ -1,0 +1,228 @@
+/// Maternal and newborn care: gestational age and due date, trimesters and term categories,
+/// WHO antenatal contact schedule, symphysis-fundal height, hypertension in pregnancy,
+/// magnesium sulfate safety checks, Bishop score, partograph alert and action lines,
+/// postpartum haemorrhage, obstetric shock index and birth-weight categories.
+/// Shock index itself comes from the vitals library, which this library imports.
+/// Check results against your local guidelines.
+
+import vitals;
+
+/// One antenatal visit and the problems found at it.
+class AncVisit {
+    weeks: Number;
+    systolic: mmHg;
+    diastolic: mmHg;
+    proteinuria: bool;
+    fundal_height: cm;
+    fetal_heart_rate: bpm;
+    alerts: List<Text>;
+
+    action ok() -> bool { return self.alerts.is_empty(); }
+
+    action report() -> Text {
+        if (self.ok()) { return "{self.weeks} weeks: no problems found"; }
+        return "{self.weeks} weeks: " + self.alerts.join("; ");
+    }
+}
+
+// ---- dates ---------------------------------------------------------------------------
+
+/// Estimated date of delivery from the first day of the last menstrual period (Naegele: + 280 days).
+function Date edd_from_lmp(Date lmp) {
+    return lmp + 280 days;
+}
+
+/// Gestational age in days on a given date, from the LMP.
+function Number gestational_age_days(Date lmp, Date on) {
+    Number days = (on - lmp) / 1 days;
+    if (days < 0) { throw "the date is before the LMP"; }
+    if (days > 315) { throw "more than 45 weeks after the LMP: check the LMP date"; }
+    return days;
+}
+
+/// Which dating to use when the LMP and an ultrasound disagree (ACOG Committee Opinion 700,
+/// 2017). Both are gestational ages in days on the day of the scan. The ultrasound is used when
+/// it differs from the LMP by more than 5 days before 9 weeks, 7 days at 9-15+6 weeks, 10 days
+/// at 16-21+6, 14 days at 22-27+6 and 21 days from 28 weeks. Returns "LMP" or "ultrasound".
+function Text dating_method(Number lmp_ga_days, Number us_ga_days) {
+    if (lmp_ga_days < 0 || lmp_ga_days > 315 || us_ga_days < 0 || us_ga_days > 315) {
+        throw "gestational ages must be 0 to 45 weeks";
+    }
+    Number allowed = 21;
+    if (us_ga_days < 63) { allowed = 5; }
+    elseif (us_ga_days < 112) { allowed = 7; }
+    elseif (us_ga_days < 154) { allowed = 10; }
+    elseif (us_ga_days < 196) { allowed = 14; }
+    return abs(lmp_ga_days - us_ga_days) > allowed ? "ultrasound" : "LMP";
+}
+
+/// The gestational age (days, on the day of the scan) to record, following dating_method.
+function Number best_gestational_age(Number lmp_ga_days, Number us_ga_days) {
+    return dating_method(lmp_ga_days, us_ga_days) == "ultrasound" ? us_ga_days : lmp_ga_days;
+}
+
+/// Gestational age in days from crown-rump length in mm (Robinson; for CRL 10-84 mm, about 7-14 weeks).
+function Number gestational_age_from_crl(mm crl) {
+    if (crl < 10 mm || crl > 84 mm) { throw "the CRL formula is for 10 to 84 mm"; }
+    return round(8.052 * sqrt(crl / 1 mm) + 23.73);
+}
+
+/// Gestational age written the usual way: 228 days gives "32+4".
+function Text ga_text(Number days) {
+    Number weeks = floor(days / 7);
+    Number rest = days - weeks * 7;
+    return "{weeks}+{rest}";
+}
+
+/// Trimester (1, 2 or 3) from completed weeks.
+function int trimester(Number weeks) {
+    if (weeks < 14) { return 1; }
+    if (weeks < 28) { return 2; }
+    return 3;
+}
+
+/// Term category at birth from completed weeks.
+function Text term_category(Number weeks) {
+    if (weeks < 28) { return "extremely preterm"; }
+    if (weeks < 32) { return "very preterm"; }
+    if (weeks < 37) { return "moderate to late preterm"; }
+    if (weeks < 39) { return "early term"; }
+    if (weeks < 41) { return "full term"; }
+    if (weeks < 42) { return "late term"; }
+    return "post-term";
+}
+
+/// The week of the next antenatal contact in the WHO 2016 schedule (12, 20, 26, 30, 34, 36, 38, 40);
+/// 0 after 40 weeks.
+function int next_anc_contact(Number weeks) {
+    List<int> schedule = [12, 20, 26, 30, 34, 36, 38, 40];
+    for (int w : schedule) {
+        if (w > weeks) { return w; }
+    }
+    return 0;
+}
+
+/// Symphysis-fundal height fits the dates when it is within 2 cm of the weeks (24 to 36 weeks)
+/// or 3 cm after 36 weeks.
+function bool fundal_height_fits(cm sfh, Number weeks) {
+    if (weeks < 24) { throw "fundal height in cm is compared with the weeks from 24 weeks"; }
+    Number allowed = weeks > 36 ? 3 : 2;
+    return abs(sfh / 1 cm - weeks) <= allowed;
+}
+
+// ---- blood pressure -------------------------------------------------------------------
+
+/// Hypertension in pregnancy:
+/// "severe hypertension" (160/110 or more) is named first because it needs treatment within the hour;
+/// otherwise "pre-eclampsia" (140/90 or more after 20 weeks with proteinuria or severe features),
+/// "gestational hypertension" (after 20 weeks), "chronic hypertension" (before 20 weeks) or "normal".
+function Text hypertension_in_pregnancy(mmHg systolic, mmHg diastolic, Number weeks, bool proteinuria,
+                                        bool severe_features) {
+    bool high = systolic >= 140 mmHg || diastolic >= 90 mmHg;
+    bool severe = systolic >= 160 mmHg || diastolic >= 110 mmHg;
+    if (!high) { return "normal"; }
+    Text kind = "chronic hypertension";
+    if (weeks >= 20) {
+        kind = (proteinuria || severe_features) ? "pre-eclampsia" : "gestational hypertension";
+    }
+    if (severe) { return "severe hypertension: " + kind; }
+    return kind;
+}
+
+/// (WHO's threshold is 16/min; some local protocols use 12/min. Pulse keeps the stricter WHO
+/// figure. Urine output is the kidney check: magnesium is cleared by the kidneys.)
+/// Magnesium sulfate may continue only while breathing is 16/min or more, knee reflexes are present
+/// and urine output is at least 100 mL over 4 hours (WHO). Returns "" when safe, or the reason to stop.
+function Text mgso4_check(breaths/min resp_rate, bool knee_reflexes, mL urine_4h) {
+    if (resp_rate < 16 breaths/min) { return "breathing below 16/min: stop magnesium, give calcium gluconate"; }
+    if (!knee_reflexes) { return "knee reflexes absent: withhold magnesium"; }
+    if (urine_4h < 100 mL) { return "urine below 100 mL in 4 hours: withhold magnesium, review fluids"; }
+    return "";
+}
+
+// ---- labour ---------------------------------------------------------------------------
+
+/// Bishop score (0-13). station: -3 to +2; consistency: 0 firm, 1 medium, 2 soft;
+/// position: 0 posterior, 1 mid, 2 anterior.
+function int bishop_score(cm dilation, percent effacement, int station, int consistency, int position) {
+    int score = 0;
+    if (dilation >= 5 cm) { score = score + 3; }
+    elseif (dilation >= 3 cm) { score = score + 2; }
+    elseif (dilation >= 1 cm) { score = score + 1; }
+    if (effacement >= 80 percent) { score = score + 3; }
+    elseif (effacement >= 60 percent) { score = score + 2; }
+    elseif (effacement >= 40 percent) { score = score + 1; }
+    if (station >= 1) { score = score + 3; }
+    elseif (station >= -1) { score = score + 2; }
+    elseif (station == -2) { score = score + 1; }
+    if (consistency < 0 || consistency > 2 || position < 0 || position > 2) {
+        throw "consistency and position are 0, 1 or 2";
+    }
+    return score + consistency + position;
+}
+
+/// A Bishop score of 8 or more means the cervix is favourable for induction.
+function bool cervix_favourable(int bishop) { return bishop >= 8; }
+
+/// Partograph zone in the active phase: the alert line expects 1 cm an hour from where the
+/// active phase started; the action line is 4 hours to the right of it.
+function Text partograph_zone(cm start_dilation, Number hours, cm dilation) {
+    cm expected = min(start_dilation + hours * 1 cm, 10 cm);
+    cm action_line = min(start_dilation + max(hours - 4, 0) * 1 cm, 10 cm);
+    if (hours > 4 && dilation < action_line) { return "action"; }
+    if (dilation < expected) { return "alert"; }
+    return "normal";
+}
+
+/// Normal fetal heart rate is 110-160 beats a minute.
+function Text fetal_heart_rate_flag(bpm rate) {
+    if (rate < 110 bpm) { return "low"; }
+    if (rate > 160 bpm) { return "high"; }
+    return "normal";
+}
+
+// ---- after birth ---------------------------------------------------------------------
+
+/// Postpartum haemorrhage: "none", "PPH" (500 mL or more, 1000 mL or more after caesarean)
+/// or "severe PPH" (1000 mL or more).
+function Text pph(mL blood_loss, bool caesarean) {
+    if (blood_loss >= 1000 mL) { return "severe PPH"; }
+    if (!caesarean && blood_loss >= 500 mL) { return "PPH"; }
+    return "none";
+}
+
+/// Obstetric shock index (heart rate / systolic, from vitals' shock_index): 0.9 or more is a warning,
+/// 1.4 or more needs urgent action.
+function Text obstetric_shock(bpm heart_rate, mmHg systolic) {
+    Number si = shock_index(heart_rate, systolic);
+    if (si >= 1.4) { return "urgent"; }
+    if (si >= 0.9) { return "warning"; }
+    return "normal";
+}
+
+/// Birth-weight category.
+function Text birth_weight_category(g weight) {
+    if (weight < 1000 g) { return "extremely low birth weight"; }
+    if (weight < 1500 g) { return "very low birth weight"; }
+    if (weight < 2500 g) { return "low birth weight"; }
+    if (weight >= 4000 g) { return "macrosomia"; }
+    return "normal";
+}
+
+// ---- an antenatal visit ---------------------------------------------------------------
+
+/// Check one antenatal visit and list what needs attention.
+function AncVisit anc_visit(Number weeks, mmHg systolic, mmHg diastolic, bool proteinuria, cm fundal_height,
+                            bpm fetal_heart_rate) {
+    List<Text> alerts = [];
+    Text bp = hypertension_in_pregnancy(systolic, diastolic, weeks, proteinuria, false);
+    if (bp != "normal") { alerts.append(bp); }
+    if (weeks >= 24 && !fundal_height_fits(fundal_height, weeks)) {
+        alerts.append("fundal height {fundal_height} does not fit {weeks} weeks: arrange a scan");
+    }
+    if (weeks >= 20 && fetal_heart_rate_flag(fetal_heart_rate) != "normal") {
+        alerts.append("fetal heart rate {fetal_heart_rate} is " + fetal_heart_rate_flag(fetal_heart_rate));
+    }
+    return AncVisit(weeks: weeks, systolic: systolic, diastolic: diastolic, proteinuria: proteinuria,
+                    fundal_height: fundal_height, fetal_heart_rate: fetal_heart_rate, alerts: alerts);
+}

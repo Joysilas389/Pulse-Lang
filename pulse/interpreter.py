@@ -349,8 +349,9 @@ class Interpreter:
         self.resolver = Checker()
         self.resolver.syms = syms
         self.audit: list[dict] = []
-        import random as _random
-        self.rng = _random.Random()          # random_int / shuffle; random_seed() makes runs repeatable
+        from .prng import Xoshiro256
+        self.rng = Xoshiro256()              # random_int / shuffle; random_seed() makes runs repeatable
+                                             # and identical on every platform
         self.logs: list[dict] = []           # log(...) entries
         self.http_timeout = 15
         self.sandbox = None                  # simulator: folder for files and records that are thrown away
@@ -1432,6 +1433,8 @@ class Interpreter:
                 self.fail(e, "DataError", f"cannot read {args[0]}: {err.strerror}")
         if n == "to_json":
             return json.dumps(S.to_plain(args[0]), ensure_ascii=False)
+        if n == "sha256":
+            return hashlib.sha256(args[0].encode("utf-8")).hexdigest()
         if n == "date":
             try:
                 return _date.fromisoformat(args[0].strip())
@@ -1596,6 +1599,9 @@ class Interpreter:
             return fmt(args[0])
         if n == "pseudonymize":
             return self.pseudonym(fmt(args[0]))
+        if n == "declassify":
+            self.record("declassify", {"reason": kw.get("reason", ""), "line": e.line})
+            return args[0]
         if n == "records":
             if self.store is not None:
                 self.fail(e, "DataError", "records() is already open")
@@ -1860,7 +1866,7 @@ class Interpreter:
 
     def equal(self, a, b) -> bool:
         if isinstance(a, Quantity) and isinstance(b, Quantity):
-            return abs(a.si() - b.si()) <= 1e-12 * max(1.0, abs(a.si()))
+            return abs(a.si() - b.si()) <= 1e-12 * max(abs(a.si()), abs(b.si()))
         return a == b
 
     def eval(self, e, env):
@@ -2059,7 +2065,8 @@ class Interpreter:
                 return Quantity(a.value % b2.value, dict(a.units), a.tag or b.tag)
             # unit conversion can leave tiny float errors (0.24 g -> 240.00000000000003 mg),
             # so values equal to ~12 significant digits count as equal.
-            same = abs(a.value - b2.value) <= 1e-12 * max(1.0, abs(a.value), abs(b2.value))
+            # The tolerance is relative, so very small values (probabilities of 1e-18) still compare.
+            same = abs(a.value - b2.value) <= 1e-12 * max(abs(a.value), abs(b2.value))
             return {"<": a.value < b2.value and not same, "<=": a.value <= b2.value or same,
                     ">": a.value > b2.value and not same, ">=": a.value >= b2.value or same}[op]
         if op == "*":
