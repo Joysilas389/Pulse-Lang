@@ -28,6 +28,21 @@ jobs:
           pulse new /tmp/demo && pulse run /tmp/demo/main.pulse
           ! pulse check examples/errors/phi_leaks.pulse
 
+  # v2.0: the Rust engine must give the same results as the Python engine on every program.
+  rust-engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the Rust engine
+        run: cd engine && cargo build --release
+      - name: Both engines agree
+        run: python tools/engine_check.py -v
+      - name: Engine tests
+        run: python -m unittest tests.test_engine -v
+
   # The same tests on other systems, including ARM64 (like phones running Termux). The golden
   # randomisation test proves random_seed() gives identical lists everywhere.
   platforms:

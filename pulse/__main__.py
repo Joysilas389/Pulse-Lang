@@ -103,8 +103,22 @@ def cmd_app(path: str, mock: str | None, port: int, host: str, staff_file: str |
     return 0
 
 
+def _rust_engine(engine: str):
+    """The pulse-engine path for --engine rust, None for the Python engine, False if it is missing."""
+    if engine != "rust":
+        return None
+    from .engine import find_engine
+    exe = find_engine()
+    if exe is None:
+        print("pulse: the Rust engine is not built. Build it with:  cd engine && cargo build --release\n"
+              "       (in Termux first: pkg install rust)", file=sys.stderr)
+        return False
+    return exe
+
+
 def cmd_run(path: str, check_only: bool, mock: str | None = None,
-            user_name: str | None = None, user_role: str | None = None, user_dept: str | None = None) -> int:
+            user_name: str | None = None, user_role: str | None = None, user_dept: str | None = None,
+            engine: str = "python") -> int:
     compiled = _compile(path)
     if compiled is None:
         return 1
@@ -112,6 +126,20 @@ def cmd_run(path: str, check_only: bool, mock: str | None = None,
     if check_only:
         print(f"{path}: verified OK (units, PHI flow, safety cage)")
         return 0
+    exe = _rust_engine(engine)
+    if exe is False:
+        return 1
+    if exe and not mock and not user_name:
+        from .engine import Unsupported, run as rust_run
+        try:
+            rust_run(prog, syms, exe)
+            return 0
+        except Unsupported as u:
+            print(f"pulse: the Rust engine does not run {u} yet; using the Python engine", file=sys.stderr)
+        except PulseError as e:
+            sys.stdout.flush()
+            print(e.diag.render(src, path, sources).replace(" error ", " runtime error ", 1), file=sys.stderr)
+            return 2
     model = None
     if mock:
         from .model import ModelError, ScriptedProvider
@@ -212,7 +240,7 @@ def cmd_call(path: str, name: str, data: str, mock, staff_file, user, pin) -> in
     return 0 if code == 200 else 2
 
 
-def cmd_test(path: str, mock) -> int:
+def cmd_test(path: str, mock, engine: str = "python") -> int:
     """Run the program's 'test "name" { ... }' blocks (not its main code)."""
     compiled = _compile(path)
     if compiled is None:
@@ -228,7 +256,19 @@ def cmd_test(path: str, mock) -> int:
     from .service import NoPerson
     interp = Interpreter(syms, out=out.append, model=model, ask=NoPerson())
     failed = 0
-    for name, err in interp.run_tests(prog):
+    results = None
+    exe = _rust_engine(engine)
+    if exe is False:
+        return 1
+    if exe and not mock:
+        from .engine import Unsupported, run_tests as rust_tests
+        try:
+            results = rust_tests(prog, syms, exe)
+        except Unsupported as u:
+            print(f"pulse: the Rust engine does not run {u} yet; using the Python engine", file=sys.stderr)
+    if results is None:
+        results = interp.run_tests(prog)
+    for name, err in results:
         if err is None:
             print(f"  PASS  {name}")
         else:
@@ -461,6 +501,8 @@ def main(argv=None) -> int:
     p_run.add_argument("--user", metavar="NAME", help="who is running it (used by confirm() and the audit log)")
     p_run.add_argument("--role", metavar="ROLE", default="Clinician", help="their role, e.g. Nurse or Doctor")
     p_run.add_argument("--department", metavar="NAME", help="their department, e.g. Emergency")
+    p_run.add_argument("--engine", choices=["python", "rust"], default="python",
+                       help="rust: the faster v2.0 engine (falls back to Python for what it does not run yet)")
     p_serve = sub.add_parser("serve", help="answer 'api function' calls as a JSON web service (for PHP, Java, ...)")
     p_serve.add_argument("file")
     p_serve.add_argument("--mock", metavar="ANSWERS.json", help="answer consult() calls from a JSON file")
@@ -477,6 +519,8 @@ def main(argv=None) -> int:
     p_call.add_argument("--pin", metavar="PIN")
     p_test = sub.add_parser("test", help="run the test \"...\" { } blocks in a .pulse file")
     p_test.add_argument("file")
+    p_test.add_argument("--engine", choices=["python", "rust"], default="python",
+                        help="rust: the faster v2.0 engine (falls back to Python for what it does not run yet)")
     p_test.add_argument("--mock", metavar="ANSWERS.json")
     p_doc = sub.add_parser("doc", help="write a Markdown clinical safety summary of a .pulse file")
     p_doc.add_argument("file")
@@ -503,7 +547,7 @@ def main(argv=None) -> int:
     sub.add_parser("version", help="print the Pulse version")
     ns = ap.parse_args(argv)
     if ns.command == "run":
-        return cmd_run(ns.file, False, ns.mock, ns.user, ns.role, ns.department)
+        return cmd_run(ns.file, False, ns.mock, ns.user, ns.role, ns.department, ns.engine)
     if ns.command == "app":
         return cmd_app(ns.file, ns.mock, ns.port, ns.host, ns.staff)
     if ns.command == "serve":
@@ -511,7 +555,7 @@ def main(argv=None) -> int:
     if ns.command == "call":
         return cmd_call(ns.file, ns.function, ns.json, ns.mock, ns.staff, ns.user, ns.pin)
     if ns.command == "test":
-        return cmd_test(ns.file, ns.mock)
+        return cmd_test(ns.file, ns.mock, ns.engine)
     if ns.command == "check":
         return cmd_run(ns.file, True)
     if ns.command == "doc":
