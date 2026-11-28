@@ -1,4 +1,4 @@
-"""Clinical codes as types (v1.3): ICD10, LOINC and SNOMED.
+"""Clinical codes as types (v1.3): ICD10, ICD11 (v1.10), LOINC and SNOMED.
 
 A code is checked when it is made: ICD10("J18.9"), LOINC("8310-5"), SNOMED("38341003").
 LOINC codes carry a mod-10 check digit and SNOMED CT identifiers a Verhoeff check digit, so
@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-SYSTEMS = ("ICD10", "LOINC", "SNOMED")
+SYSTEMS = ("ICD10", "ICD11", "LOINC", "SNOMED")
 
 ICD10_NAMES = {
     "A09": "Infectious gastroenteritis and colitis, unspecified",
@@ -27,6 +27,18 @@ ICD10_NAMES = {
     "J45.9": "Asthma, unspecified",
     "N39.0": "Urinary tract infection, site not specified",
     "R50.9": "Fever, unspecified",
+}
+
+# ICD-11 (WHO, in use since 2022). A few common stem codes only.
+ICD11_NAMES = {
+    "1F40": "Malaria due to Plasmodium falciparum",
+    "1G40": "Sepsis without septic shock",
+    "5A11": "Type 2 diabetes mellitus",
+    "BA00": "Essential hypertension",
+    "CA23": "Asthma",
+    "CA40": "Pneumonia",
+    "GC08": "Urinary tract infection, site not specified",
+    "MG26": "Fever of other or unknown origin",
 }
 
 LOINC_NAMES = {
@@ -53,7 +65,7 @@ SNOMED_NAMES = {
     "233604007": "Pneumonia",
 }
 
-NAMES = {"ICD10": ICD10_NAMES, "LOINC": LOINC_NAMES, "SNOMED": SNOMED_NAMES}
+NAMES = {"ICD10": ICD10_NAMES, "ICD11": ICD11_NAMES, "LOINC": LOINC_NAMES, "SNOMED": SNOMED_NAMES}
 
 
 @dataclass(frozen=True)
@@ -99,6 +111,19 @@ def problem(system: str, text: str) -> str | None:
         if not re.fullmatch(r"[A-Z][0-9][0-9A-Z](\.[0-9A-Z]{1,4})?", text):
             return f"'{text}' is not an ICD-10 code (a letter, two characters, then an optional '.' part, e.g. J18.9)"
         return None
+    if system == "ICD11":
+        # stem code: 4 characters (letters without I and O), an optional '.' part; then
+        # optional post-coordination: '&' extension codes (X...) or '/' another stem code
+        c = "[0-9A-HJ-NP-Z]"
+        stem = rf"{c}[A-HJ-NP-Z][0-9]{c}(\.{c}{{1,2}})?"
+        ext = rf"X[A-HJ-NP-Z]{c}{{1,4}}"
+        if not re.fullmatch(rf"{stem}([&/]({stem}|{ext}))*", text):
+            hint = " (ICD-11 never uses the letters I or O)" if re.search("[IO]", text) else ""
+            if re.fullmatch(r"[A-Z][0-9][0-9A-Z](\.[0-9A-Z]{1,4})?", text):
+                hint = f"; {text} looks like ICD-10: write ICD10(\"{text}\")"
+            return (f"'{text}' is not an ICD-11 code (4 characters: a digit or letter, a letter, a digit, "
+                    f"a digit or letter, then an optional '.' part, e.g. 1F40.0 or CA40){hint}")
+        return None
     if system == "LOINC":
         m = re.fullmatch(r"(\d{1,7})-(\d)", text)
         if not m:
@@ -116,7 +141,7 @@ def problem(system: str, text: str) -> str | None:
 
 
 def make(system: str, text: str) -> Code:
-    text = text.strip().upper() if system == "ICD10" else text.strip()
+    text = text.strip().upper() if system in ("ICD10", "ICD11") else text.strip()
     why = problem(system, text)
     if why:
         raise ValueError(why)
@@ -124,4 +149,9 @@ def make(system: str, text: str) -> Code:
 
 
 def describe(code: Code) -> str:
-    return NAMES.get(code.system, {}).get(code.code, "")
+    table = NAMES.get(code.system, {})
+    if code.code in table:
+        return table[code.code]
+    if code.system == "ICD11":   # 1F40.0 -> its stem's name, if the detail isn't listed
+        return table.get(re.split(r"[.&/]", code.code)[0], "")
+    return ""

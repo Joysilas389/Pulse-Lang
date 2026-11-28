@@ -148,6 +148,13 @@ def combine(a: dict[str, int], b: dict[str, int], sign: int = 1) -> tuple[dict[s
     return out, factor
 
 
+def round_half_up(v: float, digits: int = 0) -> float:
+    """Round as people do on paper: 2.5 -> 3, 244.5 -> 245, -2.5 -> -3 (not Python's 2.5 -> 2)."""
+    from decimal import ROUND_HALF_UP, Decimal
+    q = Decimal(1).scaleb(-digits)
+    return float(Decimal(repr(v)).quantize(q, rounding=ROUND_HALF_UP))
+
+
 def _fmt_num(v: float) -> str:
     if v == int(v) and abs(v) < 1e15:
         return str(int(v))

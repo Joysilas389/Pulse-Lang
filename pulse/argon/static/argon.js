@@ -63,7 +63,7 @@ const KEYWORDS = ["import", "class", "inherits", "extends", "confidential", "lim
   "follows", "implements", "private", "protected", "public", "api", "new", "signoff", "by", "fn"];
 const SAFETY = new Set(["confidential", "limit", "agent", "constraint", "require", "review", "object", "because", "signoff"]);
 const TYPES = ["Number", "Text", "Bool", "String", "int", "double", "float", "boolean", "bool", "void", "List", "Map",
-  "Set", "Queue", "ArrayList", "HashMap", "Date", "ICD10", "LOINC", "SNOMED", "Proposal", "Deidentified", "Answer", "Exception"];
+  "Set", "Queue", "ArrayList", "HashMap", "Date", "ICD10", "ICD11", "LOINC", "SNOMED", "Proposal", "Deidentified", "Answer", "Exception"];
 const BUILTINS = ["print", "text", "round", "floor", "ceil", "min", "max", "abs", "consult", "panel", "resolve",
   "pseudonymize", "signoff", "administer", "audit_log", "verify_audit", "now", "wait", "doses_given", "total_given",
   "load", "form", "confirm", "load_fhir", "export_fhir", "same_patient", "extract", "mentions", "redact", "records",
@@ -696,21 +696,44 @@ async function libAction(action, name) {
 async function loadDocs() {
   const box = $("#docs"); box.innerHTML = "";
   let r; try { r = await api("docs"); } catch (e) { box.textContent = e.message; return; }
-  for (const d of r.docs) box.append(el("div", { class: "item", onclick: async () => { const p = await api("docs/page", { id: d.id }); openDoc(d.id, d.title, p.markdown); } }, d.title));
+  let group = null;
+  for (const d of r.docs) {
+    if (d.group && d.group !== group) { group = d.group; box.append(el("div", { class: "group", text: group })); }
+    box.append(el("div", { class: "item" + (d.group === "Guide" ? " chapter" : ""), title: d.title, onclick: () => openDocId(d.id, d.title) }, d.title));
+  }
   if (!r.docs.length) box.append(el("p", { class: "muted", style: "padding:6px 10px", text: "No documents found." }));
 }
+
+async function openDocId(id, title) {
+  try { const p = await api("docs/page", { id }); openDoc(id, title || p.markdown.split("\n")[0].replace(/^#+\s*/, ""), p.markdown); }
+  catch (e) { status(e.message); }
+}
+const slug = s => s.toLowerCase().replace(/<[^>]+>/g, "").replace(/&[a-z]+;/g, "").replace(/[^a-z0-9 -]/g, "").trim().replace(/\s+/g, "-");
+const DOC_CODE = [];   // code of the guide's examples, for the Copy and Try it buttons
 
 // small, safe Markdown renderer (escape first, then add tags)
 function markdown(src) {
   const lines = src.replace(/\r/g, "").split("\n");
   let html = "", i = 0;
   const inline = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
-    .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>").replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>").replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/\[([^\]]+)\]\(([\w.-]+\.md)(#[\w-]+)?\)/g, '<a href="#" data-doc="$2" data-anchor="$3">$1</a>')
+    .replace(/\[([^\]]+)\]\((#[\w-]+)\)/g, '<a href="#" data-anchor="$2">$1</a>');
   while (i < lines.length) {
     const l = lines[i];
+    if (/^<!--.*-->\s*$/.test(l)) { i++; continue; }       // notes for the guide checker
     if (/^```/.test(l)) { let j = i + 1, code = []; while (j < lines.length && !/^```/.test(lines[j])) code.push(lines[j++]);
-      const lang = l.slice(3).trim(); html += `<pre><code>${lang === "pulse" ? highlight(code.join("\n")) : esc(code.join("\n"))}</code></pre>`; i = j + 1; continue; }
-    const h = l.match(/^(#{1,4})\s+(.*)/); if (h) { html += `<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`; i++; continue; }
+      const lang = l.slice(3).trim(), text = code.join("\n");
+      if (lang === "pulse") {
+        const k = DOC_CODE.push(text) - 1;
+        html += `<div class="codebox"><div class="code-tools"><button data-copy="${k}" title="Copy this example">Copy</button>`
+              + `<button data-try="${k}" title="Open this example as a new file you can run and change">Try it</button></div>`
+              + `<pre><code>${highlight(text)}</code></pre></div>`;
+      } else if (lang === "output") {
+        html += `<pre class="out"><span class="out-label">Output</span><code>${esc(text)}</code></pre>`;
+      } else html += `<pre><code>${esc(text)}</code></pre>`;
+      i = j + 1; continue; }
+    const h = l.match(/^(#{1,4})\s+(.*)/); if (h) { const inner = inline(h[2]); html += `<h${h[1].length} id="${slug(inner)}">${inner}</h${h[1].length}>`; i++; continue; }
     if (/^\|/.test(l)) { const rows = []; while (i < lines.length && /^\|/.test(lines[i])) rows.push(lines[i++]);
       const cells = r => r.replace(/^\||\|$/g, "").split("|").map(c => c.trim());
       html += "<table>"; rows.forEach((r, k) => { if (/^\|[\s:|-]+\|$/.test(r)) return; const tag = k === 0 ? "th" : "td"; html += "<tr>" + cells(r).map(c => `<${tag}>${inline(c)}</${tag}>`).join("") + "</tr>"; }); html += "</table>"; continue; }
@@ -725,6 +748,41 @@ function markdown(src) {
   }
   return html;
 }
+// links, anchors and example buttons inside a document
+document.addEventListener("click", async e => {
+  const view = e.target.closest(".docview, #modal-body"); if (!view) return;
+  const a = e.target.closest("a[data-doc], a[data-anchor]");
+  if (a) {
+    e.preventDefault();
+    const file = a.dataset.doc, anchor = a.dataset.anchor;
+    if (file) {
+      const t = cur(), base = t && t.path.startsWith("doc:guide/") ? "guide/" : "docs/";
+      await openDocId((file.match(/^\d\d-/) ? "guide/" : base) + file);
+    }
+    if (anchor) { const host = document.querySelector(".docview") || view; const target = host.querySelector(`[id="${anchor.slice(1)}"]`); if (target) target.scrollIntoView(); }
+    return;
+  }
+  const copy = e.target.closest("[data-copy]");
+  if (copy) {
+    const text = DOC_CODE[+copy.dataset.copy];
+    try { await navigator.clipboard.writeText(text); } catch (err) {
+      const ta = el("textarea"); ta.value = text; document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
+    copy.textContent = "\u2713 Copied"; setTimeout(() => { copy.textContent = "Copy"; }, 1200);
+    return;
+  }
+  const tryIt = e.target.closest("[data-try]");
+  if (tryIt) {
+    const t = cur(), chapter = t && t.path.startsWith("doc:guide/") ? t.path.slice(10, 12) : "doc";
+    const n = view.querySelectorAll("[data-try]");
+    const idx = [...n].indexOf(tryIt) + 1;
+    const path = `guide-examples/ch${chapter}-example${idx}.pulse`;
+    try { await api("new", { path, kind: "file" }); await api("file", { path, content: DOC_CODE[+tryIt.dataset.try] + "\n" }); }
+    catch (err) { /* already there: open the copy you may have changed */ }
+    S.expanded.add("guide-examples"); await loadTree(); openFile(path);
+    status(`Opened ${path}: press Run to try it`);
+  }
+});
+
 function showModal(title, html) { $("#modal-title").textContent = title; $("#modal-body").innerHTML = html; $("#modal").classList.remove("hidden"); }
 
 // ---- run / test / doc ------------------------------------------------------------------

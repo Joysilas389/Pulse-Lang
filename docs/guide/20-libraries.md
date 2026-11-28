@@ -1,0 +1,125 @@
+# 20. Modules and libraries
+
+As programs grow, you'll want to split them into several files, and to use code that
+other people have written and checked. Pulse has two ways:
+
+- `import "file.pulse";` uses another file of yours: a **module**.
+- `import name;` uses an installed **library**, shared by many people.
+
+## Your own modules
+
+Put shared declarations, such as classes, functions, agents and constants, in their own
+file. Here is `fever_lib.pulse`:
+
+<!-- file: fever_lib.pulse -->
+```pulse
+/// Shared by every fever program on the ward.
+const MAX_DAILY = 60 mg/kg;
+
+class Child {
+    confidential String name;
+    kg weight limit 2 kg .. 80 kg;
+    degC temperature;
+}
+
+function bool hasFever(Child c) {
+    return c.temperature >= 38 degC;
+}
+
+function mg maxDaily(Child c) {
+    return c.weight * MAX_DAILY;
+}
+```
+
+Any program in the same folder can import it:
+
+```pulse
+import "fever_lib.pulse";
+
+var c = new Child(name: "Ama", weight: 16 kg, temperature: 38.7 degC);
+echo hasFever(c);
+echo maxDaily(c);
+```
+
+```output
+true
+960 mg
+```
+
+- The path is relative to the importing file, and `.pulse` may be left out:
+  `import "fever_lib";`.
+- A module may contain only declarations and constants, never statements that do
+  something, so importing a file can't secretly print, save or give anything.
+- Each file is included once, even if several files import it.
+- Errors inside a module are reported with the module's file name and line.
+
+## Libraries
+
+A **library** is a module that someone has published for others: like a Composer package
+in PHP or a Maven dependency in Java. Install one from the terminal (or from Argon's
+**Libraries** panel):
+
+```sh
+pulse libs                 # what's installed and what's available
+pulse install fluids       # install a library (also: fluids@1.0.0)
+pulse remove fluids
+```
+
+Then import it by name, without quotes:
+
+<!-- run: no -->
+```pulse
+import fluids;
+echo maintenance_rate(14 kg);      // 48 mL/h, Holliday-Segar
+```
+
+The libraries available today:
+
+| Library | Gives you |
+| :--- | :--- |
+| `fluids` | Holliday-Segar maintenance fluids and dehydration deficits |
+| `gcs` | Glasgow Coma Scale totals and severity |
+| `bmi` | adult body mass index and WHO categories |
+
+A much larger standard library for clinical informatics, bioinformatics and clinical
+trials is being built next.
+
+Each installed library's README appears in Argon's Docs panel. As always, check
+clinical formulas against your local guidelines.
+
+## Projects and pulse.json
+
+A **project** is a folder with a `pulse.json` file, made by `pulse new myproject` or
+`pulse init`. It records which libraries the project uses:
+
+```json
+{ "name": "my-clinic", "version": "0.1.0", "dependencies": { "fluids": "1.0.0" } }
+```
+
+Libraries are installed into a `pulse_modules/` folder inside the project. Keep
+`pulse.json` in git and leave `pulse_modules/` out: `pulse install` with no name
+installs everything `pulse.json` lists.
+
+## Why libraries are safe to install
+
+Installing someone else's code is risky in most languages, because it can do anything on
+your computer. Pulse libraries are different:
+
+- A library holds only Pulse code and text files (`.pulse`, `.md`, `.json`, `.csv`,
+  `.txt`), never Python, so it can't run hidden programs on your device.
+- Before it's installed, it is compiled with every Pulse check: units, privacy and the
+  safety cage. A library that would leak patient data doesn't install.
+- It may only declare things, not run statements.
+- Every file's SHA-256 fingerprint must match the registry's list, so a tampered file is
+  refused.
+
+`docs/LIBRARIES.md` explains how to write and publish your own library.
+
+## Try it
+
+1. Move a class and two functions from one of your programs into a module, and import
+   it.
+2. Run `pulse libs`, then `pulse install bmi`, and use `bmi(70 kg, 175 cm)`.
+3. Open the library's README in Argon's Docs panel.
+
+Next: [21. The web and other languages](21-web.md)

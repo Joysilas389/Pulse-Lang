@@ -356,7 +356,7 @@ class Checker:
             return self.syms.enums[tr.name]
         if tr.name in self.syms.protocols:
             return ProtoT(tr.name)
-        if tr.name in ("ICD10", "LOINC", "SNOMED"):
+        if tr.name in ("ICD10", "ICD11", "LOINC", "SNOMED"):
             return CodeT(tr.name)
         if tr.name in self.syms.nominals:
             return self.syms.nominals[tr.name]
@@ -1031,6 +1031,11 @@ class Checker:
 
     def e_Num(self, e: A.Num):
         if e.units:
+            clash = sorted(u for u in e.units if self.lookup(u) is not None)
+            if clash:
+                u = clash[0]
+                self.err(e, "NameError", f"'{u}' is both a variable and a unit here, and Pulse reads it as the unit",
+                         f"rename the variable (e.g. '{u}_value'), or write it in brackets: (500 mL) / {u}")
             return NumT(dims_of(e.units), dict(e.units)), False
         return NUMBER, False
 
@@ -1042,6 +1047,31 @@ class Checker:
 
     def e_NoneLit(self, e):
         return NONE, False
+
+    def e_SuperRef(self, e):
+        self.err(e, "SyntaxError", "'super' can only call a method, e.g. super.describe()")
+        return ANY, False
+
+    def super_call(self, e: A.Call):
+        """super.m(...) / parent::m(...): the parent class's m, run on this object."""
+        f = e.func
+        st = self.ctx.self_type
+        if not isinstance(st, InstT):
+            self.err(f.obj, "NameError", "'super' outside of a class method")
+            return ANY, False
+        ci = self.syms.classes[st.cls]
+        if not ci.parent or ci.parent not in self.syms.classes:
+            self.err(f.obj, "NameError", f"{st.cls} has no parent class (it doesn't 'inherits' or 'extends' one)")
+            return ANY, False
+        pci = self.syms.classes[ci.parent]
+        mi = pci.methods.get(f.name)
+        if mi is None:
+            self.err(f, "NameError", f"parent class {ci.parent} has no action '{f.name}'",
+                     did_you_mean(f.name, list(pci.methods)))
+            return ANY, False
+        ot = InstT(ci.parent)
+        taints = self.check_args(e, mi.params, f"{ci.parent}.{f.name}()", defaults=self.defaults(mi))
+        return mi.ret, self.call_taint(e, mi, ot, taints, f"{ci.parent}.{f.name}()")
 
     def e_SelfRef(self, e):
         if self.ctx.self_type is None:
@@ -1064,7 +1094,7 @@ class Checker:
         if e.name in self.syms.departments:
             e.enum_value = ("Department", e.name)
             return self.syms.enums["Department"], False
-        if e.name in ("ICD10", "LOINC", "SNOMED"):
+        if e.name in ("ICD10", "ICD11", "LOINC", "SNOMED"):
             return ClassRefT(e.name, "code"), False
         if e.name in self.syms.functions:
             return FuncT(e.name), False
@@ -1079,12 +1109,34 @@ class Checker:
         if not e.items:
             return ListT(ANY), False
         t0, taint = self.expr(e.items[0])
+        rest = []
         for it in e.items[1:]:
             t, tt = self.expr(it)
             taint = taint or tt
-            if not self.assignable(t0, t):
-                self.mismatch(it, t0, t, "list element")
-        return ListT(t0), taint
+            rest.append((it, t))
+        # mixed objects: use the nearest parent class or protocol they all share
+        elem = next((c for c in self.common_types(t0) if all(self.assignable(c, t) for _, t in rest)), t0)
+        for it, t in rest:
+            if not self.assignable(elem, t):
+                self.mismatch(it, elem, t, "list element")
+        return ListT(elem), taint
+
+    def common_types(self, t0: T) -> list:
+        """t0, then its parent classes, then the protocols they follow (for mixed lists)."""
+        out = [t0]
+        if isinstance(t0, InstT) and not t0.deid:
+            chain, cls = [], t0.cls
+            while cls in self.syms.classes:
+                chain.append(cls)
+                cls = self.syms.classes[cls].parent
+            out += [InstT(c) for c in chain[1:]]
+            for c in chain:
+                out += [ProtoT(f.value) for f in self.syms.classes[c].decl.follows
+                        if f.value in self.syms.protocols]
+        elif isinstance(t0, AgentT) and t0.name in self.syms.agents:
+            out += [ProtoT(f.value) for f in self.syms.agents[t0.name].decl.follows
+                    if f.value in self.syms.protocols]
+        return out
 
     def e_Interp(self, e: A.Interp):
         taint = False
@@ -1802,7 +1854,11 @@ class Checker:
                 try:
                     _dt.date.fromisoformat(e.args[0].value.strip())
                 except ValueError:
-                    self.err(e.args[0], "TypeError", f"'{e.args[0].value}' is not a date: write YYYY-MM-DD, e.g. 2024-03-14")
+                    txt = e.args[0].value.strip()
+                    import re as _re
+                    why = ("there is no such day in the calendar" if _re.fullmatch(r"\d{4}-\d{2}-\d{2}", txt)
+                           else "write YYYY-MM-DD, e.g. 2024-03-14")
+                    self.err(e.args[0], "TypeError", f"'{e.args[0].value}' is not a date: {why}")
             return DATE, taint
         if name == "today":
             need(0, "today() takes no arguments")
@@ -1964,6 +2020,8 @@ class Checker:
 
     def e_Call(self, e: A.Call):
         f = e.func
+        if isinstance(f, A.Member) and isinstance(f.obj, A.SuperRef):
+            return self.super_call(e)
         # method calls -------------------------------------------------------
         if isinstance(f, A.Member):
             ot, otaint = self.expr(f.obj)
@@ -2094,7 +2152,7 @@ class Checker:
                     self.err(e.args[0], "TypeError", f"{ft.name}(...) needs Text, got {at}")
                 elif isinstance(e.args[0], A.Str):
                     from . import codes
-                    why = codes.problem(ft.name, e.args[0].value.strip().upper() if ft.name == "ICD10"
+                    why = codes.problem(ft.name, e.args[0].value.strip().upper() if ft.name in ("ICD10", "ICD11")
                                         else e.args[0].value.strip())
                     if why:
                         self.err(e.args[0], "CodeError", why)

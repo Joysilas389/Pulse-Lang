@@ -42,7 +42,7 @@ const MAX_DAILY = 60 mg/kg;           // can never change (ConstError)
 | your own type | `class` | `class Child { ... }` |
 | clinical meaning | `type` | `type SystolicBP = mmHg` |
 
-**What Pulse adds:** units are part of the type, so `16 kg + 240 mg` does not compile, and
+**What Pulse adds:** units are part of the type, so `16 kg + 240 mL` (a weight plus a volume) does not compile, and
 `0.5 g + 250 mg` is `750 mg`. A systolic pressure can't be mixed up with a diastolic one.
 A LOINC or SNOMED code with a wrong check digit is caught as you type it.
 

@@ -99,7 +99,7 @@ def mentions(text: str, term: str) -> str:
 _TITLES = r"(?:Mr|Mrs|Ms|Miss|Mx|Dr|Prof|Master|Madam|Nurse|Sister|Auntie|Uncle|Baby|Mother|Father)"
 _PATTERNS = [
     ("EMAIL", re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")),
-    ("PHONE", re.compile(r"(?:\+\d{1,3}[\s-]?)?(?:\(?\d{2,4}\)?[\s-]?){2,4}\d{3,4}\b")),
+    ("PHONE", re.compile(r"(?:\+\d{1,3}[\s-]?)?(?:(?:\(\d{2,4}\)|\d{2,4})[\s-]?){2,4}\d{3,4}\b")),
     ("DATE", re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b|"
                         r"\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{2,4}\b|"
                         r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{2,4}\b", re.I)),
