@@ -27,14 +27,15 @@ work; press Ctrl+C there to stop Argon. `argon some/folder` opens another folder
 | **Docs** (left) | This guide, the language specification, the topic guide and installed libraries' READMEs. |
 | **Editor** (middle) | Tabs, Pulse colours, line numbers, red underlines on errors (hover the red dot for the message). |
 | **Simulator** (right) | Runs the program as you type and shows Output, Variables, Alerts, Doses, Files and the Audit log. |
-| **Terminal** (bottom) | A real shell in the project folder. `pulse` commands work here. |
+| **Run** (bottom) | Only your program's output, then "Process finished with exit code 0". When a program asks a question (`form()`, `confirm()`), type the answer in the line at the bottom. **Stop** and **Rerun** buttons. |
+| **Terminal** (bottom) | A clean shell in the project folder for commands like `pulse libs`. It does not read your personal startup files (`~/.bashrc`, `~/.profile`), so servers or banners they start stay out of Argon. |
 | **Problems** (bottom) | Every error and warning; tap one to jump to it. |
 
 On a phone the areas become pages: use **Files, Code, Simulator, Terminal** at the bottom. A
 row of symbol keys (Tab, `{ } ( ) ; " = < > . -> [ ] $`) sits above the keyboard.
 
-Buttons: **Run** (runs the file in the terminal, so `form()` and `confirm()` can ask you
-questions), **Test** (runs its `test` blocks), **Safety doc** (the clinical safety summary from
+Buttons: **Run** (runs the file in the Run window; `form()` and `confirm()` questions are
+answered there), **Test** (runs its `test` blocks), **Safety doc** (the clinical safety summary from
 `pulse doc`), **Save**. Files also save themselves a few seconds after you stop typing.
 
 ## Keys

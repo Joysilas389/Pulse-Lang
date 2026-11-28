@@ -706,15 +706,52 @@ function markdown(src) {
 function showModal(title, html) { $("#modal-title").textContent = title; $("#modal-body").innerHTML = html; $("#modal").classList.remove("hidden"); }
 
 // ---- run / test / doc ------------------------------------------------------------------
+// ---- Run window: only the program's output, like an IDE's Run tool window --------------
+const R = { id: null, next: 0, last: null, text: "", body: null };
 async function runActive(what) {
   const t = cur();
   if (!t || t.kind !== "file") { status("Open a Pulse file first"); return; }
   if (!t.path.endsWith(".pulse")) { status("Run works on .pulse files"); return; }
   await saveTab(t);
-  showBottom("terminal"); showView("bottom");
-  await termEnsure();
-  const q = t.path.includes(" ") ? `"${t.path}"` : t.path;
-  termSend(`pulse ${what} ${q}\n`);
+  startRun(t.path, what);
+}
+async function startRun(path, what) {
+  if (R.id) { const old = R.id; R.id = null; await api("term/close", { id: old }).catch(() => {}); }
+  showBottom("run"); showView("bottom");
+  R.last = { path, what }; R.next = 0; R.text = "";
+  const out = $("#run-out"); out.innerHTML = "";
+  let r;
+  try { r = await api("run/start", { path, what }); }
+  catch (e) { out.append(el("span", { class: "fail", text: e.message })); return; }
+  R.id = r.id;
+  out.append(el("div", { class: "cmd", text: "\u25B6 " + r.command + "   " + new Date().toLocaleTimeString() }));
+  R.body = el("span"); out.append(R.body);
+  $("#run-stop").disabled = false; $("#run-line").classList.remove("hidden");
+  const id = R.id;
+  while (R.id === id) {
+    let p;
+    try { p = await api("term/read", { id, since: R.next }); } catch (e) { break; }
+    if (R.id !== id) return;
+    if (p.data) runEcho(p.data);
+    R.next = p.next;
+    if (p.closed) {
+      const ok = p.code === 0;
+      out.append(el("div", { class: ok ? "done" : "fail", text: `\nProcess finished with exit code ${p.code ?? "?"}` }));
+      out.scrollTop = out.scrollHeight;
+      break;
+    }
+  }
+  if (R.id === id) { R.id = null; $("#run-stop").disabled = true; $("#run-line").classList.add("hidden"); }
+}
+function runEcho(text) {
+  const t = text.replace(ANSI, "").replace(/\r\n/g, "\n");
+  let c = R.text;
+  for (const ch of t) { if (ch === "\r") { c = c.slice(0, c.lastIndexOf("\n") + 1); continue; } if (ch === "\b") { c = c.slice(0, -1); continue; } c += ch; }
+  R.text = c.length > 200000 ? c.slice(-150000) : c;
+  const out = $("#run-out");
+  const atBottom = out.scrollHeight - out.scrollTop - out.clientHeight < 40;
+  R.body.textContent = R.text;
+  if (atBottom) out.scrollTop = out.scrollHeight;
 }
 async function showDoc() {
   const t = cur(); if (!t || t.kind !== "file" || !t.path.endsWith(".pulse")) { status("Open a Pulse file first"); return; }
@@ -765,9 +802,13 @@ function showPanel(name) {
   if (name === "docs") loadDocs();
 }
 function showBottom(name) {
+  S.bottom = name;
   $$("#bottom-tabs button[data-bottom]").forEach(b => b.classList.toggle("on", b.dataset.bottom === name));
+  $("#bottom-run").classList.toggle("hidden", name !== "run");
   $("#bottom-terminal").classList.toggle("hidden", name !== "terminal");
   $("#bottom-problems").classList.toggle("hidden", name !== "problems");
+  $("#run-tools").classList.toggle("hidden", name !== "run");
+  $("#term-tools").classList.toggle("hidden", name !== "terminal");
   if (name === "terminal") termEnsure();
 }
 function isMobile() { return matchMedia("(max-width: 820px)").matches; }
@@ -777,7 +818,7 @@ function showView(v) {
   ["left", "center", "right"].forEach(id => $("#" + id).classList.toggle("show", id === v));
   $("#app").classList.toggle("view-bottom", v === "bottom");
   if (v === "center" && editor) { editor.metrics(); editor._lines = -1; editor.render(); }
-  if (v === "bottom") termEnsure();
+  if (v === "bottom" && S.bottom === "terminal") termEnsure();
 }
 
 function setupSplitters() {
@@ -861,6 +902,18 @@ async function start() {
     else if (e.key === "ArrowDown") { e.preventDefault(); if (S.termHistI < S.termHist.length - 1) inp.value = S.termHist[++S.termHistI]; else { S.termHistI = S.termHist.length; inp.value = ""; } }
     else if (e.key === "c" && e.ctrlKey && inp.selectionStart === inp.selectionEnd) { if (S.term) api("term/interrupt", { id: S.term }); }
   });
+  $("#run-again").addEventListener("click", async () => {
+    if (!R.last) return runActive("run");
+    const t = S.tabs.find(x => x.path === R.last.path); if (t) await saveTab(t);
+    startRun(R.last.path, R.last.what);
+  });
+  $("#run-stop").addEventListener("click", () => { if (R.id) api("term/interrupt", { id: R.id }).catch(() => {}); });
+  $("#run-clear").addEventListener("click", () => { R.text = ""; $("#run-out").innerHTML = ""; R.body = el("span"); $("#run-out").append(R.body); });
+  $("#run-in").addEventListener("keydown", e => {
+    if (e.key === "Enter" && R.id) { api("term/write", { id: R.id, data: e.target.value + "\n" }).catch(() => {}); e.target.value = ""; }
+    if (e.key === "c" && e.ctrlKey && R.id) api("term/interrupt", { id: R.id }).catch(() => {});
+  });
+  $("#run-out").addEventListener("click", () => { if (!getSelection().toString() && R.id) $("#run-in").focus(); });
   $("#term-out").addEventListener("click", () => { if (!getSelection().toString()) $("#term-in").focus(); });
   $("#find-q").addEventListener("input", findUpdate);
   $("#find-q").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); findNext(); } if (e.key === "Escape") $("#find-close").click(); });
@@ -890,6 +943,6 @@ async function start() {
   showView("center");
   const first = (S.tree && S.tree.children || []).find(x => !x.dir && x.name.endsWith(".pulse"));
   if (first) openFile(first.path);
-  showBottom("terminal");
+  showBottom("run");
 }
 start();

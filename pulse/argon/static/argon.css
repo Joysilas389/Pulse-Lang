@@ -146,6 +146,14 @@ kbd { background: var(--bg3); border: 1px solid var(--line); border-radius: 3px;
 
 .bottom-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 #term-out { flex: 1; margin: 0; padding: 6px 10px; overflow: auto; font: 12.5px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; outline: none; }
+#run-out { flex: 1; margin: 0; padding: 6px 10px; overflow: auto; font: 12.5px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; outline: none; }
+#run-out .cmd { color: var(--muted); }
+#run-out .done { color: var(--ok); } #run-out .fail { color: var(--err); }
+#run-line { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-top: 1px solid var(--line); }
+#run-line .prompt { color: var(--warn); font-family: var(--mono); white-space: nowrap; }
+#run-in { flex: 1; font-family: var(--mono); background: transparent; border: none; }
+#run-tools, #term-tools { display: flex; gap: 4px; }
+button:disabled { opacity: .45; cursor: default; }
 #term-line { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-top: 1px solid var(--line); }
 #term-line .prompt { color: var(--accent); font-family: var(--mono); }
 #term-in { flex: 1; font-family: var(--mono); background: transparent; border: none; }

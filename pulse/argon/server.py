@@ -44,24 +44,25 @@ class Terminal:
     """A shell in the project folder. Uses a pseudo-terminal where available (Linux, Termux,
     macOS) so programs that ask questions (form, confirm) work; plain pipes otherwise."""
 
-    def __init__(self, cwd: str, env: dict):
+    def __init__(self, cwd: str, env: dict, argv: list | None = None):
+        self.argv = argv
+        self.code = None                 # exit code once finished
         self.buf = bytearray()
         self.dropped = 0                 # bytes trimmed from the front of buf
         self.lock = threading.Lock()
         self.closed = False
-        shell = os.environ.get("SHELL") or ("/bin/bash" if os.path.exists("/bin/bash") else "/bin/sh")
-        if os.name == "nt":
-            shell = os.environ.get("COMSPEC", "cmd.exe")
+        if argv is None:
+            argv = clean_shell()
         try:
             import pty
             master, slave = pty.openpty()
-            self.proc = subprocess.Popen([shell, "-i"] if os.name != "nt" else [shell], cwd=cwd, env=env,
+            self.proc = subprocess.Popen(argv, cwd=cwd, env=env,
                                          stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
             os.close(slave)
             self.fd = master
             self.pipe = None
         except (ImportError, OSError):
-            self.proc = subprocess.Popen([shell], cwd=cwd, env=env, stdin=subprocess.PIPE,
+            self.proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE,
                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             self.fd = None
             self.pipe = self.proc.stdout
@@ -74,6 +75,10 @@ class Terminal:
             except OSError:
                 data = b""
             if not data:
+                try:
+                    self.code = self.proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    self.code = None
                 self.closed = True
                 return
             with self.lock:
@@ -98,6 +103,12 @@ class Terminal:
             self.proc.stdin.flush()
 
     def interrupt(self):
+        if self.argv is not None:                  # a Run: stop the whole program
+            try:
+                os.killpg(self.proc.pid, 2) if os.name != "nt" else self.proc.terminate()
+            except OSError:
+                pass
+            return
         if self.fd is not None:
             os.write(self.fd, b"\x03")
         else:
@@ -119,9 +130,24 @@ class Terminal:
 
     def close(self):
         try:
-            self.proc.kill()
+            if os.name != "nt":
+                os.killpg(self.proc.pid, 9)       # also stops anything it started
+            else:
+                self.proc.kill()
         except OSError:
             pass
+
+
+def clean_shell() -> list:
+    """A shell that does NOT read your personal startup files (~/.bashrc, ~/.profile...),
+    so things they start (servers, banners) don't appear in Argon's terminal."""
+    if os.name == "nt":
+        return [os.environ.get("COMSPEC", "cmd.exe")]
+    for sh in ("bash",):
+        path = shutil.which(sh)
+        if path:
+            return [path, "--norc", "--noprofile", "-i"]
+    return [shutil.which("sh") or "/bin/sh", "-i"]
 
 
 # ---- the IDE backend -----------------------------------------------------------------
@@ -151,8 +177,11 @@ class Argon:
         env["PATH"] = self.bin + os.pathsep + env.get("PATH", "")
         env["PYTHONPATH"] = PULSE_ROOT + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         env["TERM"] = "dumb"
-        env["PS1"] = "argon$ "
+        env["PS1"] = "\\W $ "
         env.pop("PROMPT_COMMAND", None)
+        env.pop("ENV", None)                     # sh/dash read $ENV at start: skip it too
+        env.pop("BASH_ENV", None)
+        env["PYTHONUNBUFFERED"] = "1"
         return env
 
     # paths
@@ -431,6 +460,18 @@ class Argon:
         self.terminals[tid] = Terminal(self.root, self.env())
         return {"id": tid}
 
+    def run_start(self, rel: str, what: str) -> dict:
+        """Run `pulse run|test file` directly (no shell): the Run window shows only its output."""
+        if what not in ("run", "test", "check"):
+            raise ApiError(400, "unknown run kind")
+        p = self.path(rel)
+        old = [k for k, t in self.terminals.items() if t.argv is not None and t.closed]
+        for k in old:                                # forget finished runs
+            self.terminals.pop(k, None)
+        tid = secrets.token_hex(6)
+        self.terminals[tid] = Terminal(os.path.dirname(p), self.env(), [sys.executable, "-m", "pulse", what, p])
+        return {"id": tid, "command": f"pulse {what} {self.rel(p)}"}
+
     def term(self, tid: str) -> Terminal:
         t = self.terminals.get(tid)
         if t is None:
@@ -542,6 +583,8 @@ def make_handler(app: Argon):
                 return app.doc_page(d.get("id", ""))
             if route == "term/start":
                 return app.term_start()
+            if route == "run/start":
+                return app.run_start(d.get("path", ""), d.get("what", "run"))
             if route == "term/read":
                 t = app.term(d.get("id", ""))
                 deadline = time.time() + 0.8              # gentle long-poll
@@ -549,7 +592,8 @@ def make_handler(app: Argon):
                 while True:
                     data, total = t.read(since)
                     if data or t.closed or time.time() > deadline:
-                        return {"data": data.decode("utf-8", errors="replace"), "next": total, "closed": t.closed}
+                        return {"data": data.decode("utf-8", errors="replace"), "next": total, "closed": t.closed,
+                                "code": t.code}
                     time.sleep(0.05)
             if route == "term/write":
                 app.term(d.get("id", "")).write(d.get("data", ""))
