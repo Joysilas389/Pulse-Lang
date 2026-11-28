@@ -120,7 +120,9 @@ def main():
     stats = {"same": 0, "differ": 0, "fallback": 0, "why": collections.Counter()}
     old_cwd = os.getcwd()
     # guide examples
-    for chapter in sorted(glob.glob(os.path.join(ROOT, "docs", "guide", "*.md"))):
+    docs = [f for d in ("get-started", "guide", "reference", "api")
+            for f in sorted(glob.glob(os.path.join(ROOT, "docs", d, "*.md")))]
+    for chapter in docs:
         with open(chapter, encoding="utf-8") as fh:
             text = fh.read()
         with tempfile.TemporaryDirectory() as folder:

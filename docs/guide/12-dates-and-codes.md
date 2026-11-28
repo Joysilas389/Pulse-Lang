@@ -61,7 +61,7 @@ Without `on:` they use today's date: `age_years(born)`.
 
 ### Date arithmetic
 
-Add or subtract days, weeks, months or years to get another date. Subtract two dates to
+Add or subtract days or weeks to get another date. Subtract two dates to
 get the time between them:
 
 ```pulse

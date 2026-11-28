@@ -115,7 +115,7 @@ def _rust_engine(engine: str):
         return None
     if exe is None:
         print("pulse: the Rust engine is not built. Build it with:  cd engine && cargo build --release\n"
-              "       (in Termux first: pkg install rust)", file=sys.stderr)
+              "       (Rust itself: https://rustup.rs, or on Termux: pkg install rust)", file=sys.stderr)
         return False
     return exe
 

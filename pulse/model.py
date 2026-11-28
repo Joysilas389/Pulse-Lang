@@ -187,6 +187,9 @@ class AnthropicProvider:
             except ImportError:
                 raise ModelError("consult() needs the Anthropic SDK: run  pip install anthropic  "
                                  "(or test offline with  pulse run --mock answers.json file.pulse)")
+            if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
+                raise ModelError("consult() needs an API key: set ANTHROPIC_API_KEY in this terminal "
+                                 "(or test offline with  pulse run --mock answers.json file.pulse)")
             try:
                 self._client = anthropic.Anthropic()
             except anthropic.AnthropicError as e:

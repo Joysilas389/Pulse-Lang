@@ -1,0 +1,56 @@
+# Pulse documentation
+
+Pulse is a programming language for medicine. It checks units, protects patient data and keeps
+AI suggestions inside a safety cage, all **before** the program runs.
+
+> Pulse is a research and teaching language. It is not a medical device and has not been
+> validated for clinical use. See [CLINICAL_DISCLAIMER.md](../CLINICAL_DISCLAIMER.md).
+
+## Get started
+
+| | |
+| :--- | :--- |
+| [Installation](get-started/install.md) | Windows, macOS, Linux and Android (Termux); the optional Rust engine, AI key and PostgreSQL |
+| [Quickstart](get-started/quickstart.md) | your first programs in ten minutes: units, privacy, an AI agent and a test |
+
+## Learn
+
+| | |
+| :--- | :--- |
+| [Tutorial: the Pulse guide](guide/00-start-here.md) | 25 chapters for beginners, from the first program to agents, records, the web and the Argon IDE |
+| [Cheat sheet](guide/24-cheat-sheet.md) | the whole language on one page |
+| [Topics by example](TOPICS.md) | the classic programming topics, shown the medical way |
+
+## Reference
+
+| | |
+| :--- | :--- |
+| [Language reference](reference/index.md) | syntax and meaning: types, units, statements, classes, agents, privacy, modules |
+| [Built-in function reference](api/index.md) | every built-in function and method, with signatures, errors and tested examples |
+| [Command line](cli.md) | every `pulse` command, option, exit code and environment variable |
+| [Error reference](guide/23-error-reference.md) | every error kind and how to fix it |
+| [Specification](SPEC.md) | the complete language specification |
+
+## Tools and integrations
+
+| | |
+| :--- | :--- |
+| [Argon IDE](ARGON.md) | the browser IDE with a live simulator |
+| [Libraries](LIBRARIES.md) | installing and writing libraries; the standard clinical libraries |
+| [Rust engine](ENGINE.md) | the bytecode engine, the host bridge, and building it |
+| [PostgreSQL](POSTGRES.md) | sharing records between computers |
+
+## Project
+
+| | |
+| :--- | :--- |
+| [Changelog](changelog.md) | what changed in each version |
+| [Security](../SECURITY.md) | reporting a vulnerability |
+| [Source code](https://github.com/Joysilas389/Pulse-Lang) | the repository on GitHub |
+
+## How this documentation is tested
+
+Every Pulse example in the tutorial, the get-started pages and both references is run by
+`python tools/guide_check.py`, and the output shown below it is what Pulse really printed,
+errors included. If you find an example that doesn't behave as shown, that is a bug: please
+[report it](https://github.com/Joysilas389/Pulse-Lang/issues).

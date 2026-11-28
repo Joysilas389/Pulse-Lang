@@ -53,8 +53,6 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
-    # Windows is new to CI: its results are reported but don't fail the run until it is green.
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

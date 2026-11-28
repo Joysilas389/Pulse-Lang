@@ -33,8 +33,31 @@ patients. Every example in this guide is for learning only.
 
 ## Install it
 
-Pulse needs Python 3.10 or newer and nothing else. On an Android phone, install
-[Termux](https://termux.dev) first and then type:
+Pulse needs **Python 3.10 or newer** and **Git**. It runs on Windows, macOS, Linux and
+Android phones (with Termux). Open a terminal (on Windows: **Command Prompt** or
+**PowerShell**; on a Mac: **Terminal**), then follow the steps for your computer.
+
+**Windows** (install Python from [python.org](https://www.python.org/downloads/) with
+"Add python.exe to PATH" ticked, and [Git for Windows](https://git-scm.com/download/win)):
+
+```sh
+git clone https://github.com/Joysilas389/Pulse-Lang.git
+cd Pulse-Lang
+py -m pip install -e .
+```
+
+**macOS** (Python from [python.org](https://www.python.org/downloads/) or Homebrew):
+
+```sh
+git clone https://github.com/Joysilas389/Pulse-Lang.git
+cd Pulse-Lang
+sh install.sh
+```
+
+**Linux** (first `sudo apt install python3 git` on Debian or Ubuntu, or
+`sudo dnf install python3 git` on Fedora), then the same three lines as macOS.
+
+**Android**: install [Termux](https://termux.dev), then:
 
 ```sh
 pkg install python git
@@ -43,17 +66,23 @@ cd Pulse-Lang
 sh install.sh
 ```
 
-On Linux or macOS, skip the `pkg` line. `install.sh` adds two commands: `pulse` (the
-language) and `argon` (the Pulse IDE). Check that it worked:
+This adds two commands: `pulse` (the language) and `argon` (the Pulse IDE). Check that it
+worked:
 
 ```sh
 pulse version
 ```
 
-To get a newer version later, go to the folder and pull the changes:
+If your terminal says `pulse` is not found, `python -m pulse version` (Windows:
+`py -m pulse version`) always works from the `Pulse-Lang` folder. The
+[installation guide](../get-started/install.md) has every detail: the optional Rust engine,
+the AI key, PostgreSQL and fixes for common problems.
+
+To get a newer version later, go to the `Pulse-Lang` folder and pull the changes, then repeat
+the install line for your system:
 
 ```sh
-cd ~/Pulse-Lang && git pull && sh install.sh
+git pull
 ```
 
 ## Run your first program
@@ -84,7 +113,7 @@ Argon is an editor made for Pulse. It shows your code, a live simulator, a termi
 this guide side by side. Start it in the folder where your programs live:
 
 ```sh
-cd ~/Pulse-Lang
+cd Pulse-Lang
 argon
 ```
 
