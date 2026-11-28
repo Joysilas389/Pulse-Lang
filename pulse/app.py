@@ -265,7 +265,7 @@ def make_handler(new_session, title: str, staff: dict | None):
                 entry = (staff or {}).get(form.get("name", "").strip().lower())
                 if entry is None or not check_pin(entry, form.get("pin", "")):
                     return self.send(200, render_login(title, "Name or PIN not recognised."), sid=sid)
-                session.user = {"name": entry["name"], "role": entry["role"]}
+                session.user = {"name": entry["name"], "role": entry["role"], "department": entry.get("department", "")}
                 session.reset()
             elif self.path == "/logout":
                 sessions.pop(sid, None)

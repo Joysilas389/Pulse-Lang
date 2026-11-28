@@ -55,3 +55,7 @@ echo "\$ pulse run examples/topics/triage_ward.pulse  &&  pulse test examples/to
 PYTHONPATH=. python3 -m pulse run examples/topics/triage_ward.pulse 2>&1
 PYTHONPATH=. python3 -m pulse test examples/topics/triage_ward.pulse 2>&1
 echo "(exit code $?)"
+echo "================================================================"
+echo "\$ pulse run examples/hospital/hospital.pulse"
+PYTHONPATH=. python3 -m pulse run examples/hospital/hospital.pulse 2>&1
+echo "(exit code $?)"

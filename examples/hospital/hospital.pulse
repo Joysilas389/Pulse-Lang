@@ -1,0 +1,96 @@
+// Departments that work together (Pulse v1.4).
+//
+//   pulse run examples/hospital/hospital.pulse
+//
+// Emergency triages a child and refers her to Paediatrics. Paediatrics accepts, its
+// agent asks the Laboratory agent for advice, and care is handed over to the ward.
+// Every referral, acceptance and handover is in the audit log with who did it.
+// Teaching example only: not validated for clinical use.
+
+enum Triage { emergency, priority, queue }
+
+class Child {
+    confidential String name;
+    int age;
+    kg weight limit 2 kg .. 80 kg;
+    degC temperature limit 30 degC .. 45 degC;
+    bpm heart_rate;
+    mmol/L lactate = 0 mmol/L;
+}
+
+// ---- agents ---------------------------------------------------------------
+agent TriageAgent {
+    function triage(Deidentified<Child> c): Text {
+        if (c.temperature >= 39 degC && c.heart_rate > 150 bpm) {
+            return "emergency" because "high fever with a very fast heart rate";
+        }
+        return c.temperature >= 38 degC ? "priority" : "queue" because "temperature {c.temperature}";
+    }
+    constraint known(Text level) {
+        require level == "emergency" || level == "priority" || level == "queue" else "unknown triage level";
+    }
+}
+
+agent LabAgent {
+    function lactateAdvice(Deidentified<Child> c): Text {
+        if (c.lactate >= 4 mmol/L) { return "severe" because "lactate {c.lactate} is 4 mmol/L or more"; }
+        if (c.lactate >= 2 mmol/L) { return "raised" because "lactate {c.lactate} is 2 mmol/L or more"; }
+        return "normal" because "lactate {c.lactate} is under 2 mmol/L";
+    }
+    constraint known(Text level) {
+        require level == "severe" || level == "raised" || level == "normal" else "unknown result";
+    }
+}
+
+agent SepsisAgent {
+    // An agent asking another department's agent: the answer is advice, still checked by its rules.
+    function fluidBolus(Deidentified<Child> c): mL {
+        var lab = new LabAgent().lactateAdvice(c);
+        mL bolus = lab.value == "normal" ? 0 mL : c.weight * 10 mL/kg;
+        return bolus because "lab says {lab.value} ({lab.trace})";
+    }
+    constraint ceiling(mL v, Deidentified<Child> c) {
+        require v <= c.weight * 20 mL/kg else "more than 20 mL/kg";
+    }
+    signoff by "Doctor"
+}
+
+// ---- departments ------------------------------------------------------------
+department Emergency  { staff "Nurse", "Doctor"; agents TriageAgent; }
+department Paediatrics { staff "Doctor", "Consultant"; agents SepsisAgent; }
+department Laboratory { staff "Lab scientist"; agents LabAgent; }
+department Ward3      { staff "Nurse", "Doctor"; }
+
+// ---- a morning in the hospital ----------------------------------------------
+var ama = new Child(name: "Ama Owusu", age: 4, weight: 16 kg, temperature: 39.4 degC,
+                    heart_rate: 165 bpm, lactate: 2.6 mmol/L);
+
+var level = new TriageAgent().triage(ama.deidentify());
+echo "Emergency triage: {level.value} ({level.trace})";
+
+if (level.value == "emergency") {
+    refer(ama, to: Paediatrics, from: Emergency, reason: "possible sepsis, triage {level.value}");
+}
+
+foreach (inbox(Paediatrics) as $r) {
+    echo "Paediatrics inbox: {r.kind} from {r.from}: {r.reason}";
+    accept(r);
+    var bolus = new SepsisAgent().fluidBolus(ama.deidentify());
+    echo "Sepsis agent: {bolus.value} because {bolus.trace} [{bolus.status}]";
+    signoff(bolus, by: "Dr. Asante", role: "Doctor");
+    administer(bolus);
+    complete(r, note: "bolus given, admitted for antibiotics");
+}
+
+handover(ama, to: Ward3, from: Paediatrics, note: "sepsis pathway, recheck lactate in 2 hours");
+foreach (inbox(Ward3) as $h) {
+    accept(h);
+}
+echo "Responsible now: {responsible(ama)}";
+
+switch (Department.Ward3) {
+    case Emergency, Paediatrics -> echo "acute care";
+    case Laboratory -> echo "diagnostics";
+    case Ward3 -> echo "Ward 3 looks after her now";
+}
+echo "Audit log intact: {verify_audit()}";

@@ -100,7 +100,7 @@ def cmd_app(path: str, mock: str | None, port: int, host: str, staff_file: str |
 
 
 def cmd_run(path: str, check_only: bool, mock: str | None = None,
-            user_name: str | None = None, user_role: str | None = None) -> int:
+            user_name: str | None = None, user_role: str | None = None, user_dept: str | None = None) -> int:
     compiled = _compile(path)
     if compiled is None:
         return 1
@@ -117,7 +117,7 @@ def cmd_run(path: str, check_only: bool, mock: str | None = None,
             print(f"pulse: {e}", file=sys.stderr)
             return 1
     try:
-        user = {"name": user_name, "role": user_role} if user_name else None
+        user = {"name": user_name, "role": user_role, "department": user_dept or ""} if user_name else None
         Interpreter(syms, model=model, user=user).run(prog)
     except PulseError as e:
         sys.stdout.flush()
@@ -356,6 +356,7 @@ def main(argv=None) -> int:
                        help="address to listen on (default: this device only)")
     p_run.add_argument("--user", metavar="NAME", help="who is running it (used by confirm() and the audit log)")
     p_run.add_argument("--role", metavar="ROLE", default="Clinician", help="their role, e.g. Nurse or Doctor")
+    p_run.add_argument("--department", metavar="NAME", help="their department, e.g. Emergency")
     p_serve = sub.add_parser("serve", help="answer 'api function' calls as a JSON web service (for PHP, Java, ...)")
     p_serve.add_argument("file")
     p_serve.add_argument("--mock", metavar="ANSWERS.json", help="answer consult() calls from a JSON file")
@@ -382,7 +383,7 @@ def main(argv=None) -> int:
     sub.add_parser("version", help="print the Pulse version")
     ns = ap.parse_args(argv)
     if ns.command == "run":
-        return cmd_run(ns.file, False, ns.mock, ns.user, ns.role)
+        return cmd_run(ns.file, False, ns.mock, ns.user, ns.role, ns.department)
     if ns.command == "app":
         return cmd_app(ns.file, ns.mock, ns.port, ns.host, ns.staff)
     if ns.command == "serve":

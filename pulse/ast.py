@@ -329,3 +329,10 @@ class Assert(Node):
 class AssertThrows(Node):
     kind: str
     body: list = field(default_factory=list)
+
+
+@dataclass
+class DepartmentDecl(Node):
+    name: str
+    roles: list
+    agents: list

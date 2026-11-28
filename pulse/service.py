@@ -57,7 +57,7 @@ def authorize(interp: Interpreter, name: str, staff: dict | None, user_name: str
         entry = (staff or {}).get(user_name.strip().lower())
         if entry is None or not check_pin(entry, pin or ""):
             raise PulseError("Unauthorized", "name or PIN not recognised")
-        user = {"name": entry["name"], "role": entry["role"]}
+        user = {"name": entry["name"], "role": entry["role"], "department": entry.get("department", "")}
     roles = mi.decl.api_roles
     if roles:
         if user is None:
