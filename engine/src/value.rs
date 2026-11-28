@@ -33,6 +33,18 @@ pub enum Value {
     Enum(u32, u32),
     Closure(Rc<Closure>),
     Date(i32),
+    Set(Rc<RefCell<Vec<Value>>>),
+    Queue(Rc<RefCell<Vec<QEntry>>>),
+    Code(Rc<str>, Rc<str>),
+}
+
+/// A queue entry: priority tier (0 with a priority, 1 without), priority, order added, value.
+#[derive(Clone)]
+pub struct QEntry {
+    pub tier: u8,
+    pub key: f64,
+    pub seq: u64,
+    pub value: Value,
 }
 
 /// Map keys: numbers by value (plain numbers only), text as it is.
@@ -44,6 +56,7 @@ pub enum Key {
     Text(Rc<str>),
     Enum(u32, u32),
     Date(i32),
+    Code(Rc<str>, Rc<str>),
     Other(usize),
 }
 
@@ -65,6 +78,8 @@ impl Value {
             Value::Text(s) => !s.is_empty(),
             Value::List(l) => !l.borrow().is_empty(),
             Value::Map(m) => !m.borrow().is_empty(),
+            Value::Set(x) => !x.borrow().is_empty(),
+            Value::Queue(q) => !q.borrow().is_empty(),
             _ => true,
         }
     }
@@ -80,6 +95,9 @@ impl Value {
             Value::Map(m) => Key::Other(Rc::as_ptr(m) as *const u8 as usize),
             Value::Obj(o) => Key::Other(Rc::as_ptr(o) as *const u8 as usize),
             Value::Closure(c) => Key::Other(Rc::as_ptr(c) as *const u8 as usize),
+            Value::Set(x) => Key::Other(Rc::as_ptr(x) as *const u8 as usize),
+            Value::Queue(q) => Key::Other(Rc::as_ptr(q) as *const u8 as usize),
+            Value::Code(a, b) => Key::Code(a.clone(), b.clone()),
         }
     }
 }
@@ -93,6 +111,7 @@ impl Key {
             Key::Text(s) => Value::Text(s.clone()),
             Key::Enum(a, b) => Value::Enum(*a, *b),
             Key::Date(d) => Value::Date(*d),
+            Key::Code(a, b) => Value::Code(a.clone(), b.clone()),
         }
     }
 }

@@ -131,6 +131,9 @@ impl Vm {
             Value::Enum(e, i) => self.p.enums[*e as usize].1[*i as usize].clone(),
             Value::Closure(_) => "<function>".into(),
             Value::Date(d) => fmt_date(*d),
+            Value::Set(x) => format!("{{{}}}", x.borrow().iter().map(|v| self.fmt(v)).collect::<Vec<_>>().join(", ")),
+            Value::Code(_, c) => c.to_string(),
+            Value::Queue(q) => format!("Queue[{}]", q.borrow().iter().map(|e| self.fmt(&e.value)).collect::<Vec<_>>().join(", ")),
         }
     }
 
@@ -180,6 +183,9 @@ impl Vm {
             (Value::Enum(a1, b1), Value::Enum(a2, b2)) => a1 == a2 && b1 == b2,
             (Value::Date(x), Value::Date(y)) => x == y,
             (Value::Closure(x), Value::Closure(y)) => Rc::ptr_eq(x, y),
+            (Value::Set(x), Value::Set(y)) => Rc::ptr_eq(x, y),
+            (Value::Code(a, b), Value::Code(c, d)) => a == c && b == d,
+            (Value::Queue(x), Value::Queue(y)) => Rc::ptr_eq(x, y),
             _ => false,
         }
     }
@@ -578,6 +584,8 @@ impl Vm {
                             Value::List(l) => l.borrow().clone(),
                             Value::Map(m) => m.borrow().keys().map(|k| k.unkey()).collect(),
                             Value::Text(t) => t.chars().map(|c| Value::text(&c.to_string())).collect(),
+                            Value::Set(x) => x.borrow().clone(),
+                            Value::Queue(q) => q.borrow().iter().map(|e| e.value.clone()).collect(),
                             _ => return internal("for over a value that is not a list"),
                         };
                         locals[slot as usize] = Value::list(items);
@@ -787,6 +795,12 @@ impl Vm {
                     _ => internal("date member"),
                 }
             }
+            Value::Code(sys, code) => match n.as_str() {
+                "code" => Ok(Value::Text(code.clone())),
+                "system" => Ok(Value::Text(sys.clone())),
+                "display" => Ok(Value::text(&self.p.describe(sys, code))),
+                _ => internal("code member"),
+            },
             _ if n == "length" => Ok(Value::num(self.len(&obj) as f64)),
             _ => internal(&format!("member {n}")),
         }
@@ -797,6 +811,8 @@ impl Vm {
             Value::List(l) => l.borrow().len(),
             Value::Map(m) => m.borrow().len(),
             Value::Text(t) => t.chars().count(),
+            Value::Set(x) => x.borrow().len(),
+            Value::Queue(q) => q.borrow().len(),
             _ => 0,
         }
     }
@@ -878,7 +894,23 @@ impl Vm {
                 e
             });
         }
-        crate::builtins::std_method(self, &name, obj, args, pos)
+        let kw: Vec<(String, Value)> = self.p.callsites[cs as usize].kw.iter().cloned().zip(kwv.into_iter()).collect();
+        crate::builtins::std_method(self, &name, obj, args, kw, pos)
+    }
+
+    pub fn enum_index(&self, v: &Value) -> Option<f64> {
+        match v {
+            Value::Enum(_, i) => Some(*i as f64),
+            _ => None,
+        }
+    }
+
+    pub fn file_of(&self, pos: u32) -> String {
+        if (pos as usize) < self.p.positions.len() {
+            self.p.files[self.p.positions[pos as usize].2 as usize].clone()
+        } else {
+            String::new()
+        }
     }
 
     pub fn closure(&mut self, c: &Value, x: Value) -> R<Value> {

@@ -244,6 +244,26 @@ pub fn call(vm: &mut Vm, name: &str, args: Vec<Value>, kw: Vec<(String, Value)>,
             eprintln!("[{}] {}", level.to_uppercase(), vm.fmt(&args[0]));
             Ok(Value::None)
         }
+        "to_json" => {
+            let mut out = String::new();
+            crate::extra::to_json(vm, &args[0], None, 0, &mut out);
+            Ok(Value::Text(Rc::from(out)))
+        }
+        "write_json" => {
+            let mut out = String::new();
+            crate::extra::to_json(vm, &args[1], Some(2), 0, &mut out);
+            out.push('\n');
+            crate::extra::write_text(vm, pos, &text(&args[0]), &out, false)
+        }
+        "read_text" => crate::extra::read_text(vm, pos, &text(&args[0])),
+        "write_text" | "append_text" => crate::extra::write_text(vm, pos, &text(&args[0]), &text(&args[1]), name == "append_text"),
+        "file_exists" => Ok(crate::extra::file_exists(vm, pos, &text(&args[0]))),
+        "set" => Ok(crate::extra::new_set(vm, args.first())),
+        "queue" => Ok(Value::Queue(Rc::new(std::cell::RefCell::new(vec![])))),
+        "hl7_field" => crate::extra::hl7_field(&text(&args[0]), &text(&args[1]), pos),
+        "hl7_segments" => Ok(crate::extra::hl7_segments(&text(&args[0]), &text(&args[1]))),
+        "ICD10" | "ICD11" | "LOINC" | "SNOMED" => crate::extra::make_code(name, &text(&args[0]), pos),
+        "pseudonymize" => Ok(Value::text(&crate::extra::pseudonym(&vm.fmt(&args[0])))),
         other => mk_err("Unsupported", format!("built-in {other}()"), pos),
     }
 }
@@ -305,8 +325,16 @@ fn sort_key_cmp(vm: &Vm, a: &Value, b: &Value) -> std::cmp::Ordering {
     }
 }
 
-pub fn std_method(vm: &mut Vm, name: &str, obj: Value, args: Vec<Value>, pos: u32) -> R<Value> {
+pub fn std_method(vm: &mut Vm, name: &str, obj: Value, args: Vec<Value>, kw: Vec<(String, Value)>, pos: u32) -> R<Value> {
     match &obj {
+        Value::Set(x) => {
+            let x = x.clone();
+            crate::extra::set_method(vm, name, &x, &args, pos)
+        }
+        Value::Queue(q) => {
+            let q = q.clone();
+            crate::extra::queue_method(vm, name, &q, &args, &kw, pos)
+        }
         Value::Text(s) => {
             let s: &str = s;
             let r = match name {

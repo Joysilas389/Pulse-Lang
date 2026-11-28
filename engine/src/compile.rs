@@ -133,12 +133,32 @@ pub struct Program {
     pub main: u32,
     pub tests: Vec<(String, u32)>,
     pub unsupported_items: Vec<String>,
+    pub code_names: HashMap<String, HashMap<String, String>>,
+}
+
+impl Program {
+    pub fn describe(&self, system: &str, code: &str) -> String {
+        let table = match self.code_names.get(system) {
+            Some(t) => t,
+            None => return String::new(),
+        };
+        if let Some(n) = table.get(code) {
+            return n.clone();
+        }
+        if system == "ICD11" {
+            let stem = code.split(|c| c == '.' || c == '&' || c == '/').next().unwrap_or("");
+            return table.get(stem).cloned().unwrap_or_default();
+        }
+        String::new()
+    }
 }
 
 pub const BUILTINS: &[&str] = &[
     "print", "text", "round", "floor", "ceil", "abs", "min", "max", "sqrt", "pow", "ln", "exp", "log10", "erf",
     "lgamma", "range", "sum", "number", "is_number", "format", "sha256", "date", "today", "age_years",
     "age_months", "age_days", "random_seed", "random_int", "shuffle", "declassify", "log",
+    "to_json", "write_json", "read_text", "write_text", "append_text", "file_exists", "set", "queue",
+    "hl7_field", "hl7_segments", "pseudonymize", "ICD10", "ICD11", "LOINC", "SNOMED",
 ];
 
 struct Loop {
@@ -219,6 +239,7 @@ impl<'a> Compiler<'a> {
                 main: 0,
                 tests: vec![],
                 unsupported_items: vec![],
+                code_names: HashMap::new(),
             },
             st: vec![],
             func_ids: HashMap::new(),
@@ -358,6 +379,11 @@ impl<'a> Compiler<'a> {
         let j = self.j;
         for item in j["unsupported"].as_array().into_iter().flatten() {
             self.p.unsupported_items.push(item.as_str().unwrap_or("").to_string());
+        }
+        for (system, table) in j["codes"].as_object().into_iter().flatten() {
+            let t: HashMap<String, String> = table.as_object().into_iter().flatten()
+                .map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect();
+            self.p.code_names.insert(system.clone(), t);
         }
         for (name, vals) in j["enums"].as_object().into_iter().flatten() {
             self.enum_ids.insert(name.clone(), self.p.enums.len() as u32);

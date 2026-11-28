@@ -14,6 +14,7 @@ import json
 from . import ast as A
 from .checker import Checker, METHOD_ALIASES
 from .types import NumT
+from .codes import NAMES
 from .units import UNITS
 
 FORMAT = 1
@@ -121,6 +122,7 @@ class Exporter:
             "main": main,
             "tests": [{"name": t.name, "body": self.node(t.body), "line": t.line} for t in s.tests],
             "unsupported": unsupported,
+            "codes": {sysname: dict(table) for sysname, table in NAMES.items()},
         }
 
 

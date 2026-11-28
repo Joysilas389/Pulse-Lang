@@ -8,6 +8,7 @@
 
 mod builtins;
 mod compile;
+mod extra;
 mod value;
 mod vm;
 
