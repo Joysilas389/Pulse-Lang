@@ -41,3 +41,7 @@ echo "================================================================"
 echo "\$ pulse run examples/java_style/fever_ward.pulse"
 PYTHONPATH=. python3 -m pulse run examples/java_style/fever_ward.pulse 2>&1
 echo "(exit code $?)"
+echo "================================================================"
+echo "\$ pulse run examples/tools/handover.pulse"
+PYTHONPATH=. python3 -m pulse run examples/tools/handover.pulse 2>&1
+echo "(exit code $?)"

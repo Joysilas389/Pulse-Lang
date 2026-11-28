@@ -1,6 +1,6 @@
 # The Pulse Language Specification
 
-**Version 1.0 (draft).** This document defines what a valid Pulse program is and what it
+**Version 1.1 (draft).** This document defines what a valid Pulse program is and what it
 means. When the implementation and this document disagree, that is a bug in one of them.
 
 Pulse runs a program in two phases:
@@ -559,6 +559,46 @@ data (`PHILeak`). `catch` handles `Thrown`, `DataError`, `KeyError`, `IndexError
 `PhysiologicalLimit`, `SafetyViolation`, `SafetyCage` or `LoopLimit` always ends the run, so
 no program can hide a failed safety rule. Every caught error is written to the audit log
 (kind and line only). `finally` always runs, also after `return`, `break` or `continue`.
+
+## 9b. Everyday tools
+
+**Text** methods: `upper()`, `lower()`, `trim()`, `contains(t)`, `starts_with(t)`,
+`ends_with(t)`, `index_of(t)` (-1 if absent), `replace(a, b)`, `split(sep)` → `List<Text>`,
+`substring(start[, end])`, `is_empty()`, and `.length`.
+
+**List** methods: `append(x)`, `insert(i, x)`, `remove_at(i)` (returns the item),
+`contains(x)`, `index_of(x)`, `first()`, `last()`, `slice(start[, end])` (a copy), `sort()`
+and `reverse()` (in place; `sort` needs numbers, quantities or Text), `clear()`,
+`join(sep)` (for `List<Text>`), `is_empty()`, and `.length`.
+
+**Map** methods: `get(k, default)`, `has(k)`, `put(k, v)`, `remove(k)`, `keys()`, `values()`,
+`is_empty()`, and `.length`.
+
+Java spellings are accepted for the same methods: `startsWith`, `endsWith`, `indexOf`,
+`isEmpty`, `removeAt`, `toUpperCase`, `toLowerCase`.
+
+**Functions:** `number(text)` (a `DataError` if it is not a number), `is_number(text)`,
+`range(n)` (0 to n-1), `range(a, b)` (a to b-1), `sum(list)` (keeps the unit:
+`sum(doses)` is in mg), `sqrt(x)` (units with even powers only: `sqrt(4 m^2)` is `2 m`),
+`pow(a, b)` (plain Numbers), `floor(x)`, `ceil(x)`, `round(x[, digits])`.
+
+**Files** (paths are relative to the program file): `read_text(path)`,
+`write_text(path, text)`, `append_text(path, text)`, `file_exists(path)`.
+
+**JSON:** `to_json(value)` → `Text`; `from_json(text, as: Type)` and
+`read_json(path, as: Type)` → a checked value of that type; `write_json(path, value)`.
+The type may be a class, `Deidentified<C>`, `List<...>`, `Map<Text, ...>`, a unit, `Number`,
+`Text` or `Bool`. Pulse writes a quantity as `{"value": 240, "unit": "mg"}`. When reading it
+accepts `16` (in the declared unit), `"16 kg"`, `"16000 g"` or `{"value": 16, "unit": "kg"}`
+and converts to the declared unit. Field `limit`s and missing fields are checked: bad data is
+a `DataError` (which `catch` can handle), never a silently wrong value. Extra JSON keys are
+ignored.
+
+**Privacy:** writing to a file is an output, like `print`. Confidential data cannot be passed
+to `write_text`, `append_text` or `write_json` (`PHILeak`); write a de-identified copy
+instead. `to_json` of confidential data is itself confidential. Agents cannot write files.
+Text read with `read_text` is not treated as confidential: read patient data into a class
+with `confidential` fields instead.
 
 ## 10. Privacy: PHI taint
 

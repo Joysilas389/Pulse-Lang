@@ -1472,6 +1472,93 @@ echo p.value;
         self.assertEqual(run(src), ["100 mg"])
 
 
+STDLIB = r"""String note = "  Pt has Fever, cough  ";
+echo note.trim().lower();
+echo note.trim().toUpperCase();
+echo note.contains("Fever") && note.trim().startsWith("Pt");
+echo note.indexOf("has");
+echo note.trim().replace("Pt", "Patient");
+List<Text> parts = "a,b,c".split(",");
+echo parts.join(" | ");
+echo "hello".substring(1, 3);
+List<Number> xs = [3, 1, 2];
+xs.sort(); echo xs; xs.reverse(); echo xs.first(); echo xs.last();
+echo xs.indexOf(1); echo xs.slice(1);
+xs.insert(0, 9); echo xs; echo xs.removeAt(0); echo xs.isEmpty();
+List<mg> doses = [240 mg, 0.25 g];
+echo sum(doses);
+List<mg> empty = [];
+echo sum(empty);
+echo sum([1, 2, 3]);
+echo range(3); echo range(1, 4);
+echo sqrt(16); echo sqrt(4 m^2); echo pow(2, 10);
+echo number("38.5") + 1; echo is_number("x1"); echo is_number(" 12.5 ");
+Map<Text, Number> m = {}; m.put("a", 1); echo m; echo m.isEmpty();
+class Child { confidential String name; kg weight limit 2 kg .. 80 kg; int age = 0; }
+var c = new Child(name: "Ama", weight: 16 kg);
+echo to_json(c.deidentify());
+echo to_json({"doses": doses}); echo to_json({"n": 2});
+var kids = from_json('[{"name": "Kofi", "weight": "15500 g"}, {"name": "Esi", "weight": {"value": 12, "unit": "kg"}, "age": 2}]', as: List<Child>);
+echo kids.length; echo kids[0].weight; echo kids[1].age;
+write_json("{DIR}/out.json", c.deidentify());
+echo read_text("{DIR}/out.json").trim();
+var back = read_json("{DIR}/out.json", as: Deidentified<Child>);
+echo back.weight;
+try { var bad = from_json('[{"name": "X", "weight": 500}]', as: List<Child>); } catch (e) { echo e; }
+try { echo number("abc"); } catch (e) { echo e; }
+write_text("{DIR}/t.txt", "line1\n"); append_text("{DIR}/t.txt", "line2\n");
+echo read_text("{DIR}/t.txt").trim().split("\n").length;
+echo file_exists("{DIR}/t.txt");
+"""
+STDLIB_OUT = ['pt has fever, cough', 'PT HAS FEVER, COUGH', 'true', '5', 'Patient has Fever, cough', 'a | b | c', 'el', '[1, 2, 3]', '3', '1', '2', '[2, 1]', '[9, 3, 2, 1]', '9', 'false', '490 mg', '0 mg', '6', '[0, 1, 2]', '[1, 2, 3]', '4', '2 m', '1024', '39.5', 'false', 'true', '{a: 1}', 'false', '{"weight": {"value": 16, "unit": "kg"}, "age": 0}', '{"doses": [{"value": 240, "unit": "mg"}, {"value": 0.25, "unit": "g"}]}', '{"n": 2}', '2', '15.5 kg', '2', '{', '  "weight": {', '    "value": 16,', '    "unit": "kg"', '  },', '  "age": 0', '}', '16 kg', 'JSON does not match List<Child>: value[0]: Child.weight = 500 kg is outside the allowed range 2 kg .. 80 kg', "'abc' is not a number", '2', 'true']
+
+
+class EverydayTools(unittest.TestCase):
+    def test_full_sample(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            out = run(STDLIB.replace("{DIR}", d))
+        joined = "\n".join(out).splitlines()
+        self.assertEqual(joined, STDLIB_OUT)
+
+    def test_leaks_and_misuse(self):
+        src = """
+class Child { confidential String name; kg weight; }
+var c = new Child(name: "Ama", weight: 16 kg);
+write_json("x.json", c);
+write_text("x.txt", to_json(c));
+var kids = from_json("[]", as: List<Child>);
+echo kids[0].name;
+agent A {
+    function f(Deidentified<Child> c): mg { write_text("a", "b"); return 1 mg because "x"; }
+    constraint k(mg d) { require d < 2 mg else "no"; }
+}
+echo sqrt(4 kg);
+echo "x".split(1);
+"""
+        kinds = [k for k, _ in errors(src)]
+        self.assertEqual(kinds.count("PHILeak"), 3)
+        self.assertIn("SafetyCage", kinds)
+        self.assertIn("UnitError", kinds)
+        self.assertIn("TypeError", kinds)
+
+    def test_json_limits_are_data_errors(self):
+        src = """class C { kg w limit 2 kg .. 80 kg; }\nvar x = from_json('{"w": 500}', as: C);"""
+        with self.assertRaises(PulseError) as cm:
+            run(src)
+        self.assertEqual(cm.exception.diag.kind, "DataError")
+
+    def test_bad_json(self):
+        with self.assertRaises(PulseError) as cm:
+            run("var x = from_json('{', as: Map<Text, Number>);")
+        self.assertEqual(cm.exception.diag.kind, "DataError")
+
+    def test_list_errors(self):
+        with self.assertRaises(PulseError) as cm:
+            run("List<Number> xs = []; echo xs.first();")
+        self.assertEqual(cm.exception.diag.kind, "IndexError")
+
+
 class Syntax(unittest.TestCase):
     def test_syntax_error_has_position(self):
         errs = errors("let x = (1 + \n")

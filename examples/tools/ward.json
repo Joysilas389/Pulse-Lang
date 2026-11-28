@@ -1,0 +1,5 @@
+[
+  {"name": "Ama Owusu", "bed": "A1", "age": 4, "weight": {"value": 16, "unit": "kg"}, "temperature": "39.2 degC", "note": "Fever since yesterday, eating poorly."},
+  {"name": "Kofi Mensah", "bed": "A2", "age": 7, "weight": 23.5, "temperature": 37.1, "note": "Recovering. No fever today."},
+  {"name": "Esi Boateng", "bed": "B1", "age": 2, "weight": "12000 g", "temperature": "38.6 degC", "note": "Cough and fever, drinking well."}
+]
