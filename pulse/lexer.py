@@ -1,9 +1,12 @@
 """Lexer: turns .pulse source text into a list of tokens."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from .errors import PulseError
+
+_REGEX_COUNT = re.compile(r"\{[0-9]+(,[0-9]*)?\}")
 
 KEYWORDS = {
     "import", "class", "inherits", "confidential", "limit", "action", "agent",
@@ -30,6 +33,7 @@ class Token:
     value: object  # str, or for ISTRING a list of ("text", s) / ("expr", src, line, col)
     line: int
     col: int
+    doc: str | None = None     # a /** ... */ or /// comment just before this token
 
     def __repr__(self) -> str:
         return f"{self.kind}({self.value!r})@{self.line}:{self.col}"
@@ -38,6 +42,8 @@ class Token:
 def tokenize(src: str) -> list[Token]:
     toks: list[Token] = []
     i, line, col = 0, 1, 1
+    pending_doc: list = []
+    doc_at: dict = {}
     n = len(src)
 
     def advance(k: int = 1) -> None:
@@ -56,19 +62,29 @@ def tokenize(src: str) -> list[Token]:
             advance()
             continue
         if src.startswith("//", i):
+            start = i
             while i < n and src[i] != "\n":
                 advance()
+            if src.startswith("///", start):
+                pending_doc.append(src[start + 3:i].strip())
             continue
         if src.startswith("/*", i):
             sl, sc = line, col
+            start = i
             advance(2)
             while i < n and not src.startswith("*/", i):
                 advance()
             if i >= n:
                 raise PulseError("SyntaxError", "unterminated block comment", sl, sc)
             advance(2)
+            if src.startswith("/**", start):
+                body = src[start + 3:i - 2]
+                pending_doc.append("\n".join(l.strip().lstrip("*").strip() for l in body.splitlines()).strip())
             continue
         sl, sc = line, col
+        if pending_doc:
+            doc_at[len(toks)] = "\n".join(pending_doc).strip()
+            pending_doc = []
         if c.isdigit():
             start = i
             while i < n and src[i].isdigit():
@@ -93,9 +109,7 @@ def tokenize(src: str) -> list[Token]:
         if c == "'":           # PHP style: single quotes are plain text, no {interpolation}
             advance()
             buf = []
-            while i < n and src[i] != "'":
-                if src[i] == "\n":
-                    raise PulseError("SyntaxError", "unterminated string", sl, sc)
+            while i < n and src[i] != "'":      # may span lines, as in PHP (handy for HL7 messages)
                 if src[i] == "\\" and i + 1 < n and src[i + 1] in "'\\":
                     advance()
                 buf.append(src[i])
@@ -115,7 +129,8 @@ def tokenize(src: str) -> list[Token]:
                     raise PulseError("SyntaxError", "unterminated string", sl, sc)
                 if ch == "\\" and i + 1 < n:
                     esc = src[i + 1]
-                    buf.append({"n": "\n", "t": "\t", '"': '"', "\\": "\\"}.get(esc, esc))
+                    # like PHP: an unknown escape such as \d keeps its backslash (handy in patterns)
+                    buf.append({"n": "\n", "t": "\t", '"': '"', "\\": "\\", "{": "{", "}": "}", "$": "$"}.get(esc, "\\" + esc))
                     advance(2)
                     continue
                 if ch == "{" and src.startswith("{{", i):
@@ -125,6 +140,12 @@ def tokenize(src: str) -> list[Token]:
                 if ch == "}" and src.startswith("}}", i):
                     buf.append("}")
                     advance(2)
+                    continue
+                rep = _REGEX_COUNT.match(src, i) if ch == "{" else None
+                if rep:
+                    # {6} or {2,4} is a pattern repeat count, not interpolation
+                    buf.append(rep.group(0))
+                    advance(len(rep.group(0)))
                     continue
                 if ch == "{":
                     # interpolation: "{expr}"
@@ -178,4 +199,7 @@ def tokenize(src: str) -> list[Token]:
         else:
             raise PulseError("SyntaxError", f"unexpected character {c!r}", sl, sc)
     toks.append(Token("EOF", "", line, col))
+    for k, doc in doc_at.items():
+        if doc:
+            toks[k].doc = doc
     return toks

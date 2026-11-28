@@ -230,6 +230,46 @@ class Env:
         raise KeyError(name)
 
 
+class Closure:
+    def __init__(self, node, env):
+        self.node, self.env = node, env
+
+
+class PSet:
+    """Set<T>: no duplicates, kept in the order added."""
+    def __init__(self, items=(), equal=None):
+        self.items, self.equal = [], equal
+        for x in items:
+            self.add(x)
+
+    def add(self, x):
+        if not any(self.equal(x, y) for y in self.items):
+            self.items.append(x)
+
+    def __iter__(self):
+        return iter(list(self.items))
+
+    def __len__(self):
+        return len(self.items)
+
+
+class PQueue:
+    """Queue<T>: first in, first out, unless a priority says otherwise (lower / earlier first)."""
+    def __init__(self):
+        self.entries, self.seq = [], 0
+
+    def push(self, x, key):
+        self.seq += 1
+        self.entries.append((key, self.seq, x))
+        self.entries.sort(key=lambda e: (e[0], e[1]))
+
+    def __iter__(self):
+        return iter([x for _, _, x in self.entries])
+
+    def __len__(self):
+        return len(self.entries)
+
+
 @dataclass(frozen=True)
 class EnumVal:
     enum: str
@@ -248,6 +288,10 @@ def fmt(v) -> str:
         return str(v)
     if isinstance(v, list):
         return "[" + ", ".join(fmt(x) for x in v) + "]"
+    if isinstance(v, PSet):
+        return "{" + ", ".join(fmt(x) for x in v) + "}"
+    if isinstance(v, PQueue):
+        return "Queue[" + ", ".join(fmt(x) for x in v) + "]"
     if isinstance(v, dict):
         return "{" + ", ".join(f"{fmt(k)}: {fmt(x)}" for k, x in v.items()) + "}"
     if isinstance(v, Instance):
@@ -295,6 +339,10 @@ class Interpreter:
         self.resolver = Checker()
         self.resolver.syms = syms
         self.audit: list[dict] = []
+        import random as _random
+        self.rng = _random.Random()          # random_int / shuffle; random_seed() makes runs repeatable
+        self.logs: list[dict] = []           # log(...) entries
+        self.http_timeout = 15
         key = os.environ.get("PULSE_PSEUDONYM_KEY", "pulse-dev-key-not-for-production")
         self.pseudo_key = key.encode()
         self.violations: list | None = None   # collecting inside a constraint
@@ -634,7 +682,7 @@ class Interpreter:
             for item in prog.items:
                 if isinstance(item, A.Let) and item.const:
                     continue
-                if isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl)):
+                if isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl, A.ProtocolDecl)):
                     continue
                 self.exec(item, env)
         except BaseException:
@@ -806,8 +854,13 @@ class Interpreter:
         frame = Env()
         if self_val is not None:
             frame.vars["self"] = self_val
-        for i, (pname, ptype) in enumerate(mi.params):
-            v = args[i] if i < len(args) else kwargs[pname]
+        for i, ((pname, ptype), p) in enumerate(zip(mi.params, mi.decl.params)):
+            if i < len(args):
+                v = args[i]
+            elif pname in kwargs:
+                v = kwargs[pname]
+            else:
+                v = self.eval(p.default, Env())
             frame.vars[pname] = self.coerce(v, ptype)
         if bound is not None:
             bound.update({pname: frame.vars[pname] for pname, _ in mi.params})
@@ -904,6 +957,8 @@ class Interpreter:
                 return self.call_agent(obj, obj.info.methods[name], e, env)
             from .checker import METHOD_ALIASES
             name = METHOD_ALIASES.get(name, name)
+            if isinstance(obj, (PSet, PQueue)):
+                return self.collection_method(e, obj, name, env)
             if isinstance(obj, (list, dict, str)) and name not in ("contains", "append", "keys", "values",
                                                                     "has", "remove", "get", "upper"):
                 return self.std_method(e, obj, name, [self.eval(a, env) for a in e.args])
@@ -963,6 +1018,45 @@ class Interpreter:
             return self.builtin(n, e, env)
         raise AssertionError(type(f))
 
+    def call_closure(self, clo: Closure, value):
+        inner = Env(clo.env)
+        inner.vars[clo.node.params[0][0]] = value
+        return self.eval(clo.node.body, inner)
+
+    def collection_method(self, e, obj, name, env):
+        args = [self.eval(a, env) for a in e.args]
+        if isinstance(obj, PSet):
+            if name == "add":
+                obj.add(args[0])
+                return None
+            if name == "contains":
+                return any(self.equal(args[0], y) for y in obj.items)
+            if name == "remove":
+                obj.items = [y for y in obj.items if not self.equal(args[0], y)]
+                return None
+            if name == "values":
+                return list(obj.items)
+            if name == "is_empty":
+                return not obj.items
+        if isinstance(obj, PQueue):
+            if name == "push":
+                key = (1, 0.0)
+                if "priority" in e.kwargs:
+                    p = self.eval(e.kwargs["priority"], env)
+                    key = (0, float(self.syms.enums[p.enum].values.index(p.name))) if isinstance(p, EnumVal) \
+                        else (0, p.value)
+                obj.push(args[0], key)
+                return None
+            if name in ("pop", "peek"):
+                if not obj.entries:
+                    self.fail(e, "IndexError", f"{name}() of an empty queue", "check q.is_empty() first")
+                return obj.entries.pop(0)[2] if name == "pop" else obj.entries[0][2]
+            if name == "values":
+                return list(obj)
+            if name == "is_empty":
+                return not obj.entries
+        raise AssertionError(name)
+
     def std_method(self, e, obj, name, args):
         def idx(q, size, allow_end=False):
             i = q.value
@@ -995,6 +1089,38 @@ class Interpreter:
                 return obj[a:max(a, b)]
             if name == "is_empty":
                 return obj == ""
+            if name in ("matches", "find_all", "replace_all"):
+                import re as _re
+                try:
+                    pat = _re.compile(args[0])
+                except _re.error as err:
+                    self.fail(e, "DataError", f"'{args[0]}' is not a valid pattern: {err.msg}")
+                if name == "matches":
+                    return pat.fullmatch(obj) is not None
+                if name == "find_all":
+                    return [m.group(0) for m in pat.finditer(obj)]
+                # $1 in the replacement means the first group, as in Java and PHP
+                repl = _re.sub(r"\$(\d+)", r"\\g<\1>", args[1].replace("\\", "\\\\"))
+                try:
+                    return pat.sub(repl, obj)
+                except (_re.error, IndexError) as err:
+                    self.fail(e, "DataError", f"bad replacement '{args[1]}': {err}")
+        if isinstance(obj, list) and name in ("filter", "map", "any", "all", "count", "sort_by"):
+            clo = args[0]
+            if name == "filter":
+                return [x for x in obj if self.call_closure(clo, x)]
+            if name == "map":
+                return [self.call_closure(clo, x) for x in obj]
+            if name == "any":
+                return any(self.call_closure(clo, x) for x in obj)
+            if name == "all":
+                return all(self.call_closure(clo, x) for x in obj)
+            if name == "count":
+                return Quantity(float(sum(1 for x in obj if self.call_closure(clo, x))))
+            keys = [self.call_closure(clo, x) for x in obj]
+            order = sorted(range(len(obj)), key=lambda i: keys[i].si() if isinstance(keys[i], Quantity) else keys[i])
+            obj[:] = [obj[i] for i in order]
+            return None
         if isinstance(obj, list):
             if name == "is_empty":
                 return not obj
@@ -1216,6 +1342,9 @@ class Interpreter:
             self.record("read_json", {"type": str(t), "line": e.line})
             return v
         args = [self.eval(a, env) for a in e.args]
+        if n in ("format", "random_int", "shuffle", "random_seed", "log", "http_get", "http_post",
+                 "hl7_field", "hl7_segments"):
+            return self.v17(n, e, env, args)
         if n == "number":
             from .types import NumT as _N
             try:
@@ -1292,6 +1421,78 @@ class Interpreter:
             self.record("file_write", {"file": args[0], "line": e.line})
             return None
         raise AssertionError(n)
+
+    def v17(self, n, e: A.Call, env, args):
+        """format, random, log, http and HL7 (v1.7)."""
+        kw = {k: self.eval(a, env) for k, a in e.kwargs.items()}
+        if n == "format":
+            q = args[0]
+            d = kw.get("decimals")
+            if d is None:
+                return fmt(q)
+            places = d.value if isinstance(d, Quantity) else d
+            if places != int(places) or not 0 <= places <= 10:
+                self.fail(e, "DataError", f"decimals: must be a whole number from 0 to 10, got {fmt(d)}")
+            num = f"{q.value:.{int(places)}f}"
+            u = format_units(q.units)
+            return f"{num} {u}" if u else num
+        if n == "random_seed":
+            self.rng.seed(args[0].value)
+            self.record("random_seed", {"seed": args[0].value, "line": e.line})
+            return None
+        if n == "random_int":
+            lo, hi = args[0].value, args[1].value
+            if lo != int(lo) or hi != int(hi) or lo > hi:
+                self.fail(e, "DataError", f"random_int() needs whole numbers with low <= high, got {fmt(args[0])}, {fmt(args[1])}")
+            v = self.rng.randint(int(lo), int(hi))
+            self.record("random", {"call": "random_int", "result": v, "line": e.line})
+            return Quantity(float(v))
+        if n == "shuffle":
+            out = list(args[0])
+            self.rng.shuffle(out)
+            self.record("random", {"call": "shuffle", "size": len(out), "line": e.line})
+            return out
+        if n == "log":
+            level = kw.get("level", "info")
+            self.logs.append({"level": level, "message": args[0], "line": e.line})
+            self.record("log", {"level": level, "message": args[0], "line": e.line})
+            import sys
+            print(f"[{level.upper()}] {args[0]}", file=sys.stderr)
+            return None
+        if n in ("http_get", "http_post"):
+            return self.http(n, e, args[0], kw)
+        from . import hl7
+        if n == "hl7_field":
+            try:
+                return hl7.field(args[0], args[1])
+            except ValueError as err:
+                self.fail(e, "DataError", str(err))
+        if n == "hl7_segments":
+            return hl7.segments_named(args[0], args[1])
+        raise AssertionError(n)
+
+    def http(self, n, e, url, kw):
+        import urllib.error
+        import urllib.request
+        if not url.startswith(("http://", "https://")):
+            self.fail(e, "DataError", f"'{url}' is not a web address: it must start with http:// or https://")
+        headers = {"User-Agent": "Pulse/1.7"}
+        for k, v in (kw.get("headers") or {}).items():
+            headers[str(k)] = v if isinstance(v, str) else fmt(v)
+        data = None
+        if n == "http_post":
+            data = kw["body"].encode("utf-8")
+            headers.setdefault("Content-Type", "application/json" if kw["body"].lstrip()[:1] in "[{" else "text/plain")
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST" if data is not None else "GET")
+        self.record("http", {"method": req.get_method(), "url": url.split("?")[0], "line": e.line})
+        try:
+            with urllib.request.urlopen(req, timeout=self.http_timeout) as resp:
+                return resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as err:
+            self.fail(e, "DataError", f"{url} answered HTTP {err.code} {err.reason}")
+        except (urllib.error.URLError, OSError) as err:
+            reason = getattr(err, "reason", err)
+            self.fail(e, "DataError", f"cannot reach {url}: {reason}")
 
     def builtin(self, n, e: A.Call, env):
         from .checker import STDLIB_FUNCS, DEPT_FUNCS
@@ -1401,6 +1602,10 @@ class Interpreter:
                     drug = h["source"].split(".")[-1].replace("propose_", "").replace("_", " ")
                     lines.append(f"{when}: {fmt(h['value'])} {drug}, signed off by {h.get('by') or 'unknown'}")
             return lines
+        if n == "set":
+            return PSet(args[0] if args else (), self.equal)
+        if n == "queue":
+            return PQueue()
         if n == "versions_of":
             self.need_store(e, "versions_of()")
             rec = args[0]
@@ -1646,6 +1851,8 @@ class Interpreter:
             return Quantity(-v.value, dict(v.units), v.tag)
         if isinstance(e, A.Binary):
             return self.binary(e, env)
+        if isinstance(e, A.Lambda):
+            return Closure(e, env)
         if isinstance(e, A.Ternary):
             return self.eval(e.then if self.eval(e.cond, env) else e.els, env)
         if isinstance(e, A.UnitConv):
@@ -1774,6 +1981,8 @@ class Interpreter:
             return self.equal(a, b)
         if op == "!=":
             return not self.equal(a, b)
+        if isinstance(a, str) or isinstance(b, str):
+            return (a if isinstance(a, str) else fmt(a)) + (b if isinstance(b, str) else fmt(b))
         if isinstance(a, _date) or isinstance(b, _date):
             from datetime import timedelta
             if isinstance(a, _date) and isinstance(b, _date):
@@ -1788,8 +1997,6 @@ class Interpreter:
                 return d + timedelta(days=int(days)) if op == "+" else d - timedelta(days=int(days))
             except OverflowError:
                 self.fail(e, "ArithmeticError", "date out of range")
-        if isinstance(a, str):
-            return a + b
         if op in ("+", "-", "%", "<", "<=", ">", ">="):
             b2 = b.convert(a.units)
             if op == "+":

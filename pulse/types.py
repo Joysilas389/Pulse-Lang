@@ -153,3 +153,28 @@ class CodeT(T):
 
 
 DATE = DateT()
+
+
+@dataclass(eq=False)
+class ProtoT(T):
+    """A value of any class (or agent) that follows the protocol."""
+    name: str
+
+    def __str__(self) -> str:
+        return self.name
+
+
+@dataclass(eq=False)
+class SetT(T):
+    elem: T
+
+    def __str__(self) -> str:
+        return f"Set<{self.elem}>"
+
+
+@dataclass(eq=False)
+class QueueT(T):
+    elem: T
+
+    def __str__(self) -> str:
+        return f"Queue<{self.elem}>"

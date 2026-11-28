@@ -49,6 +49,7 @@ class TypeDecl(Node):
 class Param(Node):
     name: str
     type: TypeRef
+    default: Any = None
 
 
 @dataclass
@@ -60,6 +61,8 @@ class FieldDecl(Node):
     limit_hi: Any = None
     default: Any = None
     fhir: str | None = None      # where load_fhir() reads it: a LOINC code or "Patient.<field>"
+    private: bool = False
+    doc: str | None = None
 
 
 @dataclass
@@ -70,6 +73,8 @@ class ActionDecl(Node):
     body: list
     api: bool = False                               # 'api function': callable over HTTP / pulse call
     api_roles: list = field(default_factory=list)   # 'for "Doctor", "Nurse"': staff roles allowed
+    private: bool = False
+    doc: str | None = None
 
 
 @dataclass
@@ -78,6 +83,8 @@ class ClassDecl(Node):
     parent: str | None
     fields: list
     methods: list
+    follows: list = field(default_factory=list)    # protocols
+    doc: str | None = None
 
 
 @dataclass
@@ -95,6 +102,8 @@ class AgentDecl(Node):
     constraints: list
     reviews: list = field(default_factory=list)   # ConstraintDecl-shaped review blocks
     signoff_roles: list = field(default_factory=list)   # `signoff by "Doctor", ...`; empty = anyone
+    follows: list = field(default_factory=list)
+    doc: str | None = None
 
 
 # ---- statements --------------------------------------------------------
@@ -351,3 +360,18 @@ class OnDecl(Node):
 class Emit(Node):
     event: str
     expr: Any
+
+
+# ---- v1.7 -------------------------------------------------------------------
+@dataclass
+class ProtocolDecl(Node):
+    """protocol SepsisProtocol { function screen(Deidentified<Child> c): Text; }"""
+    name: str
+    methods: list          # ActionDecl with body None
+    doc: str | None = None
+
+
+@dataclass
+class Lambda(Node):
+    params: list           # [(name, TypeRef | None)]
+    body: Any
