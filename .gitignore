@@ -7,3 +7,4 @@ dist/
 examples/fever/given_doses.json
 examples/ehr/ward.db
 examples/tools/handover.json
+examples/api/fever_api.db

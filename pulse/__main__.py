@@ -126,6 +126,88 @@ def cmd_run(path: str, check_only: bool, mock: str | None = None,
     return 0
 
 
+def _model(mock):
+    """The model for consult(): None means the default (Claude); False means the mock file is bad."""
+    from .model import ModelError, ScriptedProvider
+    if not mock:
+        return None
+    try:
+        return ScriptedProvider(mock)
+    except ModelError as e:
+        print(f"pulse: {e}", file=sys.stderr)
+        return False
+
+
+def _staff(staff_file):
+    from .app import load_staff
+    try:
+        return load_staff(staff_file)
+    except OSError as e:
+        print(f"pulse: cannot read {staff_file}: {e.strerror}", file=sys.stderr)
+        return None
+
+
+def cmd_serve(path: str, mock, port: int, host: str, staff_file) -> int:
+    compiled = _compile(path)
+    if compiled is None:
+        return 1
+    prog, syms, src, sources = compiled
+    if not any(fn.decl.api for fn in syms.functions.values()):
+        print(f"pulse: {path} has no api functions. Mark one, e.g.  api function check(kg weight): mg {{ ... }}",
+              file=sys.stderr)
+        return 1
+    needs_staff = [fn.name for fn in syms.functions.values() if fn.decl.api and fn.decl.api_roles]
+    staff = None
+    if staff_file:
+        staff = _staff(staff_file)
+        if staff is None:
+            return 1
+    elif needs_staff:
+        print(f"pulse: {', '.join(needs_staff)} need signed-in staff: add --staff staff.csv", file=sys.stderr)
+        return 1
+    model = _model(mock)
+    if model is False:
+        return 1
+    from .service import make_interpreter, serve
+    try:
+        interp = make_interpreter(prog, syms, model)
+    except PulseError as e:
+        print(e.diag.render(src, path, sources).replace(" error ", " runtime error ", 1), file=sys.stderr)
+        return 2
+    try:
+        serve(interp, staff, host=host, port=port)
+    except OSError as e:
+        print(f"pulse: cannot start on port {port}: {e.strerror}. Try --port 8081", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_call(path: str, name: str, data: str, mock, staff_file, user, pin) -> int:
+    """Run one api function and print the JSON reply: for scripts, PHP's shell_exec, Java's ProcessBuilder."""
+    import json
+    compiled = _compile(path)
+    if compiled is None:
+        return 1
+    prog, syms, src, sources = compiled
+    staff = _staff(staff_file) if staff_file else None
+    if staff_file and staff is None:
+        return 1
+    model = _model(mock)
+    if model is False:
+        return 1
+    from .service import handle, make_interpreter
+    try:
+        interp = make_interpreter(prog, syms, model, out=lambda s: print(s, file=sys.stderr, flush=True))
+    except PulseError as e:
+        print(e.diag.render(src, path, sources).replace(" error ", " runtime error ", 1), file=sys.stderr)
+        return 2
+    if data == "-":
+        data = sys.stdin.read()
+    code, body = handle(interp, staff, name, data.encode("utf-8"), user, pin)
+    print(json.dumps(body, ensure_ascii=False, indent=1))
+    return 0 if code == 200 else 2
+
+
 def cmd_new(name: str) -> int:
     if os.path.exists(name):
         print(f"pulse: '{name}' already exists", file=sys.stderr)
@@ -199,6 +281,10 @@ or use map.get(key, default).""",
     "Thrown": """Your program ran 'throw "message"' and no 'catch' handled it. Wrap the code in
   try { ... } catch (e) { ... }
 to handle it. Safety stops (limits, require rules, sign-off) can never be caught.""",
+    "Unauthorized": """An api call needs a signed-in member of staff. Send the headers
+X-Pulse-User and X-Pulse-Pin (or HTTP Basic auth) matching the --staff file.""",
+    "Forbidden": """The signed-in person's role is not one of the roles the api function was
+declared 'for', e.g.  api function chart(...): Child for "Doctor", "Nurse" { ... }""",
     "LoopLimit": """A while loop ran over 10 million times and was stopped. Check that its
 condition eventually becomes false.""",
 }
@@ -232,6 +318,20 @@ def main(argv=None) -> int:
                        help="address to listen on (default: this device only)")
     p_run.add_argument("--user", metavar="NAME", help="who is running it (used by confirm() and the audit log)")
     p_run.add_argument("--role", metavar="ROLE", default="Clinician", help="their role, e.g. Nurse or Doctor")
+    p_serve = sub.add_parser("serve", help="answer 'api function' calls as a JSON web service (for PHP, Java, ...)")
+    p_serve.add_argument("file")
+    p_serve.add_argument("--mock", metavar="ANSWERS.json", help="answer consult() calls from a JSON file")
+    p_serve.add_argument("--port", type=int, default=8080)
+    p_serve.add_argument("--host", default="127.0.0.1", help="address to listen on (default: this device only)")
+    p_serve.add_argument("--staff", metavar="STAFF.csv", help="staff who may sign in: name, role, pin (or pin_sha256)")
+    p_call = sub.add_parser("call", help="run one api function with JSON arguments and print the JSON reply")
+    p_call.add_argument("file")
+    p_call.add_argument("function")
+    p_call.add_argument("json", nargs="?", default="{}", help='arguments as a JSON object, or - to read stdin')
+    p_call.add_argument("--mock", metavar="ANSWERS.json")
+    p_call.add_argument("--staff", metavar="STAFF.csv")
+    p_call.add_argument("--user", metavar="NAME")
+    p_call.add_argument("--pin", metavar="PIN")
     p_check = sub.add_parser("check", help="verify a .pulse file without running it")
     p_check.add_argument("file")
     p_new = sub.add_parser("new", help="create a new project folder with a starter program")
@@ -244,6 +344,10 @@ def main(argv=None) -> int:
         return cmd_run(ns.file, False, ns.mock, ns.user, ns.role)
     if ns.command == "app":
         return cmd_app(ns.file, ns.mock, ns.port, ns.host, ns.staff)
+    if ns.command == "serve":
+        return cmd_serve(ns.file, ns.mock, ns.port, ns.host, ns.staff)
+    if ns.command == "call":
+        return cmd_call(ns.file, ns.function, ns.json, ns.mock, ns.staff, ns.user, ns.pin)
     if ns.command == "check":
         return cmd_run(ns.file, True)
     if ns.command == "new":

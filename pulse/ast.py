@@ -68,6 +68,8 @@ class ActionDecl(Node):
     params: list
     ret: TypeRef | None
     body: list
+    api: bool = False                               # 'api function': callable over HTTP / pulse call
+    api_roles: list = field(default_factory=list)   # 'for "Doctor", "Nurse"': staff roles allowed
 
 
 @dataclass

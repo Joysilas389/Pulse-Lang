@@ -1,6 +1,6 @@
 # The Pulse Language Specification
 
-**Version 1.1 (draft).** This document defines what a valid Pulse program is and what it
+**Version 1.2 (draft).** This document defines what a valid Pulse program is and what it
 means. When the implementation and this document disagree, that is a bug in one of them.
 
 Pulse runs a program in two phases:
@@ -600,6 +600,42 @@ instead. `to_json` of confidential data is itself confidential. Agents cannot wr
 Text read with `read_text` is not treated as confidential: read patient data into a class
 with `confidential` fields instead.
 
+## 9c. Working with other languages: api functions
+
+A top-level function marked `api` can be called from PHP, Java, JavaScript or anything that
+speaks HTTP and JSON:
+
+```pulse
+api function max_daily(kg weight): mg { return weight * 60 mg/kg; }
+api function chart(String id): Child for "Nurse", "Doctor" { ... }
+```
+
+* `pulse serve file.pulse [--port 8080] [--staff staff.csv] [--mock answers.json]` runs the
+  program's top level once (for example `records("ward.db")`), then answers
+  `POST /api/<name>` with a JSON object of the parameters. `GET /api` lists the functions.
+* `pulse call file.pulse <name> '<json>'` runs one call and prints the reply, for PHP's
+  `shell_exec` or Java's `ProcessBuilder`. `-` reads the JSON from standard input.
+* Replies are `{"ok": true, "result": ...}` or
+  `{"ok": false, "error": "<Kind>", "message": "...", "line": n}`. HTTP status: 200; 400 for
+  bad input and caught errors; 401 not signed in; 403 wrong role; 404 unknown function;
+  422 a safety stop; 502 the AI model failed.
+* Parameters are read with the same rules as `from_json` (§9b): units converted, limits and
+  missing fields checked, unknown parameter names refused.
+* **Sign-in:** headers `X-Pulse-User` and `X-Pulse-Pin`, or HTTP Basic auth, checked against
+  the staff file. `for "Role", ...` limits a function to those roles.
+* **Privacy:** an api function whose result can carry confidential data must name roles
+  (`PHILeak` otherwise), so patient names only go to signed-in staff.
+* An api function cannot use `form`, `confirm`, `choose` or `pick`: there is nobody to ask.
+* Each call is one transaction on the saved records and is written to the audit log with
+  the signed-in user. Calls are handled one at a time.
+* `signoff(p)` with no `by:` signs as the signed-in person with their role. When someone is
+  signed in (`pulse serve`, `pulse app --staff`, `pulse run --user`), `signoff(p, by:, role:)`
+  with a different role than theirs is a `SafetyCage` error.
+* The server speaks plain HTTP on 127.0.0.1 by default. Put it behind HTTPS before any data
+  crosses a network.
+
+See `examples/api/`: `fever_api.pulse`, `client.php` and `Client.java`.
+
 ## 10. Privacy: PHI taint
 
 A value is **tainted** (contains PHI) if it comes from:
@@ -647,6 +683,7 @@ Verification errors stop the program before it runs. Runtime errors stop it wher
 | `ImportError` | missing file, or statements in an imported file |
 | `FhirError` | a class cannot be loaded from FHIR: a field with no source, an unknown source, or an identifying field that is not `confidential` |
 | runtime: `Thrown` | a `throw "message"` that no `catch` handled |
+| api: `Unauthorized`, `Forbidden` | an api call without valid sign-in, or from a role it is not `for` |
 | runtime: `DataError` | a CSV file or form value could not be read into the class |
 | runtime: `ModelError` | a `consult()` call failed or returned an unusable answer |
 | runtime: `PhysiologicalLimit`, `SafetyViolation`, `SafetyCage`, `KeyError`, `IndexError`, `ArithmeticError`, `LoopLimit` | |

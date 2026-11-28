@@ -160,6 +160,8 @@ class Checker:
                 self.check_method(ci.methods[m.name], InstT(ci.name))
         for fn in self.syms.functions.values():
             self.check_method(fn, None)
+            if fn.decl.api:
+                self.check_api(fn)
         for ag in self.syms.agents.values():
             self.check_agent(ag)
             self.check_reviews(ag)
@@ -379,6 +381,45 @@ class Checker:
         result = self.ctx.returned_taint
         self.scopes, self.ctx = saved_scopes, saved_ctx
         return result
+
+    def json_ok(self, t, returning: bool = False) -> bool:
+        if isinstance(t, (NumT, TextT, BoolT, AnyT, InstT)):
+            return True
+        if isinstance(t, ListT):
+            return self.json_ok(t.elem, returning)
+        if isinstance(t, MapT):
+            return self.json_ok(t.value, returning)
+        if returning and isinstance(t, NoneT):
+            return True
+        if returning and isinstance(t, ProposalT):
+            return self.json_ok(t.inner, True)
+        return False
+
+    def check_api(self, mi: MethodInfo) -> None:
+        """'api function': inputs come from JSON, the result goes back as JSON."""
+        for (pname, ptype), p in zip(mi.params, mi.decl.params):
+            if not self.json_ok(ptype):
+                self.err(p.type, "TypeError", f"api parameter '{pname}' cannot be read from JSON: {ptype}")
+        if not self.json_ok(mi.ret, returning=True):
+            self.err(mi.decl, "TypeError", f"api function '{mi.name}' cannot send {mi.ret} as JSON")
+        if (mi.returns_taint or self.phi_type(mi.ret)) and not mi.decl.api_roles:
+            self.err(mi.decl, "PHILeak", f"api function '{mi.name}' returns confidential data to anyone who calls it",
+                     f'only signed-in staff may receive it: add the roles, e.g. "api function {mi.name}(...): ... for \"Doctor\", \"Nurse\""')
+        asks = []
+
+        def walk(n):
+            if isinstance(n, A.Call) and isinstance(n.func, A.Name) and n.func.name in ("form", "confirm", "choose", "pick"):
+                asks.append(n)
+            if isinstance(n, A.Node):
+                for v in vars(n).values():
+                    walk(v)
+            elif isinstance(n, list):
+                for x in n:
+                    walk(x)
+        walk(mi.decl.body)
+        for n in asks:
+            self.err(n, "TypeError", f"api function '{mi.name}' cannot ask a person with {n.func.name}()",
+                     "an API call has no screen; take the answer as a parameter instead")
 
     def check_agent(self, ag: AgentInfo) -> None:
         for mi in ag.methods.values():
@@ -1536,15 +1577,18 @@ class Checker:
                 self.err(e, "SafetyCage", f"{name}() needs an agent Proposal, got {got}",
                          "only agent proposals that pass their constraints can be signed off and administered")
             if name == "signoff":
-                if "by" not in kw or not isinstance(kw["by"][0], TextT):
+                if "by" in kw and not isinstance(kw["by"][0], (TextT, AnyT)):
                     self.err(e, "TypeError", "signoff() needs 'by: \"<clinician>\"'")
+                if "role" in kw and "by" not in kw:
+                    self.err(e, "TypeError", "signoff() with 'role:' also needs 'by:'",
+                             "or write signoff(p) to sign as the person who is signed in")
                 pt = args[0][0] if args else None
                 if isinstance(pt, ProposalT) and pt.source is not None and pt.source.owner in self.syms.agents:
                     roles = self.syms.agents[pt.source.owner].decl.signoff_roles
-                    if roles and "role" not in kw:
+                    if roles and "role" not in kw and "by" in kw:
                         self.err(e, "SafetyCage", f"{pt.source.owner} proposals must be signed off by "
                                                   f"{' or '.join(roles)}: add role: \"{roles[0]}\"")
-                    elif roles and isinstance(e.kwargs["role"], A.Str) and e.kwargs["role"].value not in roles:
+                    elif roles and "role" in e.kwargs and isinstance(e.kwargs["role"], A.Str) and e.kwargs["role"].value not in roles:
                         self.err(e.kwargs["role"], "SafetyCage", f"{pt.source.owner} proposals must be signed off by "
                                                                  f"{' or '.join(roles)}, not {e.kwargs['role'].value}")
             return NONE, False

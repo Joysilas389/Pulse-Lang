@@ -121,6 +121,9 @@ class Parser:
         t = self.tok
         if self.at_kw("function"):
             return self.function_decl()
+        if t.kind == "IDENT" and t.value == "api" and self.peek().kind == "KEYWORD" and self.peek().value == "function":
+            self.next()
+            return self.function_decl(api=True)
         if self.at_kw("import"):
             self.next()
             if self.at("STRING"):
@@ -238,7 +241,7 @@ class Parser:
             ret = self.type_ref()
         return A.ActionDecl(t.line, t.col, name, params, ret, self.block())
 
-    def function_decl(self) -> A.ActionDecl:
+    def function_decl(self, api: bool = False) -> A.ActionDecl:
         """PHP / Java style: function name(params) [: Type] { }  or  function Type name(params) { }"""
         t = self.kw("function")
         if self.tok.kind == "IDENT" and not (self.peek().kind == "SYMBOL" and self.peek().value == "("):
@@ -247,18 +250,30 @@ class Parser:
                 b = self.tok
                 raise PulseError("SyntaxError", f"expected a function name, found {b.value!r}", b.line, b.col)
             ty, name_tok = got
-            return self.method_rest(t, name_tok.value, ty)
+            return self.method_rest(t, name_tok.value, ty, api)
         name = self.ident("function name").value
-        return self.method_rest(t, name, None)
+        return self.method_rest(t, name, None, api)
 
-    def method_rest(self, t: Token, name: str, ret) -> A.ActionDecl:
+    def method_rest(self, t: Token, name: str, ret, api: bool = False) -> A.ActionDecl:
         params = self.params()
         if ret is None and (self.at_sym("->") or self.at_sym(":")):
             self.next()
             ret = self.type_ref()
         if ret is not None and ret.kind == "name" and ret.name == "void":
             ret = None
-        return A.ActionDecl(t.line, t.col, name, params, ret, self.block())
+        roles = []
+        if api and self.at_kw("for"):            # api function chart(...): Child for "Doctor", "Nurse" { }
+            self.next()
+            while True:
+                r = self.tok
+                if r.kind != "STRING":
+                    raise PulseError("SyntaxError", 'roles are text, e.g. for "Doctor", "Nurse"', r.line, r.col)
+                self.next()
+                roles.append(r.value)
+                if not self.at_sym(","):
+                    break
+                self.next()
+        return A.ActionDecl(t.line, t.col, name, params, ret, self.block(), api, roles)
 
     def agent_decl(self) -> A.AgentDecl:
         t = self.kw("agent")

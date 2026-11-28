@@ -45,3 +45,8 @@ echo "================================================================"
 echo "\$ pulse run examples/tools/handover.pulse"
 PYTHONPATH=. python3 -m pulse run examples/tools/handover.pulse 2>&1
 echo "(exit code $?)"
+echo "================================================================"
+echo "\$ pulse call examples/api/fever_api.pulse fever_check '{...}'"
+PYTHONPATH=. python3 -m pulse call examples/api/fever_api.pulse fever_check '{"child": {"age": 4, "weight": 16, "temperature": 39.2}}' 2>&1
+echo "(exit code $?)"
+rm -f examples/api/fever_api.db

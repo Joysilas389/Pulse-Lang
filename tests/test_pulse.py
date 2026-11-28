@@ -1559,6 +1559,92 @@ echo "x".split(1);
         self.assertEqual(cm.exception.diag.kind, "IndexError")
 
 
+class JsonService(unittest.TestCase):
+    def service(self):
+        import shutil
+        import tempfile
+        from pulse import compile_source
+        from pulse.app import load_staff
+        from pulse.service import make_interpreter
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path = os.path.join(d, "fever_api.pulse")
+        shutil.copy(os.path.join(EX, "api", "fever_api.pulse"), path)
+        prog, syms, _ = compile_source(read("api", "fever_api.pulse"), path)
+        interp = make_interpreter(prog, syms, None, out=lambda s: None)
+        return interp, load_staff(os.path.join(EX, "api", "staff.csv"))
+
+    def call(self, svc, name, data, user=None, pin=None):
+        import json
+        from pulse.service import handle
+        return handle(svc[0], svc[1], name, json.dumps(data).encode(), user, pin)
+
+    def test_public_function(self):
+        svc = self.service()
+        self.assertEqual(self.call(svc, "max_daily", {"weight": "16000 g"}),
+                         (200, {"ok": True, "result": {"value": 960, "unit": "mg"}}))
+
+    def test_limits_and_typos(self):
+        svc = self.service()
+        code, body = self.call(svc, "fever_check", {"child": {"age": 4, "weight": 160, "temperature": 39}})
+        self.assertEqual((code, body["error"]), (400, "DataError"))
+        code, body = self.call(svc, "max_daily", {"wieght": 3})
+        self.assertIn("no parameter 'wieght'", body["message"])
+        self.assertEqual(self.call(svc, "nope", {})[0], 404)
+
+    def test_roles_and_signoff(self):
+        svc = self.service()
+        child = {"name": "Ama", "age": 4, "weight": 16, "temperature": 39.2}
+        self.assertEqual(self.call(svc, "admit", {"child": child})[0], 401)
+        self.assertEqual(self.call(svc, "admit", {"child": child}, "Akua Mensah", "0000")[0], 401)
+        self.assertEqual(self.call(svc, "admit", {"child": child}, "Kojo Boateng", "1111")[0], 403)
+        code, body = self.call(svc, "admit", {"child": child}, "Akua Mensah", "1234")
+        self.assertEqual(code, 200)
+        rid = body["result"]
+        code, body = self.call(svc, "give", {"id": rid}, "Akua Mensah", "1234")
+        self.assertEqual(body["result"]["status"], "administered")
+        code, body = self.call(svc, "give", {"id": rid}, "Dr. Asante", "4321")
+        self.assertEqual(body["result"]["status"], "blocked")      # 4-hour schedule holds across calls
+        code, body = self.call(svc, "chart", {"id": rid}, "Dr. Asante", "4321")
+        self.assertEqual(body["result"]["name"], "Ama")
+
+    def test_phi_needs_roles(self):
+        src = PATIENT + "api function who(Text n): Patient { return Patient(name: n, age: 1, weight: 3 kg); }\n"
+        self.assertIn("PHILeak", [k for k, _ in errors(src)])
+        ok = PATIENT + 'api function who(Text n): Patient for "Doctor" { return Patient(name: n, age: 1, weight: 3 kg); }\n'
+        self.assertEqual(errors(ok), [])
+
+    def test_api_cannot_ask_a_person(self):
+        src = PATIENT + "api function f(): Patient for \"Doctor\" { return form(Patient); }\n"
+        self.assertIn("TypeError", [k for k, _ in errors(src)])
+
+    def test_signoff_as_signed_in_user(self):
+        src = """
+class C { kg w; }
+agent A {
+    function f(Deidentified<C> c): mg { return c.w * 1 mg/kg because "x"; }
+    constraint k(mg d) { require d < 1 g else "no"; }
+    signoff by "Nurse"
+}
+var p = new A().f(new C(w: 10 kg).deidentify());
+signoff(p);
+echo p.status;
+"""
+        from pulse import run_source
+        out = []
+        run_source(src, out=out.append, user={"name": "Akua", "role": "Nurse"})
+        self.assertEqual(out, ["approved"])
+        with self.assertRaises(PulseError) as cm:
+            run_source(src, out=out.append, user={"name": "Kojo", "role": "Records clerk"})
+        self.assertEqual(cm.exception.diag.kind, "SafetyCage")
+        with self.assertRaises(PulseError):
+            run(src)                                    # nobody signed in
+        claim = src.replace("signoff(p);", 'signoff(p, by: "Kojo", role: "Nurse");')
+        with self.assertRaises(PulseError) as cm:
+            run_source(claim, out=out.append, user={"name": "Kojo", "role": "Records clerk"})
+        self.assertIn("signed in as Records clerk", cm.exception.diag.message)
+
+
 class Syntax(unittest.TestCase):
     def test_syntax_error_has_position(self):
         errs = errors("let x = (1 + \n")

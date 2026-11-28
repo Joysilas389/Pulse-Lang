@@ -506,6 +506,60 @@ class Interpreter:
     def hours(self, seconds: float) -> str:
         return fmt(Quantity(round(seconds / 3600, 4), {"hours": 1}))
 
+    # ---- api functions (pulse serve / pulse call) -------------------------
+    def call_api(self, name: str, data: dict, user: dict | None = None):
+        """Run one 'api function' with JSON arguments; returns JSON-ready data.
+
+        Each call is one transaction on the saved records, like one run of a program.
+        Raises PulseError (DataError for bad input) like any run.
+        """
+        from . import stdlib as S
+        mi = self.syms.functions.get(name)
+        if mi is None or not mi.decl.api:
+            raise PulseError("NameError", f"there is no api function '{name}'")
+        if not isinstance(data, dict):
+            raise PulseError("DataError", "send the arguments as a JSON object, e.g. {\"weight\": 16}")
+        names = [p for p, _ in mi.params]
+        unknown = sorted(set(data) - set(names))
+        if unknown:
+            raise PulseError("DataError", f"'{name}' has no parameter '{unknown[0]}'",
+                             hint="parameters: " + (", ".join(names) or "none"))
+        kwargs = {}
+        for pname, ptype in mi.params:
+            if pname not in data:
+                raise PulseError("DataError", f"missing parameter '{pname}' ({ptype})")
+            try:
+                kwargs[pname] = S.from_plain(self, data[pname], ptype, pname)
+            except ValueError as err:
+                raise PulseError("DataError", str(err))
+        self.user = user
+        if getattr(self, "store_path", None):
+            from .store import Store
+            self.store = Store(self.store_path)
+        try:
+            self.record("api_call", {"function": name, "line": mi.decl.line})
+            value, _ = self.invoke(mi, None, Env(), values=([], kwargs))
+        except BaseException:
+            if self.store is not None:
+                self.store.rollback()
+                self.store = None
+            raise
+        if self.store is not None:
+            self.store.commit()
+            self.store = None
+        return S.to_plain(value)
+
+    def api_functions(self) -> list:
+        """Descriptions of the api functions, for GET /api."""
+        out = []
+        for mi in self.syms.functions.values():
+            if mi.decl.api:
+                out.append({"name": mi.name, "url": f"/api/{mi.name}", "method": "POST",
+                            "params": {p: str(t) for p, t in mi.params},
+                            "returns": "nothing" if type(mi.ret).__name__ == "NoneT" else str(mi.ret),
+                            "roles": list(mi.decl.api_roles)})
+        return out
+
     # ---- program -----------------------------------------------------
     def run(self, prog: A.Program) -> None:
         env = Env()
@@ -1036,6 +1090,7 @@ class Interpreter:
                 self.store = Store(full)
             except StoreError as err:
                 self.fail(e, "DataError", str(err))
+            self.store_path = full
             start = self.started_at.timestamp()
             for d in self.store.doses():
                 self.history.append({"source": d["source"], "patient": None, "ref": d["patient"],
@@ -1133,6 +1188,15 @@ class Interpreter:
                 self.fail(e, "SafetyCage", f"proposal from {p.source} was rejected by a clinician")
             roles = self.roles_for(p)
             role = kw.get("role")
+            if "by" not in kw:                    # signoff(p): the person who is signed in signs
+                if not self.user:
+                    self.fail(e, "SafetyCage", "signoff(p) needs someone signed in",
+                              'sign in (pulse app --staff, pulse serve --staff, pulse run --user) or write signoff(p, by: "...")')
+                kw = {"by": self.user["name"]}
+                role = self.user["role"]
+            elif self.user and role and role != self.user["role"]:
+                self.fail(e, "SafetyCage", f"{self.user['name']} is signed in as {self.user['role']}, "
+                                           f"so cannot sign off as {role}")
             if roles and role not in roles:
                 self.fail(e, "SafetyCage", f"proposal from {p.source} must be signed off by: {', '.join(roles)}"
                                            + (f" (not {role})" if role else ""))
