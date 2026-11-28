@@ -1,0 +1,46 @@
+// Shared parts of the v0.6 fever examples: the child, two look-up tools, and the agent.
+
+class Child {
+    confidential name: Text
+    age: Number
+    weight: kg limit 2 kg .. 80 kg
+    temperature: degC
+}
+
+// Tools: deterministic rules Claude may call while it thinks (consult(..., tools: [...])).
+action formulary(drug: Text) -> Text {
+    if drug == "paracetamol" {
+        return "paracetamol oral: 15 mg/kg per dose, every 4 to 6 hours, at most 4 doses and 60 mg/kg in 24 hours"
+    }
+    if drug == "ibuprofen" {
+        return "ibuprofen oral: 10 mg/kg per dose, every 6 to 8 hours, not under 3 months"
+    }
+    return "not in the ward formulary"
+}
+
+action max_daily_paracetamol(weight: kg) -> mg {
+    return min(weight * 60 mg/kg, 4 g)
+}
+
+agent FeverAgent {
+    action propose_paracetamol(c: Deidentified<Child>) -> mg {
+        let answer = consult(
+            "Suggest one oral paracetamol dose for a child aged {c.age} years, weighing {c.weight}, with temperature {c.temperature}.",
+            expect: mg,
+            tools: [formulary, max_daily_paracetamol]
+        )
+        return answer.value because answer.reason
+    }
+
+    constraint per_dose(dose: mg, c: Deidentified<Child>) {
+        require dose <= 1 g else "more than 1 g in one dose"
+        require dose <= c.weight * 15 mg/kg else "more than 15 mg/kg for this child"
+    }
+
+    // Schedules: Pulse remembers every dose it administered, per child and per action.
+    constraint schedule(dose: mg, c: Deidentified<Child>) {
+        require doses_given(c, within: 4 hours) == 0 else "the last dose was less than 4 hours ago"
+        require doses_given(c, within: 24 hours) < 4 else "already 4 doses in 24 hours"
+        require total_given(c, within: 24 hours) + dose <= c.weight * 60 mg/kg else "over 60 mg/kg in 24 hours"
+    }
+}

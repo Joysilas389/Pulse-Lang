@@ -600,6 +600,306 @@ let pr = Proposer().dose(p.deidentify())
             self.assertNotIn("Abena", "\n".join(out))
 
 
+# ---- v0.6 ----------------------------------------------------------------
+CHILD = """
+class Child {
+    confidential name: Text
+    age: Number
+    weight: kg limit 2 kg .. 80 kg
+}
+"""
+
+SCHED_AGENT = CHILD + """
+agent A {
+    action propose(c: Deidentified<Child>) -> mg {
+        return c.weight * 15 mg/kg because "15 mg/kg"
+    }
+    constraint schedule(dose: mg, c: Deidentified<Child>) {
+        require doses_given(c, within: 4 hours) == 0 else "too soon"
+        require doses_given(c, within: 24 hours) < 4 else "4 a day"
+        require total_given(c, within: 24 hours) + dose <= c.weight * 60 mg/kg else "60 mg/kg a day"
+    }
+}
+let a = A()
+let kid = Child(name: "Abena", age: 4, weight: 16 kg).deidentify()
+let other = Child(name: "Kofi", age: 6, weight: 20 kg).deidentify()
+"""
+
+
+def give(gaps):
+    return SCHED_AGENT + """
+for gap in [%s] {
+    wait(gap)
+    let p = a.propose(kid)
+    if p.status == "pending_signoff" {
+        signoff(p, by: "N")
+        administer(p)
+    } else {
+        print("{now()}: {p.violations}")
+    }
+}
+""" % ", ".join(gaps)
+
+
+class Schedules(unittest.TestCase):
+    def test_too_soon_is_blocked(self):
+        out = run(give(["0 hours", "2 hours"]))
+        self.assertEqual(out[1], "2 hours: [schedule: too soon]")
+
+    def test_four_a_day(self):
+        out = run(give(["0 hours", "4 hours", "4 hours", "4 hours", "4 hours"]))
+        self.assertEqual(sum(o.startswith("ADMINISTERED") for o in out), 4)
+        self.assertIn("16 hours: [schedule: 4 a day, schedule: 60 mg/kg a day]", out)
+
+    def test_rolling_window(self):
+        out = run(give(["0 hours", "6 hours", "6 hours", "6 hours", "6 hours"]))
+        self.assertEqual(sum(o.startswith("ADMINISTERED") for o in out), 5)
+        self.assertEqual(out[-1], "ADMINISTERED 240 mg (signed off by N) at 24 hours")
+
+    def test_history_is_per_patient(self):
+        out = run(give(["0 hours"]) + 'print(a.propose(other).status)\n')
+        self.assertEqual(out[-1], "pending_signoff")
+
+    def test_cannot_administer_twice(self):
+        src = SCHED_AGENT + 'let p = a.propose(kid)\nsignoff(p, by: "N")\nadminister(p)\nadminister(p)\n'
+        with self.assertRaises(PulseError) as cm:
+            run(src)
+        self.assertIn("already administered", cm.exception.diag.message)
+
+    def test_history_only_in_constraints(self):
+        self.assertIn("SafetyCage", [k for k, _ in errors(SCHED_AGENT + "print(doses_given(kid, within: 4 hours))\n")])
+
+    def test_wait_needs_a_duration(self):
+        self.assertIn("UnitError", [k for k, _ in errors("wait(6 mg)\n")])
+
+    def test_float_tolerance_in_comparisons(self):
+        self.assertEqual(run("print(0.24 g <= 240 mg)\nprint(0.24 g < 240 mg)\n"), ["true", "false"])
+
+
+class LoadCsv(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "main.pulse")
+
+    def go(self, csv_text, body):
+        with open(os.path.join(self.dir, "kids.csv"), "w", encoding="utf-8") as fh:
+            fh.write(csv_text)
+        out = []
+        run_source(CHILD + 'let kids = load(Child, from: "kids.csv")\n' + body, out=out.append, path=self.path)
+        return out
+
+    def test_loads_and_converts_units(self):
+        out = self.go("name,age,weight\nAbena,4,16 kg\nEsi,2,12000 g\nKofi,6,20\n",
+                      'for k in kids {\n print(k.deidentify().weight)\n}\n')
+        self.assertEqual(out, ["16 kg", "12 kg", "20 kg"])
+
+    def test_limit_names_the_row(self):
+        with self.assertRaises(PulseError) as cm:
+            self.go("name,age,weight\nAbena,4,16\nAma,3,200 kg\n", "")
+        self.assertIn("kids.csv row 3", cm.exception.diag.message)
+
+    def test_unknown_column(self):
+        with self.assertRaises(PulseError) as cm:
+            self.go("name,age,weight,temp\nA,1,10,37\n", "")
+        self.assertEqual(cm.exception.diag.kind, "DataError")
+
+    def test_wrong_unit_kind(self):
+        with self.assertRaises(PulseError) as cm:
+            self.go("name,age,weight\nA,1,10 mL\n", "")
+        self.assertIn("weight", cm.exception.diag.message)
+
+    def test_loaded_records_are_phi(self):
+        src = CHILD + 'let kids = load(Child, from: "kids.csv")\nprint(kids[0].name)\n'
+        self.assertIn("PHILeak", [k for k, _ in errors(src)])
+
+
+TOOLS = CHILD + """
+action max_daily(weight: kg) -> mg {
+    return weight * 60 mg/kg
+}
+agent A {
+    action propose(c: Deidentified<Child>) -> mg {
+        let x = consult("dose for {c.weight}", expect: mg, tools: [max_daily])
+        return x.value because x.reason
+    }
+    constraint ok(dose: mg) {
+        require dose <= 1 g else "too much"
+    }
+}
+print(A().propose(Child(name: "A", age: 4, weight: 16 kg).deidentify()))
+"""
+
+
+def run_mock(src, answers):
+    import json
+    import tempfile
+    from pulse.interpreter import Interpreter
+    from pulse.model import ScriptedProvider
+    f = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+    json.dump(answers, f)
+    f.close()
+    prog, syms, _ = compile_source(src)
+    out = []
+    interp = Interpreter(syms, out.append, model=ScriptedProvider(f.name))
+    interp.run(prog)
+    return out, interp
+
+
+class Tools(unittest.TestCase):
+    def test_tool_runs_and_is_audited(self):
+        out, interp = run_mock(TOOLS, [{"tool": "max_daily", "input": {"weight": {"value": 16, "unit": "kg"}}},
+                                       {"value": 240, "unit": "mg", "reason": "r"}])
+        self.assertIn("240 mg", out[0])
+        tool = [e for e in interp.audit if e["event"] == "tool"][0]
+        self.assertEqual((tool["input"], tool["result"]), ("weight: 16 kg", "960 mg"))
+
+    def test_tool_converts_units(self):
+        _, interp = run_mock(TOOLS, [{"tool": "max_daily", "input": {"weight": {"value": 16000, "unit": "g"}}},
+                                     {"value": 240, "unit": "mg", "reason": "r"}])
+        self.assertEqual([e for e in interp.audit if e["event"] == "tool"][0]["result"], "960 mg")
+
+    def test_tool_cannot_take_patient_record(self):
+        src = TOOLS.replace("action max_daily(weight: kg) -> mg {\n    return weight * 60 mg/kg",
+                            "action max_daily(c: Child) -> mg {\n    return 1 mg")
+        self.assertIn("PHILeak", [k for k, _ in errors(src)])
+
+    def test_unknown_tool(self):
+        self.assertIn("NameError", [k for k, _ in errors(TOOLS.replace("tools: [max_daily]", "tools: [nope]"))])
+
+    def test_mock_cannot_call_unoffered_tool(self):
+        with self.assertRaises(PulseError) as cm:
+            run_mock(TOOLS, [{"tool": "other", "input": {}}, {"value": 1, "unit": "mg", "reason": "r"}])
+        self.assertEqual(cm.exception.diag.kind, "ModelError")
+
+    def test_anthropic_tool_loop(self):
+        from types import SimpleNamespace as NS
+        from pulse.model import AnthropicProvider, Expect, ToolSpec
+        seen = []
+        tool = ToolSpec("max_daily", "d", [("weight", Expect("quantity", {"kg": 1}))],
+                        lambda data: (seen.append(data) or ("960 mg", False)))
+        replies = [NS(stop_reason="tool_use", content=[NS(type="tool_use", id="t1", name="max_daily",
+                                                         input={"weight": {"value": 16, "unit": "kg"}})]),
+                   NS(stop_reason="end_turn", content=[NS(type="text", text='{"value": 240, "unit": "mg", "reason": "r"}')])]
+        sent = []
+        prov = AnthropicProvider()
+        prov._create = lambda messages, expect, tools: (sent.append(list(messages)), replies.pop(0))[1]
+        self.assertEqual(prov.ask("q", Expect("quantity", {"mg": 1}), [tool])["value"], 240)
+        self.assertEqual(seen, [{"weight": {"value": 16, "unit": "kg"}}])
+        self.assertEqual(sent[1][-1]["content"][0], {"type": "tool_result", "tool_use_id": "t1",
+                                                     "content": "960 mg", "is_error": False})
+        self.assertTrue(tool.api_tool()["strict"])
+
+
+FORM = CHILD + """
+agent A {
+    action propose(c: Deidentified<Child>) -> mg {
+        return c.weight * 15 mg/kg because "15 mg/kg"
+    }
+    constraint ok(dose: mg) {
+        require dose <= 1 g else "too much"
+    }
+}
+let kid = form(Child)
+let p = A().propose(kid.deidentify())
+if confirm(p, role: "Nurse") {
+    administer(p)
+} else {
+    print("not given: {p.status}")
+}
+"""
+
+
+def run_asked(src, answers):
+    from pulse.interpreter import Interpreter
+    prog, syms, _ = compile_source(src)
+    out = []
+    queue = list(answers)
+    Interpreter(syms, out.append, ask=lambda kind, spec: queue.pop(0)).run(prog)
+    return out
+
+
+class FormsAndApp(unittest.TestCase):
+    KID = {"name": "Abena", "age": "4", "weight": "16"}
+
+    def test_form_and_confirm(self):
+        out = run_asked(FORM, [self.KID, {"approve": True, "name": "Akua"}])
+        self.assertEqual(out, ["ADMINISTERED 240 mg (signed off by Akua (Nurse))"])
+
+    def test_reject(self):
+        out = run_asked(FORM, [self.KID, {"approve": False, "name": "Akua", "note": "no"}])
+        self.assertEqual(out, ["not given: rejected"])
+
+    def test_form_checks_limits(self):
+        with self.assertRaises(PulseError) as cm:
+            run_asked(FORM, [dict(self.KID, weight="200 kg")])
+        self.assertEqual(cm.exception.diag.kind, "PhysiologicalLimit")
+
+    def test_confirm_skips_blocked(self):
+        out = run_asked(FORM, [dict(self.KID, weight="80")])
+        self.assertEqual(out[0], "Not sent for confirmation: proposal is 'blocked'")
+
+    def test_confirm_not_in_agent(self):
+        src = CHILD + """
+agent A {
+    action propose(c: Deidentified<Child>) -> mg {
+        let k = form(Child)
+        return 1 mg because "x"
+    }
+    constraint ok(dose: mg) {
+        require dose <= 1 g else "too much"
+    }
+}
+"""
+        self.assertIn("SafetyCage", [k for k, _ in errors(src)])
+
+    def test_app_session_replays_answers(self):
+        from pulse.app import Session, render
+        from pulse.model import ScriptedProvider
+        import json
+        import tempfile
+        src = FORM.replace('return c.weight * 15 mg/kg because "15 mg/kg"',
+                           'let x = consult("dose for {c.weight}", expect: mg)\n        return x.value because x.reason')
+        f = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        json.dump([{"value": 240, "unit": "mg", "reason": "r"}], f)
+        f.close()
+        prog, syms, _ = compile_source(src)
+        s = Session(prog, syms, src, "t.pulse", {}, lambda: ScriptedProvider(f.name))
+        lines, need, err = s.run()
+        self.assertEqual(need.kind, "form")
+        self.assertIn("private", render("t", lines, need, err))
+        s.answers.append({"kind": "form", "data": self.KID})
+        lines, need, err = s.run()
+        self.assertEqual(need.kind, "confirm")
+        self.assertNotIn("Abena", render("t", lines, need, err))
+        s.answers.append({"kind": "confirm", "data": {"approve": True, "name": "<b>Akua</b>", "note": ""}})
+        lines, need, err = s.run()      # the one mock answer is reused from the cache
+        self.assertIsNone(need)
+        self.assertIsNone(err)
+        page = render("t", lines, need, err)
+        self.assertIn("&lt;b&gt;Akua&lt;/b&gt;", page)
+        self.assertNotIn("<b>Akua</b>", page)
+
+    def test_fever_ward_example(self):
+        from pulse.interpreter import Interpreter
+        from pulse.model import ScriptedProvider
+        path = os.path.join(EX, "fever", "ward.pulse")
+        prog, syms, _ = compile_source(read("fever", "ward.pulse"), path)
+        out = []
+        Interpreter(syms, out.append,
+                    model=ScriptedProvider(os.path.join(EX, "fever", "ward_answers.json"))).run(prog)
+        self.assertIn("age 4: not given: [schedule: the last dose was less than 4 hours ago]", out)
+        self.assertIn("ADMINISTERED 240 mg (signed off by Nurse Akua) at 6 hours", out)
+        self.assertIn("age 2: not given: [per_dose: more than 15 mg/kg for this child]", out)
+        joined = "\n".join(out)
+        for secret in ("Abena", "Kofi", "Esi"):
+            self.assertNotIn(secret, joined)
+
+    def test_fever_app_example_compiles(self):
+        path = os.path.join(EX, "fever", "fever_app.pulse")
+        compile_source(read("fever", "fever_app.pulse"), path)
+
+
 class Syntax(unittest.TestCase):
     def test_syntax_error_has_position(self):
         errs = errors("let x = (1 + \n")

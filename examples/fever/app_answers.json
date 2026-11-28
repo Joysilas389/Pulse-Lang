@@ -1,0 +1,4 @@
+[
+  {"tool": "formulary", "input": {"drug": "paracetamol"}},
+  {"value": 240, "unit": "mg", "reason": "Ward formulary: 15 mg/kg per dose; for 16 kg that is 240 mg."}
+]

@@ -17,9 +17,9 @@ from . import ast as A
 from .checker import AgentInfo, Checker, ClassInfo, MethodInfo, Symbols
 from .errors import PulseError
 from .types import NumT, T
-from .model import AnthropicProvider, Expect, ModelError, to_pulse_value
+from .model import AnthropicProvider, Expect, ModelError, ToolSpec, to_pulse_value
 from .types import BoolT, TextT
-from .units import Quantity, combine, dims_of
+from .units import Quantity, combine, dims_of, format_units
 
 
 @dataclass
@@ -27,6 +27,89 @@ class Instance:
     cls: ClassInfo
     fields: dict
     deid: bool = False
+    uid: int = 0          # same patient before and after deidentify(); used by dose history
+
+
+class NeedInput(Exception):
+    """Raised by an asker that has no answer yet (used by `pulse app`)."""
+
+    def __init__(self, kind: str, spec: dict):
+        super().__init__(kind)
+        self.kind, self.spec = kind, spec
+
+
+def field_specs(ci: ClassInfo) -> list[dict]:
+    """What a form needs to know about each field of a class."""
+    specs = []
+    for name, fi in ci.fields.items():
+        t = fi.type
+        if isinstance(t, NumT):
+            kind, unit = ("quantity", format_units(t.units)) if t.units else ("number", "")
+        elif isinstance(t, BoolT):
+            kind, unit = "bool", ""
+        else:
+            kind, unit = "text", ""
+        specs.append({"name": name, "kind": kind, "unit": unit, "confidential": fi.confidential,
+                      "optional": fi.decl.default is not None})
+    return specs
+
+
+def parse_field_text(text: str, fi) -> object:
+    """Turn typed or CSV text into a value of the field's type. Raises ValueError."""
+    text = text.strip()
+    t = fi.type
+    if isinstance(t, BoolT):
+        low = text.lower()
+        if low in ("true", "yes", "y", "1"):
+            return True
+        if low in ("false", "no", "n", "0"):
+            return False
+        raise ValueError(f"'{text}' is not yes/no")
+    if isinstance(t, NumT):
+        import re
+        m = re.fullmatch(r"([-+]?\d+(?:\.\d+)?)\s*(.*)", text)
+        if not m:
+            raise ValueError(f"'{text}' is not a number")
+        value, unit_text = float(m.group(1)), m.group(2).strip()
+        if not t.units:
+            if unit_text:
+                raise ValueError(f"'{text}' should be a plain number")
+            return Quantity(value)
+        if not unit_text:
+            return Quantity(value, dict(t.units), t.tag)
+        from .parser import Parser
+        from .lexer import tokenize
+        try:
+            units = Parser(tokenize(unit_text)).unit_expr()
+        except PulseError:
+            raise ValueError(f"unknown unit '{unit_text}'")
+        if dims_of(units) != dims_of(t.units):
+            raise ValueError(f"'{text}' is not in {format_units(t.units)} (or a unit like it)")
+        q = Quantity(value, units).convert(t.units)
+        q.tag = t.tag
+        return q
+    return text
+
+
+class TerminalAsker:
+    """Asks the person at the terminal for form() and confirm() answers."""
+    retry = True       # on a bad value, explain and ask again
+
+    def __call__(self, kind: str, spec: dict):
+        if kind == "form":
+            print(f"Enter a new {spec['class']}:")
+            answers = {}
+            for f in spec["fields"]:
+                label = f["name"] + (f" ({f['unit']})" if f["unit"] else "") + (" [yes/no]" if f["kind"] == "bool" else "")
+                if f["optional"]:
+                    label += " [Enter to skip]"
+                answers[f["name"]] = input(f"  {label}: ")
+            return answers
+        print(f"{spec['role']}, please review: {spec['proposal']}")
+        yes = input("  Approve? [yes/no]: ").strip().lower() in ("y", "yes")
+        name = input("  Your name: ").strip()
+        note = "" if yes else input("  Why not? ").strip()
+        return {"approve": yes, "name": name, "note": note}
 
 
 @dataclass
@@ -132,8 +215,13 @@ def fmt(v) -> str:
 
 
 class Interpreter:
-    def __init__(self, syms: Symbols, out=print, model=None):
+    def __init__(self, syms: Symbols, out=print, model=None, ask=None):
         self.syms = syms
+        self.ask = ask or TerminalAsker()   # answers form() and confirm()
+        self.clock = 0.0                    # seconds since the program started (moved by wait())
+        self.history: list[dict] = []       # administered doses: source, patient, value, time
+        self.next_uid = 1
+        self.current: tuple | None = None   # (source, dose units) while a constraint runs
         self.model = model          # provider for consult(); created on first use
         self.out = out
         self.resolver = Checker()
@@ -178,9 +266,76 @@ class Interpreter:
         if d.limit_lo is None or not isinstance(value, Quantity):
             return
         lo, hi = self.eval(d.limit_lo, env), self.eval(d.limit_hi, env)
-        if not (lo.si() <= value.si() <= hi.si()):
+        tol = 1e-12 * max(1.0, abs(lo.si()), abs(hi.si()), abs(value.si()))
+        if not (lo.si() - tol <= value.si() <= hi.si() + tol):
             self.fail(node, "PhysiologicalLimit",
                       f"{ci.name}.{fname} = {fmt(value)} is outside the allowed range {fmt(lo)} .. {fmt(hi)}")
+
+    def new_instance(self, ci: ClassInfo, fields: dict) -> Instance:
+        inst = Instance(ci, fields, uid=self.next_uid)
+        self.next_uid += 1
+        return inst
+
+    def build_from_text(self, node, ci: ClassInfo, texts: dict, where: str) -> Instance:
+        """Make an object from text values (a CSV row or a form), with every check a literal gets."""
+        fields = {}
+        for fname, fi in ci.fields.items():
+            raw = texts.get(fname)
+            if raw is None or str(raw).strip() == "":
+                if fi.decl.default is None:
+                    self.fail(node, "DataError", f"{where}: '{fname}' is missing")
+                v = self.eval(fi.decl.default, Env())
+            else:
+                try:
+                    v = parse_field_text(str(raw), fi)
+                except ValueError as err:
+                    self.fail(node, "DataError", f"{where}: {fname}: {err}")
+            v = self.coerce(v, fi.type)
+            try:
+                self.check_limit(node, ci, fname, v, Env())
+            except PulseError as err:
+                err.diag.message = f"{where}: {err.diag.message}"
+                raise
+            fields[fname] = v
+        return self.new_instance(ci, fields)
+
+    def load_csv(self, e: A.Call, ci: ClassInfo, path: str) -> list:
+        import csv
+        base = os.path.dirname(getattr(e, "file", None) or "")
+        full = path if os.path.isabs(path) else os.path.join(base, path)
+        try:
+            with open(full, encoding="utf-8-sig", newline="") as fh:
+                rows = list(csv.DictReader(fh))
+        except OSError as err:
+            self.fail(e, "DataError", f"cannot read {path}: {err.strerror}")
+        if rows:
+            header = set(rows[0].keys())
+            unknown = sorted(h for h in header if h is not None and h.strip() not in ci.fields)
+            if unknown:
+                self.fail(e, "DataError", f"{path}: column '{unknown[0]}' is not a field of {ci.name}",
+                          "fields: " + ", ".join(ci.fields))
+        out = []
+        for i, row in enumerate(rows, start=2):       # row 1 is the header
+            clean = {k.strip(): v for k, v in row.items() if k is not None}
+            out.append(self.build_from_text(e, ci, clean, f"{os.path.basename(path)} row {i}"))
+        self.record("load", {"class": ci.name, "file": os.path.basename(path), "rows": len(out), "line": e.line})
+        return out
+
+    @staticmethod
+    def patient_of(p) -> int | None:
+        for v in p.inputs.values():
+            if isinstance(v, Instance):
+                return v.uid
+        return None
+
+    def given(self, patient: Instance, within: Quantity) -> list:
+        source, _ = self.current
+        start = self.clock - within.si()
+        return [h for h in self.history
+                if h["source"] == source and h["patient"] == patient.uid and h["time"] > start]
+
+    def hours(self, seconds: float) -> str:
+        return fmt(Quantity(round(seconds / 3600, 4), {"hours": 1}))
 
     # ---- program -----------------------------------------------------
     def run(self, prog: A.Program) -> None:
@@ -311,11 +466,12 @@ class Interpreter:
             for cname, aname in binding.items():
                 frame.vars[cname] = inputs[aname]
             saved, self.violations = self.violations, []
+            saved_cur, self.current = self.current, (p.source, getattr(c.type, "units", None))
             try:
                 self.exec_block(c.decl.body, frame)
                 found = self.violations
             finally:
-                self.violations = saved
+                self.violations, self.current = saved, saved_cur
             p.violations.extend(f"{c.name}: {m}" for m in found)
         if p.violations:
             p.status = "blocked"
@@ -367,7 +523,7 @@ class Interpreter:
                     kept = {k: v for k, v in obj.fields.items() if not obj.cls.fields[k].confidential}
                     std = self.eval(e.kwargs["standard"], env) if "standard" in e.kwargs else "HIPAA_SAFE_HARBOR"
                     self.record("deidentify", {"object": obj.cls.name, "standard": std, "line": e.line})
-                    return Instance(obj.cls, kept, deid=True)
+                    return Instance(obj.cls, kept, deid=True, uid=obj.uid)
                 return self.invoke(obj.cls.methods[name], e, env, obj)[0]
             if isinstance(obj, AgentObj):
                 return self.call_agent(obj, obj.info.methods[name], e, env)
@@ -410,7 +566,7 @@ class Interpreter:
                     v = self.coerce(v, fi.type)
                     self.check_limit(e.kwargs.get(fname, e), ci, fname, v, env)
                     fields[fname] = v
-                return Instance(ci, fields)
+                return self.new_instance(ci, fields)
             if n in self.syms.agents:
                 return AgentObj(self.syms.agents[n])
             if n in self.syms.nominals:
@@ -421,6 +577,24 @@ class Interpreter:
         raise AssertionError(type(f))
 
     def builtin(self, n, e: A.Call, env):
+        if n in ("load", "form"):        # first argument is a class name, not a value
+            ci = self.syms.classes[e.args[0].name]
+            if n == "load":
+                return self.load_csv(e, ci, self.eval(e.kwargs["from"], env))
+            while True:
+                try:
+                    texts = self.ask("form", {"class": ci.name, "fields": field_specs(ci)})
+                except EOFError:
+                    self.fail(e, "DataError", f"form {ci.name}: no more input")
+                try:
+                    obj = self.build_from_text(e, ci, texts, f"form {ci.name}")
+                    break
+                except PulseError as err:
+                    if not getattr(self.ask, "retry", False) or err.diag.kind not in ("DataError", "PhysiologicalLimit"):
+                        raise
+                    self.out(f"  {err.diag.message}. Please try again.")
+            self.record("form", {"class": ci.name, "line": e.line})
+            return obj
         args = [self.eval(a, env) for a in e.args]
         kw = {k: self.eval(a, env) for k, a in e.kwargs.items()}
         if n == "print":
@@ -457,12 +631,62 @@ class Interpreter:
             return None
         if n == "administer":
             p = args[0]
+            if p.status == "administered":
+                self.fail(e, "SafetyCage", f"this proposal from {p.source} was already administered",
+                          "each dose needs its own proposal and sign-off")
             if not p.approved:
                 self.fail(e, "SafetyCage", f"proposal from {p.source} is '{p.status}'; "
                                            "it needs clinician signoff() before it can be administered")
-            self.record("administer", {"source": p.source, "value": fmt(p.value), "line": e.line})
-            self.out(f"ADMINISTERED {fmt(p.value)} (signed off by {p.signed_by})")
+            p.status = "administered"
+            self.history.append({"source": p.source, "patient": self.patient_of(p), "value": p.value,
+                                 "time": self.clock})
+            detail = {"source": p.source, "value": fmt(p.value), "line": e.line}
+            if self.clock:
+                detail["at"] = self.hours(self.clock)
+            self.record("administer", detail)
+            when = f" at {self.hours(self.clock)}" if self.clock else ""
+            self.out(f"ADMINISTERED {fmt(p.value)} (signed off by {p.signed_by}){when}")
             return None
+        if n == "now":
+            return Quantity(self.clock / 3600, {"hours": 1})
+        if n == "wait":
+            if args[0].si() < 0:
+                self.fail(e, "SafetyViolation", "wait() cannot go back in time")
+            if args[0].si() == 0:
+                return None
+            self.clock += args[0].si()
+            self.record("clock", {"waited": fmt(args[0]), "now": self.hours(self.clock), "line": e.line})
+            return None
+        if n == "doses_given":
+            return Quantity(float(len(self.given(args[0], kw["within"]))))
+        if n == "total_given":
+            units = self.current[1]
+            total = 0.0
+            for h in self.given(args[0], kw["within"]):
+                total += h["value"].convert(units).value
+            return Quantity(total, dict(units))
+        if n == "confirm":
+            p = args[0]
+            if p.status != "pending_signoff":
+                self.out(f"Not sent for confirmation: proposal is '{p.status}'")
+                return False
+            role = kw.get("role", "Clinician")
+            try:
+                ans = self.ask("confirm", {"role": role, "proposal": fmt(p), "value": fmt(p.value),
+                                           "trace": p.trace or ""})
+            except EOFError:
+                self.fail(e, "SafetyCage", "confirm(): no answer was given, so nothing is approved")
+            name = (ans.get("name") or "").strip()
+            if not name:
+                self.fail(e, "SafetyCage", "confirm() needs the name of the person deciding")
+            if ans.get("approve"):
+                p.status, p.signed_by = "approved", f"{name} ({role})"
+                self.record("signoff", {"source": p.source, "by": p.signed_by, "line": e.line})
+                return True
+            p.status = "rejected"
+            self.record("reject", {"source": p.source, "by": f"{name} ({role})",
+                                   "note": ans.get("note", ""), "line": e.line})
+            return False
         if n == "round":
             q: Quantity = args[0]
             digits = int(args[1].value) if len(args) > 1 else 0
@@ -567,19 +791,59 @@ class Interpreter:
             return self.consult(e, env)
         raise AssertionError(type(e))
 
+    @staticmethod
+    def expect_for(t) -> Expect:
+        if isinstance(t, NumT):
+            return Expect("quantity", dict(t.units)) if t.units else Expect("number")
+        if isinstance(t, TextT):
+            return Expect("text")
+        return Expect("bool")
+
+    def tool_spec(self, mi: MethodInfo, line: int) -> ToolSpec:
+        params = [(pname, self.expect_for(ptype)) for pname, ptype in mi.params]
+        sig = ", ".join(f"{pname}: {ptype}" for pname, ptype in mi.params)
+        desc = (f"Pulse action {mi.name}({sig}) -> {mi.ret}. A deterministic rule from the program; "
+                "quantities are given as a value and a unit.")
+
+        def run(data: dict):
+            frame = Env()
+            shown = {}
+            try:
+                for pname, ex in params:
+                    if pname not in data:
+                        raise ModelError(f"missing '{pname}'")
+                    raw = data[pname]
+                    if ex.kind in ("quantity", "number"):
+                        v, _ = to_pulse_value({"value": raw["value"] if isinstance(raw, dict) else raw,
+                                               "unit": raw.get("unit") if isinstance(raw, dict) else None,
+                                               "reason": "tool input"}, ex)
+                    else:
+                        v, _ = to_pulse_value({"value": raw, "reason": "tool input"}, ex)
+                    frame.vars[pname] = v
+                    shown[pname] = fmt(v)
+                try:
+                    self.exec_block(mi.decl.body, frame)
+                    result = None
+                except ReturnSignal as r:
+                    result = self.coerce(r.value, mi.ret)
+                text, is_error = fmt(result), False
+            except (ModelError, PulseError, TypeError, AttributeError) as err:
+                msg = err.diag.message if isinstance(err, PulseError) else str(err)
+                text, is_error = f"error: {msg}", True
+            self.record("tool", {"name": mi.name, "input": ", ".join(f"{k}: {v}" for k, v in shown.items()),
+                                 "result": text, "line": line})
+            return text, is_error
+
+        return ToolSpec(mi.name, desc, params, run)
+
     def consult(self, e: A.Consult, env) -> ModelAnswer:
         prompt = self.eval(e.prompt, env)
-        t = self.resolver.resolve(e.expect)
-        if isinstance(t, NumT):
-            expect = Expect("quantity", dict(t.units)) if t.units else Expect("number")
-        elif isinstance(t, TextT):
-            expect = Expect("text")
-        else:
-            expect = Expect("bool")
+        expect = self.expect_for(self.resolver.resolve(e.expect))
+        tools = [self.tool_spec(self.syms.functions[tn.name], e.line) for tn in e.tools]
         try:
             if self.model is None:
                 self.model = AnthropicProvider()
-            raw = self.model.ask(prompt, expect)
+            raw = self.model.ask(prompt, expect, tools) if tools else self.model.ask(prompt, expect)
             value, reason = to_pulse_value(raw, expect)
         except ModelError as err:
             self.fail(e, "ModelError", str(err))
@@ -611,8 +875,11 @@ class Interpreter:
                 if b2.value == 0:
                     self.fail(e, "ArithmeticError", "remainder by zero")
                 return Quantity(a.value % b2.value, dict(a.units), a.tag or b.tag)
-            return {"<": a.value < b2.value, "<=": a.value <= b2.value,
-                    ">": a.value > b2.value, ">=": a.value >= b2.value}[op]
+            # unit conversion can leave tiny float errors (0.24 g -> 240.00000000000003 mg),
+            # so values equal to ~12 significant digits count as equal.
+            same = abs(a.value - b2.value) <= 1e-12 * max(1.0, abs(a.value), abs(b2.value))
+            return {"<": a.value < b2.value and not same, "<=": a.value <= b2.value or same,
+                    ">": a.value > b2.value and not same, ">=": a.value >= b2.value or same}[op]
         if op == "*":
             units, factor = combine(a.units, b.units, 1)
             return Quantity(a.value * b.value * factor, units)

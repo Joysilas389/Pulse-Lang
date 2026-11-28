@@ -19,3 +19,7 @@ echo "================================================================"
 echo "\$ pulse run --mock examples/heart_failure/answers.json examples/heart_failure/hf_team.pulse"
 PYTHONPATH=. python3 -m pulse run --mock examples/heart_failure/answers.json examples/heart_failure/hf_team.pulse 2>&1
 echo "(exit code $?)"
+echo "================================================================"
+echo "\$ pulse run --mock examples/fever/ward_answers.json examples/fever/ward.pulse"
+PYTHONPATH=. python3 -m pulse run --mock examples/fever/ward_answers.json examples/fever/ward.pulse 2>&1
+echo "(exit code $?)"
