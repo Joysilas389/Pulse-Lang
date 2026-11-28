@@ -591,7 +591,7 @@ class Interpreter:
         self.user = user
         if getattr(self, "store_path", None):
             from .store import Store
-            self.store = Store(self.store_path)
+            self.store = Store(self.store_path, getattr(self, "store_key", None))
         try:
             self.record("api_call", {"function": name, "line": mi.decl.line})
             value, _ = self.invoke(mi, None, Env(), values=([], kwargs))
@@ -1361,11 +1361,17 @@ class Interpreter:
             from .store import Store, StoreError
             base = os.path.dirname(getattr(e, "file", None) or "")
             full = args[0] if os.path.isabs(args[0]) else os.path.join(base, args[0])
+            passphrase = None
+            if kw.get("encrypted"):
+                passphrase = os.environ.get("PULSE_DB_KEY")
+                if not passphrase:
+                    self.fail(e, "DataError", "encrypted records need a passphrase in PULSE_DB_KEY",
+                              "in Termux: export PULSE_DB_KEY='a long phrase only you know' (never put it in the code)")
             try:
-                self.store = Store(full)
+                self.store = Store(full, passphrase)
             except StoreError as err:
                 self.fail(e, "DataError", str(err))
-            self.store_path = full
+            self.store_path, self.store_key = full, passphrase
             start = self.started_at.timestamp()
             for d in self.store.doses():
                 self.history.append({"source": d["source"], "patient": None, "ref": d["patient"],
@@ -1395,6 +1401,13 @@ class Interpreter:
                     drug = h["source"].split(".")[-1].replace("propose_", "").replace("_", " ")
                     lines.append(f"{when}: {fmt(h['value'])} {drug}, signed off by {h.get('by') or 'unknown'}")
             return lines
+        if n == "versions_of":
+            self.need_store(e, "versions_of()")
+            rec = args[0]
+            if rec.ref is None:
+                self.fail(e, "DataError", "this record has no id yet: save() it first")
+            self.record("view", {"record": rec.ref, "line": e.line, "what": "versions"})
+            return [f"version {v}, {at}" + (f", by {by}" if by else "") for v, at, by, _ in self.store.history(rec.ref)]
         if n == "id_of":
             if args[0].ref is None:
                 self.fail(e, "DataError", "this record has no id yet: save() it first")

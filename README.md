@@ -1,4 +1,4 @@
-# Pulse (v1.5 prototype)
+# Pulse (v1.6 prototype)
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
 
@@ -99,6 +99,7 @@ safety stop, such as a physiological limit or an unsigned proposal, exits with c
 | Language topics, medical style (v1.3) | `const`, `enum Triage { ... }`, `switch` that must cover every triage level, `Date` with ages in days, months and years, `ICD10`/`LOINC`/`SNOMED` code types with check digits, and `test "..." { assert ...; }` blocks run by `pulse test` (`examples/topics/`, guide in `docs/TOPICS.md`) |
 | Hospital departments (v1.4) | `department Paediatrics { staff "Doctor"; agents SepsisAgent; }`; `refer`, `inbox`, `accept`, `complete`, `handover`, `responsible`: patients move between departments with role checks, saved and audited; agents ask other departments' agents (`examples/hospital/hospital.pulse`) |
 | Events and alerts (v1.5) | `on reading(Reading r, List<Reading> before) when r.spo2 < 92 percent { alert(...) }`, `emit reading(r)`; keyed alerts don't repeat until cleared (alarm fatigue), no names in alerts (`examples/monitor/picu_monitor.pulse`) |
+| EHR records (v1.6) | `import ehr;` gives Patient, Encounter, VitalSigns, Problem (ICD-10), Allergy (with drug families), MedicationOrder, LabResult (LOINC) and more; `records("clinic.db", encrypted: true)` encrypts every record with `PULSE_DB_KEY` and detects tampering; `versions_of(record)` (`examples/ehr/clinic_ehr.pulse`) |
 | App screen (v0.6) | `form(Child)` and `confirm(p, role: "Nurse")`, run in the terminal or as a phone web page with `pulse app file.pulse` (`examples/fever/fever_app.pulse`) |
 | Friendly errors | "did you mean" hints for names, fields, units and types; `pulse explain <ErrorKind>` |
 

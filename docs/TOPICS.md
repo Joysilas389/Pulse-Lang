@@ -195,7 +195,10 @@ List<Child> children = find(Child);
 ```
 
 **What Pulse adds:** every version is kept, every dose and the audit log are saved, and one
-run is one transaction, so half-finished work is never stored.
+run is one transaction, so half-finished work is never stored. `records("clinic.db",
+encrypted: true)` encrypts every record with the passphrase in `PULSE_DB_KEY`, and
+`import ehr;` gives ready-made Patient, Encounter, Problem, Allergy, LabResult and other
+record types.
 
 ## 17. Web and other languages
 
@@ -272,5 +275,4 @@ and a person signs off before anything is given. Specialist agents review each o
 | Topic | Plan |
 | :--- | :--- |
 | Concurrency (threads) | not planned: handlers run one at a time, which keeps clinical logic predictable |
-| Encrypted storage | v1.6 |
 | Compiling to a fast native program | later (Pulse runs on Python today) |

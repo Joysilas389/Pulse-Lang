@@ -1,6 +1,6 @@
 # The Pulse Language Specification
 
-**Version 1.5 (draft).** This document defines what a valid Pulse program is and what it
+**Version 1.6 (draft).** This document defines what a valid Pulse program is and what it
 means. When the implementation and this document disagree, that is a bug in one of them.
 
 Pulse runs a program in two phases:
@@ -501,8 +501,9 @@ item prices load as money.
   even if imported repeatedly or in a cycle.
 * An imported file may contain only declarations and imports. Top-level statements there
   are an `ImportError`.
-* `import a.b.c` (a library name) is accepted for forward compatibility. It loads nothing and
-  produces a warning.
+* `import ehr` loads Pulse's standard EHR record types (§9g). Other library names
+  (`import a.b.c`) are accepted for forward compatibility; they load nothing and produce a
+  warning.
 
 ## 9a. Java and PHP style
 
@@ -745,6 +746,32 @@ emit reading(r);
 * For live data, receive readings with an `api function` (§9c) that emits them: handlers,
   earlier values and active alerts persist between calls while `pulse serve` runs.
 * Handlers run one at a time, in order. Pulse has no threads.
+
+## 9g. EHR record types and encrypted records
+
+**`import ehr;`** brings in the standard record types: `Patient` (confidential `name`, `mrn`,
+`phone`, `address`; `born`, `sex`, `consent`), `Encounter`, `VitalSigns`, `BloodPressure`,
+`Growth`, `Problem` (an `ICD10` code), `Allergy`, `MedicationOrder`, `LabResult` (a `LOINC`
+test), `ClinicalNote` (confidential text); the enums `Sex`, `Severity` and
+`EncounterStatus`; and `is_allergic(allergies, drug)` (which knows drug families from a small
+table, so a penicillin allergy also flags amoxicillin), `drug_family(drug)` and
+`active_problems(problems)`. Records point to their patient by record id. The file is
+`pulse/lib/ehr.pulse`; reading it is the best documentation.
+
+**Encrypted records.** `records("clinic.db", encrypted: true)` encrypts the contents of every
+record and every saved version with a key made from the passphrase in the `PULSE_DB_KEY`
+environment variable (never in the code). A wrong or missing key is a `DataError`; opening an
+encrypted file without `encrypted: true`, or turning on encryption for a file that already
+has plain records, is refused. Any change to an encrypted record made outside Pulse is
+detected. Ids, class names, times, doses and the audit log stay readable (they hold no
+names). The cipher uses only Python's standard library (HMAC-SHA256 counter mode with
+encrypt-then-MAC, PBKDF2 key) and has not been independently audited: also use device
+encryption for real patient data.
+
+**History.** `versions_of(record)` lists every saved version with when and by whom (audited
+as a `view`).
+
+Imported files may now contain top-level `const` declarations.
 
 ## 10. Privacy: PHI taint
 

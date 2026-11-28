@@ -9,9 +9,12 @@ from .errors import CompileErrors, Diagnostic, PulseError
 from .interpreter import Interpreter
 from .parser import parse
 
-__version__ = "1.5.0"
+__version__ = "1.6.0"
 
 _DECLS = (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl)
+
+
+STD_MODULES = {"ehr"}       # import ehr;  -> pulse/lib/ehr.pulse
 
 
 def _tag_file(node, path: str) -> None:
@@ -33,10 +36,13 @@ def _resolve_imports(prog: A.Program, base_dir: str, main_path: str | None, sour
     """Replace `import "file.pulse"` with that file's declarations (recursively, once per file)."""
     items = []
     for item in prog.items:
-        if not isinstance(item, A.FileImport):
+        if isinstance(item, A.Import) and item.path in STD_MODULES:
+            target = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", item.path + ".pulse")
+        elif not isinstance(item, A.FileImport):
             items.append(item)
             continue
-        target = os.path.normpath(os.path.join(base_dir, item.path))
+        else:
+            target = os.path.normpath(os.path.join(base_dir, item.path))
         if not target.endswith(".pulse"):
             target += ".pulse"
         file = getattr(item, "file", main_path)
@@ -60,7 +66,7 @@ def _resolve_imports(prog: A.Program, base_dir: str, main_path: str | None, sour
             continue
         _tag_file(sub, shown)
         for s in sub.items:
-            if not isinstance(s, _DECLS):
+            if not isinstance(s, _DECLS) and not (isinstance(s, A.Let) and s.const):
                 diags.append(Diagnostic("ImportError",
                                         "imported files may only contain declarations "
                                         "(class, agent, action, type, import)",

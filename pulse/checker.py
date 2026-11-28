@@ -40,7 +40,7 @@ BUILTINS = {"consult", "panel", "resolve", "print", "text", "pseudonymize", "sig
             # departments (v1.4)
             "refer", "handover", "inbox", "accept", "decline", "complete", "responsible", "find_by_id",
             # alerts (v1.5)
-            "alert", "clear_alert", "alerts"}
+            "alert", "clear_alert", "alerts", "versions_of"}
 ALERT_FUNCS = {"alert", "clear_alert", "alerts"}
 ALERT_LEVELS = ("info", "warning", "urgent", "critical")
 DEPT_FUNCS = {"refer", "handover", "inbox", "accept", "decline", "complete", "responsible"}
@@ -2019,9 +2019,14 @@ class Checker:
             self.err(e, "SafetyCage", f"{name}() cannot be used inside an agent",
                      "agents propose; the main program saves records and talks to people")
         if name == "records":
-            if len(args) != 1 or kw or not isinstance(args[0][0], TextT):
-                self.err(e, "TypeError", 'records() needs a file name, e.g. records("ward.db")')
+            if len(args) != 1 or set(kw) - {"encrypted"} or not isinstance(args[0][0], TextT) or \
+                    ("encrypted" in kw and not isinstance(kw["encrypted"][0], (BoolT, AnyT))):
+                self.err(e, "TypeError", 'records() needs a file name, e.g. records("ward.db") or records("ward.db", encrypted: true)')
             return NONE, False
+        if name == "versions_of":
+            if len(args) != 1 or kw or not isinstance(args[0][0], (InstT, AnyT)):
+                self.err(e, "TypeError", "versions_of() takes a saved record")
+            return ListT(TEXT), False
         if name == "save":
             if len(args) != 1 or kw or not isinstance(args[0][0], (InstT, AnyT)):
                 self.err(e, "TypeError", "save() needs one object, e.g. save(child)")
