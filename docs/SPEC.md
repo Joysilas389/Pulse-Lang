@@ -1,6 +1,6 @@
 # The Pulse Language Specification
 
-**Version 1.4 (draft).** This document defines what a valid Pulse program is and what it
+**Version 1.5 (draft).** This document defines what a valid Pulse program is and what it
 means. When the implementation and this document disagree, that is a bug in one of them.
 
 Pulse runs a program in two phases:
@@ -719,6 +719,32 @@ each department can work through its inbox in its own program or app. Agents can
 or accept: they advise, staff act. Agents can ask other agents: an agent action may call
 another agent's action and read its proposal's `value`, `status` and `trace`; the result
 still has to pass the calling agent's own rules and sign-off.
+
+## 9f. Events and alerts
+
+```pulse
+on reading(Reading r) when r.spo2 < 92 percent {
+    alert("SpO2 {r.spo2}: start oxygen", level: "critical", key: "spo2");
+}
+on reading(Reading r, List<Reading> before) when before.length >= 2 { ... }   // trends
+emit reading(r);
+```
+
+* `on <event>(Type value[, List<Type> before]) [when <condition>] { ... }` declares a
+  handler at the top level. All handlers of one event take the same type. `before` holds
+  the earlier values of that event (oldest first, up to 100).
+* `emit <event>(value);` runs every handler whose `when` is true, in the order written,
+  then remembers the value. Emitting an event with no handler is a `NameError` (with a
+  "did you mean" hint). Agents cannot emit. Handlers that keep emitting each other are
+  stopped after 20 levels (`LoopLimit`).
+* `alert(message, level: "info" | "warning" | "urgent" | "critical", [key: "..."])` prints
+  `ALERT [level] message`, adds an `Alert` (fields `message`, `level`, `key`, `status`,
+  `at_hours`) to `alerts()`, and writes it to the audit log. **An alert with a key is not
+  raised again while it is active**; `clear_alert(key)` clears it so it can fire again.
+  Alert messages must not contain confidential data (`PHILeak`).
+* For live data, receive readings with an `api function` (§9c) that emits them: handlers,
+  earlier values and active alerts persist between calls while `pulse serve` runs.
+* Handlers run one at a time, in order. Pulse has no threads.
 
 ## 10. Privacy: PHI taint
 

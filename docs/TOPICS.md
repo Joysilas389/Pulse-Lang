@@ -222,7 +222,20 @@ confirm(proposal, role: "Nurse");
 consent (`consent: List<Text>`), and the hash-chained audit log. In other languages these
 are things you remember to do; in Pulse the program does not run without them.
 
-## 20. Working together: departments (special to Pulse)
+## 20. Events
+
+```pulse
+on reading(Reading r) when r.spo2 < 92 percent {
+    alert("SpO2 {r.spo2}: start oxygen", level: "critical", key: "spo2");
+}
+emit reading(r);
+```
+
+Like event listeners in Java or JavaScript. **What Pulse adds:** handlers get the earlier
+readings for trends, an alert with a key isn't repeated until cleared (less alarm fatigue),
+and alerts can't contain patient names.
+
+## 20b. Working together: departments (special to Pulse)
 
 ```pulse
 department Emergency   { staff "Nurse", "Doctor"; agents TriageAgent; }
@@ -258,6 +271,6 @@ and a person signs off before anything is given. Specialist agents review each o
 
 | Topic | Plan |
 | :--- | :--- |
-| Events and concurrency | v1.5: watch streams of vital signs and raise alerts |
+| Concurrency (threads) | not planned: handlers run one at a time, which keeps clinical logic predictable |
 | Encrypted storage | v1.6 |
 | Compiling to a fast native program | later (Pulse runs on Python today) |

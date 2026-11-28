@@ -59,3 +59,7 @@ echo "================================================================"
 echo "\$ pulse run examples/hospital/hospital.pulse"
 PYTHONPATH=. python3 -m pulse run examples/hospital/hospital.pulse 2>&1
 echo "(exit code $?)"
+echo "================================================================"
+echo "\$ pulse run examples/monitor/picu_monitor.pulse"
+PYTHONPATH=. python3 -m pulse run examples/monitor/picu_monitor.pulse 2>&1
+echo "(exit code $?)"

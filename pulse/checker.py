@@ -38,7 +38,11 @@ BUILTINS = {"consult", "panel", "resolve", "print", "text", "pseudonymize", "sig
             # dates and codes (v1.3)
             "date", "today", "age_years", "age_months", "age_days",
             # departments (v1.4)
-            "refer", "handover", "inbox", "accept", "decline", "complete", "responsible", "find_by_id"}
+            "refer", "handover", "inbox", "accept", "decline", "complete", "responsible", "find_by_id",
+            # alerts (v1.5)
+            "alert", "clear_alert", "alerts"}
+ALERT_FUNCS = {"alert", "clear_alert", "alerts"}
+ALERT_LEVELS = ("info", "warning", "urgent", "critical")
 DEPT_FUNCS = {"refer", "handover", "inbox", "accept", "decline", "complete", "responsible"}
 FILE_WRITERS = {"write_text", "append_text", "write_json"}
 STD_METHODS = {
@@ -113,6 +117,7 @@ class Symbols:
     functions: dict = field(default_factory=dict)  # top-level actions
     enums: dict = field(default_factory=dict)      # name -> EnumT
     departments: dict = field(default_factory=dict)  # name -> DepartmentDecl
+    handlers: dict = field(default_factory=dict)   # event -> [OnDecl]
     tests: list = field(default_factory=list)      # TestDecl
 
 
@@ -187,8 +192,11 @@ class Checker:
         for ag in self.syms.agents.values():
             self.check_agent(ag)
             self.check_reviews(ag)
+        for hs in self.syms.handlers.values():
+            for h in hs:
+                self.check_handler(h, hs[0])
         for item in prog.items:
-            if not isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl)) and not (isinstance(item, A.Let) and item.const):
+            if not isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl)) and not (isinstance(item, A.Let) and item.const):
                 self.stmt(item)
         for t in self.syms.tests:
             saved = self.scopes
@@ -206,6 +214,8 @@ class Checker:
                     self.warn(item, "Import", f"module '{item.path}' is not available in this prototype; ignored")
             elif isinstance(item, A.TestDecl):
                 self.syms.tests.append(item)
+            elif isinstance(item, A.OnDecl):
+                self.syms.handlers.setdefault(item.event, []).append(item)
             elif isinstance(item, A.DepartmentDecl):
                 if item.name in self.syms.departments or item.name in decls:
                     self.err(item, "NameError", f"'{item.name}' is already defined")
@@ -469,6 +479,46 @@ class Checker:
         for n in asks:
             self.err(n, "TypeError", f"api function '{mi.name}' cannot ask a person with {n.func.name}()",
                      "an API call has no screen; take the answer as a parameter instead")
+
+    def event_type(self, event: str):
+        hs = self.syms.handlers.get(event)
+        return self.resolve(hs[0].params[0].type) if hs else None
+
+    def check_handler(self, h, first) -> None:
+        saved_scopes, saved_ctx = self.scopes, self.ctx
+        self.scopes = [{}]
+        self.ctx = Ctx(ret=NONE, fn_name=f"on {h.event}")
+        vt = self.resolve(h.params[0].type)
+        if h is not first and not self.assignable(self.resolve(first.params[0].type), vt):
+            self.err(h.params[0].type, "TypeError",
+                     f"every 'on {h.event}' handler must take the same type as the first ({first.params[0].type})")
+        self.declare(h.params[0], h.params[0].name, vt, self.phi_type(vt))
+        if len(h.params) == 2:
+            bt = self.resolve(h.params[1].type)
+            if not (isinstance(bt, ListT) and self.assignable(bt.elem, vt) and self.assignable(vt, bt.elem)):
+                self.err(h.params[1].type, "TypeError", f"the second parameter holds the earlier values: List<{vt}>")
+            self.declare(h.params[1], h.params[1].name, bt, self.phi_type(bt))
+        if h.cond is not None:
+            ct, ctaint = self.expr(h.cond)
+            if not isinstance(ct, (BoolT, AnyT)):
+                self.err(h.cond, "TypeError", f"'when' needs a Bool, got {ct}")
+            self.ctx.pc_taint = ctaint
+        self.block(h.body)
+        self.scopes, self.ctx = saved_scopes, saved_ctx
+
+    def s_Emit(self, s) -> None:
+        t, _ = self.expr(s.expr)
+        if self.ctx.in_agent or self.ctx.in_constraint:
+            self.err(s, "SafetyCage", "agents cannot emit events", "agents propose; the program reacts")
+        et = self.event_type(s.event)
+        if et is None:
+            self.err(s, "NameError", f"no 'on {s.event}(...)' handler for this event",
+                     did_you_mean(s.event, self.syms.handlers))
+        elif not self.assignable(et, t):
+            self.mismatch(s.expr, et, t, f"emit {s.event}")
+
+    def s_OnDecl(self, s) -> None:
+        self.err(s, "SyntaxError", "event handlers are declared at the top level")
 
     def check_agent(self, ag: AgentInfo) -> None:
         for mi in ag.methods.values():
@@ -1940,6 +1990,30 @@ class Checker:
             return self.stdlib_call(e, name, args, kw, taint)
         if name in DEPT_FUNCS or name == "find_by_id":
             return self.dept_call(e, name, args, kw, taint)
+        if name in ALERT_FUNCS:
+            if self.ctx.in_agent or self.ctx.in_constraint:
+                self.err(e, "SafetyCage", f"{name}() cannot be used inside an agent", "agents propose; the program raises alerts")
+            if name == "alerts":
+                if args or kw:
+                    self.err(e, "TypeError", "alerts() takes no arguments")
+                return ListT(InstT("Alert")), False
+            if name == "clear_alert":
+                if len(args) != 1 or kw or not isinstance(args[0][0], (TextT, AnyT)):
+                    self.err(e, "TypeError", 'clear_alert() takes the alert key, e.g. clear_alert("spo2")')
+                return NONE, False
+            if len(args) != 1 or not isinstance(args[0][0], (TextT, AnyT)) or set(kw) - {"level", "key"} or "level" not in kw:
+                self.err(e, "TypeError", 'alert() takes a message and level:, e.g. alert("SpO2 88%", level: "critical", key: "spo2")')
+                return NONE, False
+            if args[0][1] or any(t for _, t in kw.values()):
+                self.err(e, "PHILeak", "an alert contains confidential data",
+                         "alerts go to screens and pagers: say what is wrong, not who it is")
+            elif self.ctx.pc_taint:
+                self.err(e, "PHILeak", "alert() inside a branch that depends on confidential data")
+            lv = e.kwargs["level"]
+            if isinstance(lv, A.Str) and lv.value not in ALERT_LEVELS:
+                self.err(lv, "TypeError", f"alert level must be one of {', '.join(ALERT_LEVELS)}",
+                         did_you_mean(lv.value, ALERT_LEVELS))
+            return NONE, False
         top_only = {"records", "save", "choose", "pick"}
         if name in top_only and (self.ctx.in_agent or self.ctx.in_constraint):
             self.err(e, "SafetyCage", f"{name}() cannot be used inside an agent",

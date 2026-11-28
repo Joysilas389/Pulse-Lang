@@ -1173,6 +1173,13 @@ agent R {
         self.assertIn("PHILeak", [k for k, _ in errors(src)])
 
 
+def run_example_file(folder, name):
+    out = []
+    path = os.path.join(EX, folder, name)
+    run_source(read(folder, name), out=out.append, path=path)
+    return out
+
+
 def run_example(folder, name, answers):
     from pulse.interpreter import Interpreter
     from pulse.model import ScriptedProvider
@@ -1817,6 +1824,53 @@ records("{db}");
             out = run(head + 'echo inbox(Paediatrics)[0].status; echo inbox(Paediatrics)[0].handled_by;\n'
                              'var p = find_by_id(P, inbox(Paediatrics)[0].patient); echo p.weight;\n')
             self.assertEqual(out, ["accepted", "Dr. Asante (Doctor)", "16 kg"])
+
+
+EVENTS_BAD = r"""class P { confidential String name; percent spo2; }
+on low(P p) when p.spo2 < 90 percent { alert("low SpO2 for " + p.name, level: "critical"); }
+on low(Number n) { echo n; }
+on high(P p, List<Text> before) { echo "x"; }
+var p = new P(name: "x", spo2: 88 percent);
+emit lwo(p);
+emit low(5 mg);
+alert("x", level: "severe");
+agent G {
+    function f(Number q): Text { emit low(p); return "x" because "y"; }
+    constraint k(Text t) { require t != "" else "e"; }
+}
+"""
+
+
+class EventsAndAlerts(unittest.TestCase):
+    def test_monitor_example(self):
+        out = run_example_file("monitor", "picu_monitor.pulse")
+        self.assertEqual(out[:3], ["ALERT [warning] temperature rising over 3 readings, now 38.9 degC",
+                                   "ALERT [critical] SpO2 91 percent at 45 min: start oxygen",
+                                   "ALERT [urgent] heart rate 151 bpm: review for sepsis"])
+        self.assertIn("  critical: SpO2 91 percent at 45 min: start oxygen (cleared)", out)
+
+    def test_errors(self):
+        kinds = [k for k, _ in errors(EVENTS_BAD)]
+        self.assertEqual(sorted(kinds), sorted(["PHILeak", "TypeError", "TypeError", "NameError", "TypeError",
+                                                "TypeError", "SafetyCage", "NameError"]))
+
+    def test_runaway_events_stop(self):
+        with self.assertRaises(PulseError) as cm:
+            run("on ping(Number n) { emit ping(n + 1); }\nemit ping(1);")
+        self.assertEqual(cm.exception.diag.kind, "LoopLimit")
+
+    def test_keyed_alerts_do_not_repeat(self):
+        src = """
+on v(Number x) when x > 5 { alert("high {x}", level: "warning", key: "hi"); }
+on v(Number x) when x <= 5 { clear_alert("hi"); }
+foreach ([6, 7, 3, 8] as $x) { emit v(x); }
+echo alerts().length;
+"""
+        self.assertEqual(run(src), ["ALERT [warning] high 6", "ALERT [warning] high 8", "2"])
+
+    def test_earlier_values(self):
+        src = "on v(Number x, List<Number> before) { echo before.length; }\nemit v(1); emit v(2); emit v(3);"
+        self.assertEqual(run(src), ["0", "1", "2"])
 
 
 class Syntax(unittest.TestCase):

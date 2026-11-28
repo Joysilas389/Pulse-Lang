@@ -279,6 +279,8 @@ class Interpreter:
         self.store = None                   # saved records, after records("file.db")
         self.consts: dict = {}              # top-level 'const' values
         self.referrals: list = []           # referrals and handovers when no records() file is open
+        self.events: dict = {}              # event -> earlier values (newest last)
+        self.alert_list: list = []          # Alert instances, in order raised
         self._consults: dict = {}
         self.ask = ask or TerminalAsker()   # answers form() and confirm()
         self.clock = 0.0                    # seconds since the program started (moved by wait())
@@ -632,7 +634,7 @@ class Interpreter:
             for item in prog.items:
                 if isinstance(item, A.Let) and item.const:
                     continue
-                if isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl)):
+                if isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl)):
                     continue
                 self.exec(item, env)
         except BaseException:
@@ -732,6 +734,8 @@ class Interpreter:
                     pass
                 if s.update is not None:
                     self.exec(s.update, scope)
+        elif isinstance(s, A.Emit):
+            self.emit(s, self.eval(s.expr, env))
         elif isinstance(s, A.Switch):
             v = self.eval(s.subject, env)
             for labels, body in s.cases:
@@ -1031,6 +1035,63 @@ class Interpreter:
                 return None
         raise AssertionError(name)
 
+    # ---- events and alerts ------------------------------------------------------
+    MAX_EVENT_HISTORY = 100
+    MAX_EVENT_DEPTH = 20
+
+    def emit(self, node, value) -> None:
+        handlers = self.syms.handlers.get(node.event, [])
+        before = self.events.setdefault(node.event, [])
+        depth = getattr(self, "_emit_depth", 0)
+        if depth >= self.MAX_EVENT_DEPTH:
+            self.fail(node, "LoopLimit", f"events emitted inside handlers went {depth} deep",
+                      "a handler that emits its own event loops forever")
+        self._emit_depth = depth + 1
+        ran = 0
+        try:
+            for h in handlers:
+                frame = Env()
+                frame.vars[h.params[0].name] = value
+                if len(h.params) == 2:
+                    frame.vars[h.params[1].name] = list(before)
+                if h.cond is not None and not self.eval(h.cond, frame):
+                    continue
+                ran += 1
+                try:
+                    self.exec_block(h.body, frame)
+                except ReturnSignal:
+                    pass
+        finally:
+            self._emit_depth = depth
+        before.append(value)
+        del before[:-self.MAX_EVENT_HISTORY]
+        self.record("event", {"event": node.event, "handlers_run": ran, "line": node.line})
+
+    def alerts(self, n, e: A.Call, env):
+        args = [self.eval(a, env) for a in e.args]
+        kw = {k: self.eval(a, env) for k, a in e.kwargs.items()}
+        if n == "alerts":
+            return list(self.alert_list)
+        if n == "clear_alert":
+            for a in self.alert_list:
+                if a.fields["key"] == args[0] and a.fields["status"] == "active":
+                    a.fields["status"] = "cleared"
+                    self.record("alert_cleared", {"key": args[0], "line": e.line})
+            return None
+        from .checker import ALERT_LEVELS
+        level, key = kw["level"], kw.get("key", "")
+        if level not in ALERT_LEVELS:
+            self.fail(e, "DataError", f"alert level must be one of {', '.join(ALERT_LEVELS)}")
+        if key and any(a.fields["key"] == key and a.fields["status"] == "active" for a in self.alert_list):
+            return None                     # already raised and not cleared: no repeat (alarm fatigue)
+        ci = self.syms.classes["Alert"]
+        hours = round(self.clock / 3600, 4)
+        self.alert_list.append(self.new_instance(ci, {
+            "message": args[0], "level": level, "key": key, "status": "active", "at_hours": Quantity(hours)}))
+        self.out(f"ALERT [{level}] {args[0]}")
+        self.record("alert", {"level": level, "key": key, "message": args[0], "line": e.line})
+        return None
+
     # ---- departments: referrals and handovers ----------------------------------
     def all_referrals(self) -> list:
         if self.store is None:
@@ -1238,6 +1299,9 @@ class Interpreter:
             return self.stdlib(n, e, env)
         if n in DEPT_FUNCS or n == "find_by_id":
             return self.departments(n, e, env)
+        from .checker import ALERT_FUNCS
+        if n in ALERT_FUNCS:
+            return self.alerts(n, e, env)
         if n == "extract":
             from . import nlp
             ci = self.syms.classes[e.kwargs["as"].name]
