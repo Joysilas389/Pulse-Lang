@@ -53,7 +53,9 @@ class Libraries(unittest.TestCase):
     def test_install_import_remove(self):
         P.init_project(self.dir)
         P.install(self.dir, "fluids", out=quiet)
-        self.assertEqual(P.read_manifest(self.dir)["dependencies"], {"fluids": "1.0.0"})
+        with open(os.path.join(REGISTRY, "index.json"), encoding="utf-8") as fh:
+            latest = json.load(fh)["packages"]["fluids"]["latest"]
+        self.assertEqual(P.read_manifest(self.dir)["dependencies"], {"fluids": latest})
         from pulse import run_source
         out = []
         run_source("import fluids;\necho maintenance_rate(14 kg);\necho deficit(10 kg, 5 percent);",

@@ -21,15 +21,24 @@ echo maintenance_rate(14 kg);      // 48 mL/h
 
 | Library | What it gives you |
 | :--- | :--- |
-| `fluids` | Holliday-Segar maintenance fluids (`maintenance_rate`, `maintenance_rate_capped`, `maintenance_daily`) and `deficit(weight, dehydration)` |
+| `fluids` | Holliday-Segar maintenance fluids (`maintenance_rate`, `maintenance_rate_capped`, `maintenance_daily`), `deficit(weight, dehydration)`; from 1.1.0 WHO dehydration assessment and plans A/B/C, ORS, boluses, Parkland burns fluids, urine output and fluid balance |
 | `gcs` | Glasgow Coma Scale: `gcs_total(eye, verbal, motor)`, `gcs_severity(total)`, `airway_at_risk(total)` |
 | `bmi` | Adult body mass index: `bmi(weight, height)`, `bmi_category(value)` (WHO bands; not for children) |
 | `renal` | eGFR (CKD-EPI 2021, bedside Schwartz), Cockcroft-Gault, KDIGO CKD, albuminuria and AKI stages, renal dose bands |
 | `vitals` | NEWS2 and its response, qSOFA, SIRS, shock index, MAP, APLS normal ranges for children, IMCI fast breathing |
-| `scores` | GCS, APGAR, CURB-65, CHA2DS2-VASc, HAS-BLED, Wells PE, McIsaac, Child-Pugh, MELD |
+| `scores` | GCS (from `gcs`, which it imports), APGAR, CURB-65, CHA2DS2-VASc, HAS-BLED, Wells PE, McIsaac, Child-Pugh, MELD |
 | `dosing` | body surface area, ideal and adjusted body weight, dose by weight or surface with ceilings, renal adjustment, volumes, infusion and drip rates, dilutions |
 | `labs` | reference ranges with L/H/LL/HH flags, WHO anaemia grades, conventional/SI unit conversion, HbA1c, anion gap, corrected calcium and sodium, osmolality, LDL |
+| `growth` | WHO z-scores from WHO LMS tables, percentiles, wasting/stunting/underweight, MUAC, SAM and MAM, where to treat SAM, expected weight, mid-parental height |
+| `maternal` | EDD and gestational age, term categories, WHO ANC schedule, fundal height, hypertension in pregnancy, magnesium sulfate checks, Bishop score, partograph, PPH, obstetric shock index (uses `vitals`) |
+| `meds` | frequencies and dose times, active orders, tablets and liquid to dispense, high-alert medicines, a starter set of serious interactions, reconciliation (uses ehr's `MedicationOrder`) |
+| `oncology` | ECOG and Karnofsky, TNM parsing, carboplatin (Calvert), capped BSA, dose reduction and banding, anthracycline limits, cycle dates, RECIST 1.1, febrile neutropenia (uses `renal`, `dosing`, `labs`) |
 | `terminology` | ICD-11 and ICD-10 chapters, ICD-11 stems and extension codes, an ICD-10 to ICD-11 starter map, LOINC and SNOMED CT check digits and common codes |
+
+**No overlaps.** Each formula lives in one library. A library that needs another's formula
+lists it in `"dependencies"` and imports it, and importing a library gives you everything it
+imports too (`import scores;` also gives `gcs_total`). No two libraries declare the same
+name, so a program can import any combination.
 
 A library can depend on another (`"dependencies"` in its `pulse-lib.json`); `pulse install`
 installs the dependencies first.

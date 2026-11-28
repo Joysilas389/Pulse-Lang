@@ -171,8 +171,8 @@ also see doses given in earlier runs, and `given_doses(child)` lists them.
 `import ehr;` gives you the standard record types of an electronic health record, so you
 don't have to design them yourself: `Patient`, `Encounter`, `VitalSigns`,
 `BloodPressure`, `Growth`, `Problem` (with an ICD-10 code), `Allergy`,
-`MedicationOrder`, `LabResult` (with a LOINC code) and `ClinicalNote`, plus helpers such
-as `is_allergic`:
+`MedicationOrder`, `LabResult` (with a LOINC code), `ClinicalNote`, `Immunization` and
+`Procedure` (with a SNOMED code), plus helpers such as `is_allergic`:
 
 ```pulse
 import ehr;
@@ -191,6 +191,25 @@ penicillin
 
 `is_allergic` knows drug families, so a penicillin allergy also flags amoxicillin. Read
 `pulse/lib/ehr.pulse` to see every type.
+
+`vaccines_due` lists the vaccine doses a child should have had by a date, from the WHO
+infant schedule, leaving out the ones already given:
+
+```pulse
+import ehr;
+
+var given = [Immunization(patient: "r1", vaccine: "BCG", given: date("2026-01-01")),
+             Immunization(patient: "r1", vaccine: "OPV", given: date("2026-01-01")),
+             Immunization(patient: "r1", vaccine: "HepB", given: date("2026-01-01"))];
+echo vaccines_due(date("2026-01-01"), date("2026-02-20"), given);
+```
+
+```output
+[Penta 1, OPV 2, PCV 1, Rota 1]
+```
+
+Countries add and move vaccines, so check your national schedule. The `meds` library
+builds on `MedicationOrder` for dose times and quantities to dispense.
 
 ## Encrypted records
 

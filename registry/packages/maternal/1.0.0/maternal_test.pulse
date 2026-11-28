@@ -1,0 +1,55 @@
+import "maternal.pulse";
+
+test "dates" {
+    assert edd_from_lmp(date("2026-01-01")) == date("2026-10-08");
+    assert gestational_age_days(date("2026-01-01"), date("2026-08-18")) == 229;
+    assert ga_text(229) == "32+5";
+    assert gestational_age_from_crl(45 mm) == 78;
+    assert trimester(13) == 1;
+    assert trimester(30) == 3;
+    assert term_category(35) == "moderate to late preterm";
+    assert term_category(40) == "full term";
+    assert next_anc_contact(27) == 30;
+    assert next_anc_contact(41) == 0;
+    assert fundal_height_fits(31 cm, 32);
+    assert !fundal_height_fits(27 cm, 32);
+}
+
+test "blood pressure and magnesium" {
+    assert hypertension_in_pregnancy(120 mmHg, 80 mmHg, 30, false, false) == "normal";
+    assert hypertension_in_pregnancy(145 mmHg, 95 mmHg, 30, false, false) == "gestational hypertension";
+    assert hypertension_in_pregnancy(145 mmHg, 95 mmHg, 30, true, false) == "pre-eclampsia";
+    assert hypertension_in_pregnancy(165 mmHg, 95 mmHg, 30, true, false) == "severe hypertension: pre-eclampsia";
+    assert hypertension_in_pregnancy(150 mmHg, 92 mmHg, 12, false, false) == "chronic hypertension";
+    assert mgso4_check(18 breaths/min, true, 150 mL) == "";
+    assert mgso4_check(12 breaths/min, true, 150 mL).starts_with("breathing below 16/min");
+    assert mgso4_check(18 breaths/min, true, 80 mL).starts_with("urine below");
+}
+
+test "labour" {
+    assert bishop_score(4 cm, 70 percent, 0, 2, 2) == 10;
+    assert bishop_score(0 cm, 20 percent, -3, 0, 0) == 0;
+    assert cervix_favourable(10);
+    assert partograph_zone(4 cm, 3, 7 cm) == "normal";
+    assert partograph_zone(4 cm, 3, 6 cm) == "alert";
+    assert partograph_zone(4 cm, 7, 6 cm) == "action";
+    assert fetal_heart_rate_flag(100 bpm) == "low";
+}
+
+test "after birth" {
+    assert pph(600 mL, false) == "PPH";
+    assert pph(600 mL, true) == "none";
+    assert pph(1200 mL, true) == "severe PPH";
+    assert obstetric_shock(110 bpm, 100 mmHg) == "warning";
+    assert obstetric_shock(140 mmHg / 1 mmHg * 1 bpm, 90 mmHg) == "urgent";
+    assert birth_weight_category(2100 g) == "low birth weight";
+    assert birth_weight_category(4200 g) == "macrosomia";
+}
+
+test "an antenatal visit" {
+    AncVisit v = anc_visit(32, 150 mmHg, 95 mmHg, true, 27 cm, 140 bpm);
+    assert !v.ok();
+    assert v.alerts.length == 2;
+    assert v.report().starts_with("32 weeks: pre-eclampsia; fundal height 27 cm");
+    assert anc_visit(28, 110 mmHg, 70 mmHg, false, 28 cm, 140 bpm).ok();
+}

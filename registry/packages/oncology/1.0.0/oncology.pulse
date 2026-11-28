@@ -1,0 +1,137 @@
+/// Oncology: performance status (ECOG, Karnofsky), TNM parsing, carboplatin by the Calvert
+/// formula, capped body surface area, dose reductions and banding, cumulative anthracycline
+/// dose, cycle dates, RECIST 1.1 response and febrile neutropenia.
+/// Reuses renal (creatinine clearance), dosing (body surface area) and labs (ANC), which it
+/// imports. Adverse-event grading (CTCAE) is in the safety library.
+/// Chemotherapy must be prescribed and checked under local protocols; these are aids only.
+
+import renal;
+import dosing;
+import labs;
+
+/// A parsed TNM classification.
+class TNM {
+    t: Text;
+    n: Text;
+    m: Text;
+    prefix: Text;
+
+    action metastatic() -> bool { return self.m.starts_with("1"); }
+    action node_positive() -> bool { return !self.n.starts_with("0") && self.n != "X"; }
+    action text() -> Text { return "{self.prefix}T{self.t} N{self.n} M{self.m}"; }
+}
+
+// ---- performance status -----------------------------------------------------------
+
+/// What an ECOG performance status (0-5) means.
+function Text ecog_meaning(int ecog) {
+    switch (ecog) {
+        case 0 -> return "fully active";
+        case 1 -> return "restricted in strenuous activity, able to do light work";
+        case 2 -> return "up and about more than half the day, able to self-care, unable to work";
+        case 3 -> return "capable of limited self-care, in bed or chair more than half the day";
+        case 4 -> return "completely disabled, confined to bed or chair";
+        case 5 -> return "dead";
+        default -> throw "ECOG is 0 to 5";
+    }
+}
+
+/// The ECOG status that matches a Karnofsky score (0-100).
+function int karnofsky_to_ecog(int karnofsky) {
+    if (karnofsky < 0 || karnofsky > 100) { throw "Karnofsky is 0 to 100"; }
+    if (karnofsky >= 90) { return 0; }
+    if (karnofsky >= 70) { return 1; }
+    if (karnofsky >= 50) { return 2; }
+    if (karnofsky >= 30) { return 3; }
+    if (karnofsky > 0) { return 4; }
+    return 5;
+}
+
+/// Most cytotoxic regimens expect ECOG 0-2.
+function bool fit_for_chemotherapy(int ecog) { return ecog <= 2; }
+
+// ---- TNM ------------------------------------------------------------------------------
+
+/// Parse a TNM text such as "pT2N1M0", "T1c N0 M0" or "ycT3 N2a M1b".
+/// The prefix keeps letters such as c, p, y, r. Stage grouping depends on the cancer site.
+function TNM parse_tnm(Text text) {
+    Text s = text.replace_all("\\s+", "");
+    List<Text> found = s.find_all("^([cpyra]*)T([0-4X][a-d]?|is)N([0-3X][a-c]?)M([01X][a-d]?)$");
+    if (found.is_empty()) { throw "not a TNM classification: " + text; }
+    int t_at = s.index_of("T");
+    int n_at = s.index_of("N");
+    int m_at = s.index_of("M");
+    return TNM(prefix: s.substring(0, t_at), t: s.substring(t_at + 1, n_at), n: s.substring(n_at + 1, m_at),
+               m: s.substring(m_at + 1, s.length));
+}
+
+// ---- dosing -------------------------------------------------------------------------
+
+/// Carboplatin dose (Calvert): target AUC x (GFR + 25), in mg. The GFR (creatinine clearance from
+/// renal's Cockcroft-Gault) is capped at 125 mL/min, as most protocols require.
+function mg carboplatin_dose(Number auc, int age, kg weight, mg/dL creatinine, bool female) {
+    if (auc <= 0 || auc > 10) { throw "AUC is usually 2 to 7"; }
+    mL/min gfr = min(creatinine_clearance(age, weight, creatinine, female), 125 mL/min);
+    return auc * (gfr / (1 mL/min) + 25) * 1 mg;
+}
+
+/// Body surface area (dosing's Mosteller), capped (often at 2.0 m^2) as many protocols require.
+function m^2 capped_bsa(cm height, kg weight, m^2 cap) {
+    return min(bsa_mosteller(height, weight), cap);
+}
+
+/// A dose reduced by a percentage (for example 20 percent after grade 3 toxicity).
+function mg reduced_dose(mg dose, percent reduction) {
+    if (reduction < 0 percent || reduction > 100 percent) { throw "reduction is 0 to 100 percent"; }
+    return dose * (1 - reduction / (100 percent));
+}
+
+/// Dose banding: the nearest band (within 5 percent is the usual rule), or the exact dose if none is close.
+function mg band_dose(mg dose, List<mg> bands) {
+    mg best = dose;
+    Number closest = 0.05;
+    for (mg b : bands) {
+        Number diff = abs(b - dose) / dose;
+        if (diff <= closest) {
+            closest = diff;
+            best = b;
+        }
+    }
+    return best;
+}
+
+/// Cumulative anthracycline dose in mg/m^2 against its lifetime limit:
+/// "ok", "near limit" (80 percent or more) or "over limit".
+function Text anthracycline_check(mg/m^2 cumulative, mg/m^2 lifetime_limit) {
+    if (cumulative >= lifetime_limit) { return "over limit"; }
+    if (cumulative >= lifetime_limit * 0.8) { return "near limit"; }
+    return "ok";
+}
+
+/// The start dates of each cycle: start, start + interval, ...
+function List<Date> cycle_dates(Date start, days interval, int cycles) {
+    List<Date> out = [];
+    for (int i = 0; i < cycles; i++) {
+        out.append(start + i * interval);
+    }
+    return out;
+}
+
+// ---- response and complications ------------------------------------------------------
+
+/// RECIST 1.1 target-lesion response from the sum of longest diameters (mm):
+/// "CR" when all are gone, "PD" for a rise of 20 percent and 5 mm over the smallest sum so far,
+/// "PR" for a fall of 30 percent from baseline, otherwise "SD".
+function Text recist_response(mm baseline, mm nadir, mm current, bool new_lesions) {
+    if (new_lesions) { return "PD"; }
+    if (current == 0 mm) { return "CR"; }
+    if (current >= nadir * 1.2 && current - nadir >= 5 mm) { return "PD"; }
+    if (current <= baseline * 0.7) { return "PR"; }
+    return "SD";
+}
+
+/// Febrile neutropenia: temperature of 38.0 degC or more with an ANC (labs' anc) below 0.5 x10^9/L.
+/// It is an emergency: antibiotics within an hour.
+function bool febrile_neutropenia(degC temperature, Number wbc, percent neutrophils) {
+    return temperature >= 38.0 degC && anc(wbc, neutrophils) < 0.5;
+}

@@ -1,0 +1,48 @@
+// Nutrition clinic: screen children 6-59 months for acute malnutrition and stunting,
+// decide where to treat SAM, and plan fluids for a child with diarrhoea.
+//
+//   pulse install          (once, in this folder)
+//   pulse run nutrition_clinic.pulse
+//
+// Built on the growth and fluids libraries. Teaching example only: not validated for clinical use.
+
+import growth;
+import fluids;
+
+class Child {
+    confidential String name;
+    String bed;
+    int age_months;
+    kg weight;
+    Number whz;          // z-scores from the WHO tables (growth's zscore_from_table)
+    Number haz;
+    Number waz;
+    mm muac;
+    bool oedema;
+}
+
+List<Child> clinic = [
+    Child(name: "Ama", bed: "A1", age_months: 18, weight: 7.9 kg, whz: -3.4, haz: -2.1, waz: -3.1, muac: 110 mm, oedema: false),
+    Child(name: "Kofi", bed: "A2", age_months: 30, weight: 11.8 kg, whz: -2.3, haz: -1.0, waz: -1.9, muac: 122 mm, oedema: false),
+    Child(name: "Esi", bed: "A3", age_months: 9, weight: 8.4 kg, whz: -0.4, haz: -2.6, waz: -1.5, muac: 136 mm, oedema: false)
+];
+
+int sam = 0;
+foreach ($clinic as $c) {
+    GrowthAssessment a = assess_child(c.age_months, c.whz, c.haz, c.waz, c.muac, c.oedema);
+    echo "{c.bed} ({c.age_months} months, MUAC {muac_colour(c.muac)}): " + a.summary();
+    if (a.needs_referral()) {
+        sam++;
+        echo "    where to treat: " + sam_care(false, false, false);
+    }
+}
+echo "{sam} of {clinic.length} children have severe acute malnutrition";
+
+// Kofi also has diarrhoea with sunken eyes and drinks eagerly
+Text level = dehydration_level(false, true, false, false, false, true, false);
+echo "A2 dehydration: {level}. " + dehydration_plan(level, 11.8 kg, 30).describe();
+
+// A tool other systems can call: pulse serve nutrition_clinic.pulse
+api function screen(Number age_months, Number whz, Number haz, Number waz, mm muac, bool oedema): Text {
+    return assess_child(age_months, whz, haz, waz, muac, oedema).summary();
+}

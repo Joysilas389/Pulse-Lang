@@ -1,0 +1,14 @@
+{
+ "name": "scores",
+ "version": "1.1.0",
+ "description": "Clinical scores (GCS from the gcs library), APGAR, CURB-65, CHA2DS2-VASc, HAS-BLED, Wells PE, McIsaac, Child-Pugh, MELD",
+ "main": "scores.pulse",
+ "files": [
+  "scores.pulse",
+  "scores_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {
+  "gcs": "1.0.0"
+ }
+}

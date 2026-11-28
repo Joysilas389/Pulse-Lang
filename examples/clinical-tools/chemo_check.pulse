@@ -1,0 +1,23 @@
+// Pre-chemotherapy check: fitness, febrile neutropenia, carboplatin dose and cycle dates.
+//
+//   pulse run chemo_check.pulse
+//
+// Built on the oncology library (which uses renal, dosing and labs). Teaching example only:
+// chemotherapy is prescribed and checked under local protocols.
+
+import oncology;
+
+TNM stage = parse_tnm("pT2 N1 M0");
+int ecog = karnofsky_to_ecog(80);
+echo "Stage {stage.text()}, node positive: {stage.node_positive()}; ECOG {ecog}: {ecog_meaning(ecog)}";
+
+if (febrile_neutropenia(37.2 degC, 4.1, 55 percent)) {
+    echo "FEBRILE NEUTROPENIA: do not give chemotherapy; antibiotics within 1 hour";
+} elseif (fit_for_chemotherapy(ecog)) {
+    mg dose = carboplatin_dose(5, 60, 70 kg, 1.0 mg/dL, false);
+    echo "carboplatin AUC 5: {round(dose)} (banded {band_dose(round(dose), [450 mg, 500 mg, 550 mg])})";
+    echo "cycles: " + cycle_dates(date("2026-04-06"), 21 days, 4);
+}
+
+// the same patient a week later, with a fever and a low white count
+echo "day 8, 38.3 degC, WBC 1.1, neutrophils 30 percent: febrile neutropenia = {febrile_neutropenia(38.3 degC, 1.1, 30 percent)}";

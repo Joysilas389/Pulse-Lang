@@ -1,0 +1,33 @@
+// Antenatal clinic: dates, the next contact and the checks at each visit.
+//
+//   pulse run antenatal_visit.pulse
+//
+// Built on the maternal library (which uses vitals). Teaching example only.
+
+import maternal;
+
+class Mother {
+    confidential String name;
+    Date lmp;
+    mmHg systolic;
+    mmHg diastolic;
+    bool proteinuria;
+    cm fundal_height;
+    bpm fetal_heart_rate;
+}
+
+Date clinic_day = date("2026-08-18");
+List<Mother> booked = [
+    Mother(name: "Abena", lmp: date("2026-01-01"), systolic: 150 mmHg, diastolic: 96 mmHg, proteinuria: true,
+           fundal_height: 27 cm, fetal_heart_rate: 142 bpm),
+    Mother(name: "Akosua", lmp: date("2026-02-10"), systolic: 112 mmHg, diastolic: 70 mmHg, proteinuria: false,
+           fundal_height: 27 cm, fetal_heart_rate: 150 bpm)
+];
+
+foreach ($booked as $m) {
+    Number days = gestational_age_days(m.lmp, clinic_day);
+    Number weeks = floor(days / 7);
+    AncVisit v = anc_visit(weeks, m.systolic, m.diastolic, m.proteinuria, m.fundal_height, m.fetal_heart_rate);
+    echo "GA {ga_text(days)}, EDD {edd_from_lmp(m.lmp)}, trimester {trimester(weeks)}: " + v.report();
+    echo "    next contact at {next_anc_contact(weeks)} weeks";
+}
