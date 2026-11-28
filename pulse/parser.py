@@ -138,6 +138,37 @@ class Parser:
             if not values:
                 raise PulseError("SyntaxError", f"enum {name} needs at least one value", t.line, t.col)
             return A.EnumDecl(t.line, t.col, name, values)
+        if t.kind == "IDENT" and t.value == "department" and self.peek().kind == "IDENT" and \
+                self.peek(2).kind == "SYMBOL" and self.peek(2).value == "{":
+            self.next()
+            name = self.ident("department name").value
+            self.sym("{")
+            roles, agents = [], []
+            while not self.at_sym("}"):
+                k = self.tok
+                if k.kind == "IDENT" and k.value == "staff":
+                    self.next()
+                    while True:
+                        r = self.tok
+                        if r.kind != "STRING":
+                            raise PulseError("SyntaxError", 'staff roles are text, e.g. staff "Nurse", "Doctor";', r.line, r.col)
+                        roles.append(self.next().value)
+                        if not self.at_sym(","):
+                            break
+                        self.next()
+                elif k.kind == "KEYWORD" and k.value == "agent" or k.kind == "IDENT" and k.value == "agents":
+                    self.next()
+                    while True:
+                        agents.append(self.ident("agent name"))
+                        if not self.at_sym(","):
+                            break
+                        self.next()
+                else:
+                    raise PulseError("SyntaxError", "a department lists its staff roles and agents",
+                                     k.line, k.col, 'e.g. department Paediatrics { staff "Nurse", "Doctor"; agents FeverAgent; }')
+                self.skip_semis()
+            self.sym("}")
+            return A.DepartmentDecl(t.line, t.col, name, roles, agents)
         if t.kind == "IDENT" and t.value == "test" and self.peek().kind == "STRING":
             self.next()
             name = self.next().value

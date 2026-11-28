@@ -1,6 +1,6 @@
 # The Pulse Language Specification
 
-**Version 1.3 (draft).** This document defines what a valid Pulse program is and what it
+**Version 1.4 (draft).** This document defines what a valid Pulse program is and what it
 means. When the implementation and this document disagree, that is a bug in one of them.
 
 Pulse runs a program in two phases:
@@ -685,6 +685,40 @@ different systems never mix.
 `pulse test file.pulse`, each on its own, with top-level constants available.
 `assert cond else "message";` fails the test with `AssertionFailed`;
 `assert throws "PhysiologicalLimit" { ... }` passes only if that error happens inside.
+
+## 9e. Departments, referrals and handovers
+
+```pulse
+department Emergency   { staff "Nurse", "Doctor"; agents TriageAgent; }
+department Paediatrics { staff "Doctor", "Consultant"; agents SepsisAgent; }
+```
+
+A department names the staff roles who act for it and the agents that belong to it (they
+must exist). Department names are values of the built-in enum `Department`
+(`Paediatrics` or `Department.Paediatrics`), so `refer(p, to: Paediatrcs, ...)` is a
+`NameError` and a `switch` over departments must cover them all.
+
+Declaring a department adds the class `Referral` (fields `patient` (the record id), `kind`
+(`"referral"` or `"handover"`), `from`, `to`, `reason`, `status` (`open`, `accepted`,
+`declined`, `done`), `sent_by`, `handled_by`, `note`, `sent` (a `Date`)).
+
+| Call | Does |
+| :--- | :--- |
+| `refer(patient, to: Dept, reason: "...", [from: Dept])` | sends a referral; returns it |
+| `handover(patient, to: Dept, note: "...", [from: Dept])` | hands care over; once accepted, `responsible(patient)` is that department |
+| `inbox(Dept)` | that department's open and accepted referrals |
+| `accept(r)`, `decline(r, note:)`, `complete(r, note:)` | only staff with one of the department's roles, when someone is signed in (`SafetyCage` otherwise) |
+| `responsible(patient)` | the department that accepted the latest handover, or `""` |
+| `find_by_id(Class, id)` | a saved record by id, e.g. the patient of a referral (audited as a `view`) |
+
+`from` defaults to the signed-in person's department (a `department` column in the staff
+file, or `pulse run --department`). Reasons and notes must not contain confidential data
+(`PHILeak`): the record id travels with the referral. With `records("file.db")` open,
+referrals are saved records (every change keeps a version) and survive between runs, so
+each department can work through its inbox in its own program or app. Agents cannot refer
+or accept: they advise, staff act. Agents can ask other agents: an agent action may call
+another agent's action and read its proposal's `value`, `status` and `trace`; the result
+still has to pass the calling agent's own rules and sign-off.
 
 ## 10. Privacy: PHI taint
 

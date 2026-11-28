@@ -222,7 +222,20 @@ confirm(proposal, role: "Nurse");
 consent (`consent: List<Text>`), and the hash-chained audit log. In other languages these
 are things you remember to do; in Pulse the program does not run without them.
 
-## 20. AI agents (special to Pulse)
+## 20. Working together: departments (special to Pulse)
+
+```pulse
+department Emergency   { staff "Nurse", "Doctor"; agents TriageAgent; }
+department Paediatrics { staff "Doctor"; agents SepsisAgent; }
+refer(child, to: Paediatrics, reason: "possible sepsis");
+foreach (inbox(Paediatrics) as $r) { accept(r); }
+handover(child, to: Ward3, note: "recheck lactate in 2 hours");
+```
+
+Like messages between parts of a program, but for patients: only the right staff can
+accept, reasons can't contain names, and everything is saved and audited.
+
+## 21. AI agents (special to Pulse)
 
 ```pulse
 agent FeverAgent {
@@ -245,7 +258,6 @@ and a person signs off before anything is given. Specialist agents review each o
 
 | Topic | Plan |
 | :--- | :--- |
-| Messages between agents and departments | v1.4: hand patients over between department agents |
 | Events and concurrency | v1.5: watch streams of vital signs and raise alerts |
 | Encrypted storage | v1.6 |
 | Compiling to a fast native program | later (Pulse runs on Python today) |

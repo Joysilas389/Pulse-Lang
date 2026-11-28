@@ -278,6 +278,7 @@ class Interpreter:
         self.user = user                    # {"name": ..., "role": ...} of the person running it, if known
         self.store = None                   # saved records, after records("file.db")
         self.consts: dict = {}              # top-level 'const' values
+        self.referrals: list = []           # referrals and handovers when no records() file is open
         self._consults: dict = {}
         self.ask = ask or TerminalAsker()   # answers form() and confirm()
         self.clock = 0.0                    # seconds since the program started (moved by wait())
@@ -631,7 +632,7 @@ class Interpreter:
             for item in prog.items:
                 if isinstance(item, A.Let) and item.const:
                     continue
-                if isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl)):
+                if isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl)):
                     continue
                 self.exec(item, env)
         except BaseException:
@@ -1030,6 +1031,86 @@ class Interpreter:
                 return None
         raise AssertionError(name)
 
+    # ---- departments: referrals and handovers ----------------------------------
+    def all_referrals(self) -> list:
+        if self.store is None:
+            return list(self.referrals)
+        ci = self.syms.classes["Referral"]
+        out = []
+        for rid, data in self.store.find("Referral"):
+            inst = self.new_instance(ci, {k: self.from_json(v) for k, v in data.items() if k in ci.fields})
+            inst.ref = rid
+            out.append(inst)
+        return out
+
+    def keep(self, r) -> None:
+        if self.store is not None:
+            if r.ref is None:
+                r.ref = self.store.new_id("Referral")
+            self.store.save(r.ref, "Referral", {k: self.to_json(v) for k, v in r.fields.items()}, self.who())
+        elif r.ref is None:
+            r.ref = f"Referral/{len(self.referrals) + 1}"
+            self.referrals.append(r)
+
+    def departments(self, n, e: A.Call, env):
+        if n == "find_by_id":
+            ci = self.syms.classes[e.args[0].name]
+            rid = self.eval(e.args[1], env)
+            self.need_store(e, "find_by_id()")
+            for ref, d in self.store.find(ci.name):
+                if ref == rid:
+                    inst = self.new_instance(ci, {k: self.from_json(v) for k, v in d.items() if k in ci.fields})
+                    inst.ref = ref
+                    self.record("view", {"record": ref, "line": e.line})
+                    return inst
+            self.fail(e, "DataError", f"there is no {ci.name} with id {rid}")
+        args = [self.eval(a, env) for a in e.args]
+        kw = {k: self.eval(a, env) for k, a in e.kwargs.items()}
+        who = self.who() or ""
+        if n in ("refer", "handover"):
+            patient = args[0]
+            if patient.ref is None and self.store is not None:
+                self.fail(e, "DataError", f"save() the record before {n}(): the referral points to its id")
+            pid = patient.ref or f"{patient.cls.name}#{patient.uid}"
+            src = kw["from"].name if "from" in kw else (self.user or {}).get("department", "")
+            ci = self.syms.classes["Referral"]
+            r = self.new_instance(ci, {
+                "patient": pid, "kind": "referral" if n == "refer" else "handover", "from": src,
+                "to": kw["to"].name, "reason": kw.get("reason", kw.get("note", "")), "status": "open",
+                "sent_by": who, "handled_by": "", "note": "", "sent": self.today()})
+            self.keep(r)
+            self.record(n, {"referral": r.ref, "patient": pid, "from": src, "to": kw["to"].name, "line": e.line})
+            return r
+        if n == "inbox":
+            dept = args[0].name
+            return [r for r in self.all_referrals() if r.fields["to"] == dept and r.fields["status"] in ("open", "accepted")]
+        if n in ("accept", "decline", "complete"):
+            r = args[0]
+            dept = self.syms.departments.get(r.fields["to"])
+            if self.user and dept is not None and dept.roles and self.user["role"] not in dept.roles:
+                self.fail(e, "SafetyCage", f"{self.user['name']} ({self.user['role']}) cannot {n} for "
+                                           f"{dept.name}; its staff are {', '.join(dept.roles)}")
+            want = {"accept": ("open",), "decline": ("open",), "complete": ("accepted",)}[n]
+            if r.fields["status"] not in want:
+                self.fail(e, "DataError", f"{r.ref} is '{r.fields['status']}', so it cannot be {n}d"
+                          + (": accept() it first" if n == "complete" else ""))
+            r.fields["status"] = {"accept": "accepted", "decline": "declined", "complete": "done"}[n]
+            r.fields["handled_by"] = who
+            if "note" in kw:
+                r.fields["note"] = kw["note"]
+            self.keep(r)
+            self.record(n, {"referral": r.ref, "department": r.fields["to"], "line": e.line})
+            return None
+        if n == "responsible":
+            patient = args[0]
+            pid = patient.ref or f"{patient.cls.name}#{patient.uid}"
+            owner = ""
+            for r in self.all_referrals():
+                if r.fields["patient"] == pid and r.fields["kind"] == "handover" and r.fields["status"] in ("accepted", "done"):
+                    owner = r.fields["to"]
+            return owner
+        raise AssertionError(n)
+
     def today(self):
         """The real date, moved on by wait() in the program's simulated clock."""
         from datetime import timedelta
@@ -1152,9 +1233,11 @@ class Interpreter:
         raise AssertionError(n)
 
     def builtin(self, n, e: A.Call, env):
-        from .checker import STDLIB_FUNCS
+        from .checker import STDLIB_FUNCS, DEPT_FUNCS
         if n in STDLIB_FUNCS:
             return self.stdlib(n, e, env)
+        if n in DEPT_FUNCS or n == "find_by_id":
+            return self.departments(n, e, env)
         if n == "extract":
             from . import nlp
             ci = self.syms.classes[e.kwargs["as"].name]

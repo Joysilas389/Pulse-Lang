@@ -36,7 +36,10 @@ BUILTINS = {"consult", "panel", "resolve", "print", "text", "pseudonymize", "sig
             "read_text", "write_text", "append_text", "file_exists",
             "to_json", "from_json", "read_json", "write_json",
             # dates and codes (v1.3)
-            "date", "today", "age_years", "age_months", "age_days"}
+            "date", "today", "age_years", "age_months", "age_days",
+            # departments (v1.4)
+            "refer", "handover", "inbox", "accept", "decline", "complete", "responsible", "find_by_id"}
+DEPT_FUNCS = {"refer", "handover", "inbox", "accept", "decline", "complete", "responsible"}
 FILE_WRITERS = {"write_text", "append_text", "write_json"}
 STD_METHODS = {
     "TextT": ["lower", "upper", "trim", "starts_with", "ends_with", "index_of", "replace", "split", "substring", "is_empty"],
@@ -109,6 +112,7 @@ class Symbols:
     nominals: dict = field(default_factory=dict)   # name -> NumT
     functions: dict = field(default_factory=dict)  # top-level actions
     enums: dict = field(default_factory=dict)      # name -> EnumT
+    departments: dict = field(default_factory=dict)  # name -> DepartmentDecl
     tests: list = field(default_factory=list)      # TestDecl
 
 
@@ -161,6 +165,11 @@ class Checker:
     def check(self, prog: A.Program) -> tuple[list[Diagnostic], Symbols]:
         self.collect(prog)
         self.scopes = [{}]
+        for d in self.syms.departments.values():
+            for a in d.agents:
+                if a.value not in self.syms.agents:
+                    self.err(a, "NameError", f"department {d.name} lists unknown agent '{a.value}'",
+                             did_you_mean(a.value, self.syms.agents))
         self.global_consts = {}
         for item in prog.items:                 # top-level constants are visible everywhere
             if isinstance(item, A.Let) and item.const:
@@ -179,7 +188,7 @@ class Checker:
             self.check_agent(ag)
             self.check_reviews(ag)
         for item in prog.items:
-            if not isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl)) and not (isinstance(item, A.Let) and item.const):
+            if not isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl)) and not (isinstance(item, A.Let) and item.const):
                 self.stmt(item)
         for t in self.syms.tests:
             saved = self.scopes
@@ -197,6 +206,11 @@ class Checker:
                     self.warn(item, "Import", f"module '{item.path}' is not available in this prototype; ignored")
             elif isinstance(item, A.TestDecl):
                 self.syms.tests.append(item)
+            elif isinstance(item, A.DepartmentDecl):
+                if item.name in self.syms.departments or item.name in decls:
+                    self.err(item, "NameError", f"'{item.name}' is already defined")
+                    continue
+                self.syms.departments[item.name] = item
             elif isinstance(item, (A.ClassDecl, A.AgentDecl, A.TypeDecl, A.ActionDecl, A.EnumDecl)):
                 if item.name in decls or item.name in BUILTINS or item.name in CONSTANTS:
                     self.err(item, "NameError", f"'{item.name}' is already defined")
@@ -205,6 +219,10 @@ class Checker:
         for d in decls.values():
             if isinstance(d, A.EnumDecl):
                 self.syms.enums[d.name] = EnumT(d.name, list(d.values))
+        if self.syms.departments:
+            if "Department" in self.syms.enums:
+                self.err(decls["Department"], "NameError", "'Department' is the type of departments; rename this enum")
+            self.syms.enums["Department"] = EnumT("Department", list(self.syms.departments))
         # nominal types first (others may refer to them)
         for d in decls.values():
             if isinstance(d, A.TypeDecl):
@@ -875,6 +893,9 @@ class Checker:
             return ClassRefT(e.name, "nominal"), False
         if e.name in self.syms.enums:
             return ClassRefT(e.name, "enum"), False
+        if e.name in self.syms.departments:
+            e.enum_value = ("Department", e.name)
+            return self.syms.enums["Department"], False
         if e.name in ("ICD10", "LOINC", "SNOMED"):
             return ClassRefT(e.name, "code"), False
         if e.name in self.syms.functions:
@@ -1258,6 +1279,66 @@ class Checker:
                 taint_var()
                 return NONE, False
         return None
+
+    def dept_call(self, e: A.Call, name: str, args, kw, taint):
+        if name == "find_by_id":
+            if len(e.args) != 2 or not isinstance(args[0][0], ClassRefT) or args[0][0].what != "class" \
+                    or not isinstance(args[1][0], (TextT, AnyT)):
+                self.err(e, "TypeError", 'find_by_id() takes a class and an id, e.g. find_by_id(Child, "Child/1")')
+                return ANY, taint
+            return InstT(args[0][0].name), True if self.phi_type(InstT(args[0][0].name)) else taint
+        if not self.syms.departments:
+            self.err(e, "NameError", f"{name}() needs departments: declare one, e.g. department Paediatrics {{ staff \"Nurse\"; }}")
+            return ANY, taint
+        if self.ctx.in_agent or self.ctx.in_constraint:
+            self.err(e, "SafetyCage", f"{name}() cannot be used inside an agent",
+                     "agents advise; staff refer and hand over patients")
+        dept = self.syms.enums["Department"]
+        ref_t = InstT("Referral")
+
+        def is_dept(t):
+            return isinstance(t, AnyT) or (isinstance(t, EnumT) and t.name == "Department")
+
+        def check_text(key, required=True):
+            if key not in kw:
+                if required:
+                    self.err(e, "TypeError", f'{name}() needs {key}: "..."')
+                return
+            t, tt = kw[key]
+            if not isinstance(t, (TextT, AnyT)):
+                self.err(e.kwargs[key], "TypeError", f"{key}: must be Text, got {t}")
+            if tt:
+                self.err(e.kwargs[key], "PHILeak", f"the {key} of a {name}() contains confidential data",
+                         "describe the clinical problem without names; the record id travels with it")
+
+        if name in ("refer", "handover"):
+            if len(args) != 1 or not isinstance(args[0][0], (InstT, AnyT)) or \
+                    (isinstance(args[0][0], InstT) and args[0][0].deid):
+                self.err(e, "TypeError", f"{name}() needs the patient's saved record first, e.g. {name}(child, to: Paediatrics, ...)")
+            if "to" not in kw or not is_dept(kw["to"][0]):
+                self.err(e, "TypeError", f"{name}() needs to: a department")
+            if "from" in kw and not is_dept(kw["from"][0]):
+                self.err(e.kwargs["from"], "TypeError", "from: must be a department")
+            check_text("reason" if name == "refer" else "note")
+            extra = set(kw) - {"to", "from", "reason" if name == "refer" else "note"}
+            if extra:
+                self.err(e, "TypeError", f"{name}() has no parameter '{sorted(extra)[0]}'")
+            return ref_t, False
+        if name == "inbox":
+            if len(args) != 1 or kw or not is_dept(args[0][0]):
+                self.err(e, "TypeError", "inbox() takes a department, e.g. inbox(Paediatrics)")
+            return ListT(ref_t), False
+        if name in ("accept", "decline", "complete"):
+            if len(args) != 1 or not isinstance(args[0][0], (InstT, AnyT)) or \
+                    (isinstance(args[0][0], InstT) and args[0][0].cls != "Referral"):
+                self.err(e, "TypeError", f"{name}() takes a Referral, e.g. {name}(r)")
+            check_text("note", required=name != "accept")
+            return NONE, False
+        if name == "responsible":
+            if len(args) != 1 or kw or not isinstance(args[0][0], (InstT, AnyT)):
+                self.err(e, "TypeError", "responsible() takes a patient record")
+            return TEXT, False
+        raise AssertionError(name)
 
     def e_TypeExpr(self, e):
         return ANY, False
@@ -1857,6 +1938,8 @@ class Checker:
             return NONE, False
         if name in STDLIB_FUNCS:
             return self.stdlib_call(e, name, args, kw, taint)
+        if name in DEPT_FUNCS or name == "find_by_id":
+            return self.dept_call(e, name, args, kw, taint)
         top_only = {"records", "save", "choose", "pick"}
         if name in top_only and (self.ctx.in_agent or self.ctx.in_constraint):
             self.err(e, "SafetyCage", f"{name}() cannot be used inside an agent",

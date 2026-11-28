@@ -9,9 +9,9 @@ from .errors import CompileErrors, Diagnostic, PulseError
 from .interpreter import Interpreter
 from .parser import parse
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
-_DECLS = (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl)
+_DECLS = (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl)
 
 
 def _tag_file(node, path: str) -> None:
@@ -70,6 +70,23 @@ def _resolve_imports(prog: A.Program, base_dir: str, main_path: str | None, sour
     return items
 
 
+# Built in when a program declares departments: one referral or handover between them.
+REFERRAL_CLASS = """
+class Referral {
+    String patient;
+    String kind;
+    String from;
+    String to;
+    String reason;
+    String status = "open";
+    String sent_by = "";
+    String handled_by = "";
+    String note = "";
+    Date sent;
+}
+"""
+
+
 def compile_source(src: str, path: str | None = None, sources: dict | None = None):
     """Parse and verify. Returns (program, symbols, warnings); raises CompileErrors on failure.
 
@@ -90,6 +107,9 @@ def compile_source(src: str, path: str | None = None, sources: dict | None = Non
     prog.items = _resolve_imports(prog, base, path, sources, seen, diags)
     if diags:
         raise CompileErrors(diags)
+    if any(isinstance(i, A.DepartmentDecl) for i in prog.items) and \
+            not any(isinstance(i, A.ClassDecl) and i.name == "Referral" for i in prog.items):
+        prog.items = parse(REFERRAL_CLASS).items + prog.items
     diags, syms = check(prog)
     errors = [d for d in diags if d.severity == "error"]
     warnings = [d for d in diags if d.severity == "warning"]

@@ -1764,6 +1764,61 @@ class LanguageTopics(unittest.TestCase):
         self.assertEqual(str(parse_field_text("2024-02-29", SimpleNamespace(type=DATE))), "2024-02-29")
 
 
+DEPT_BAD = r"""class P { confidential String name; kg weight; }
+department A { staff "Nurse"; agents Ghost; }
+department B { }
+var p = new P(name: "x", weight: 3 kg);
+refer(p, to: C, reason: "x");
+refer(p, to: B, reason: "patient " + p.name);
+refer(p.deidentify(), to: B, reason: "x");
+agent G {
+    function f(Deidentified<P> q): Text { var r = inbox(A); return "x" because "y"; }
+    constraint k(Text t) { require t != "" else "e"; }
+}
+switch (Department.A) { case A -> echo "a"; }
+"""
+
+
+class Departments(unittest.TestCase):
+    def test_example(self):
+        out = run(read("hospital", "hospital.pulse"))
+        self.assertIn("Responsible now: Ward3", out)
+        self.assertEqual(out[-1], "Audit log intact: true")
+
+    def test_wrong_staff_cannot_accept(self):
+        from pulse import run_source
+        with self.assertRaises(PulseError) as cm:
+            run_source(read("hospital", "hospital.pulse"), out=lambda s: None,
+                       user={"name": "Kojo", "role": "Records clerk"})
+        self.assertEqual(cm.exception.diag.kind, "SafetyCage")
+
+    def test_errors(self):
+        kinds = [k for k, _ in errors(DEPT_BAD)]
+        self.assertEqual(sorted(kinds), sorted(["NameError", "NameError", "PHILeak", "TypeError",
+                                                "SafetyCage", "MissingCase"]))
+
+    def test_referrals_are_saved_between_runs(self):
+        import tempfile
+        from pulse import run_source
+        with tempfile.TemporaryDirectory() as d:
+            db = os.path.join(d, "h.db").replace("\\", "/")
+            head = f"""
+class P {{ confidential String name; kg weight; }}
+department Emergency {{ staff "Nurse"; }}
+department Paediatrics {{ staff "Doctor"; }}
+records("{db}");
+"""
+            run(head + 'var p = new P(name: "Ama", weight: 16 kg); save(p);\n'
+                       'refer(p, to: Paediatrics, from: Emergency, reason: "fever 5 days");\n')
+            out = []
+            run_source(head + 'foreach (inbox(Paediatrics) as $r) { echo r.reason; echo r.sent_by; accept(r); }\n',
+                       out=out.append, user={"name": "Dr. Asante", "role": "Doctor"})
+            self.assertEqual(out, ["fever 5 days", ""])
+            out = run(head + 'echo inbox(Paediatrics)[0].status; echo inbox(Paediatrics)[0].handled_by;\n'
+                             'var p = find_by_id(P, inbox(Paediatrics)[0].patient); echo p.weight;\n')
+            self.assertEqual(out, ["accepted", "Dr. Asante (Doctor)", "16 kg"])
+
+
 class Syntax(unittest.TestCase):
     def test_syntax_error_has_position(self):
         errs = errors("let x = (1 + \n")
