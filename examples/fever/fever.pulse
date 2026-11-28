@@ -1,0 +1,56 @@
+// Child fever assistant: the agent JoySilas wrote in the six-lesson Pulse tutorial.
+// Claude suggests one paracetamol dose; two guards check it; a nurse signs off.
+//
+// Real AI:  pulse run examples/fever/fever.pulse         (needs ANTHROPIC_API_KEY)
+// Offline:  pulse run --mock examples/fever/answers.json examples/fever/fever.pulse
+// Blocked:  pulse run --mock examples/fever/bad_answers.json examples/fever/fever.pulse
+//
+// Teaching example only: not validated for clinical use.
+
+class Child {
+    confidential name: Text
+    age: Number
+    weight: kg limit 2 kg .. 80 kg
+    temperature: degC
+}
+
+action has_fever(c: Deidentified<Child>) -> Bool {
+    return c.temperature >= 38 degC
+}
+
+agent FeverAgent {
+    action propose_paracetamol(c: Deidentified<Child>) -> mg {
+        let answer = consult(
+            "Suggest one oral paracetamol dose for a child aged {c.age} years, weighing {c.weight}, with temperature {c.temperature}.",
+            expect: mg
+        )
+        return answer.value because answer.reason
+    }
+
+    constraint max_dose(dose: mg) {
+        require dose <= 1 g else "more than 1 g in one dose"
+    }
+
+    constraint per_kg(dose: mg, c: Deidentified<Child>) {
+        require dose <= c.weight * 15 mg/kg else "more than 15 mg/kg for this child"
+    }
+}
+
+let child = Child(name: "Abena", age: 4, weight: 16 kg, temperature: 38.9 degC)
+let safe = child.deidentify()
+let helper = FeverAgent()
+
+if has_fever(safe) {
+    let p = helper.propose_paracetamol(safe)
+    print("Proposal: {p}")
+    if p.status == "pending_signoff" {
+        signoff(p, by: "Nurse Akua")
+        administer(p)
+    } else {
+        print("Blocked by the safety cage: {p.violations}")
+    }
+} else {
+    print("No fever: {safe.temperature}")
+}
+
+audit_log()

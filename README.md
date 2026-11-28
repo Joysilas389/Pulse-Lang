@@ -69,6 +69,7 @@ safety stop, such as a physiological limit or an unsigned proposal, exits with c
 | Context-aware constraints | A constraint can see the agent's inputs, e.g. cap fluids at 30 mL/kg of *this* patient's weight |
 | Flagship example: sepsis early warning | `examples/sepsis/`: NEWS2 + qSOFA scoring, trend alerts, an AI fluid-bolus agent in the safety cage |
 | Multi-specialist review | `review` blocks, `object "reason"`, `panel(...)`: specialists check each other's proposals; any objection opens a Conflict only a named clinician can `resolve` (`examples/heart_failure/`) |
+| Beginner tutorial agent | `examples/fever/`: a child fever assistant written step by step (class, deidentify, action, agent, constraint, signoff, consult) |
 | Friendly errors | "did you mean" hints for names, fields, units and types; `pulse explain <ErrorKind>` |
 
 ## Language at a glance

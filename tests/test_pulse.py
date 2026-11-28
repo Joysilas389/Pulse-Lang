@@ -586,6 +586,19 @@ let pr = Proposer().dose(p.deidentify())
         for secret in ("Ama Mensah", "Kwame", "KBTH"):
             self.assertNotIn(secret, joined)
 
+    def test_fever_example(self):
+        from pulse.interpreter import Interpreter
+        from pulse.model import ScriptedProvider
+        path = os.path.join(EX, "fever", "fever.pulse")
+        for answers, expected in (("answers.json", "ADMINISTERED 240 mg (signed off by Nurse Akua)"),
+                                  ("bad_answers.json", "Blocked by the safety cage: [per_kg: more than 15 mg/kg for this child]")):
+            prog, syms, _ = compile_source(read("fever", "fever.pulse"), path)
+            out = []
+            Interpreter(syms, out.append,
+                        model=ScriptedProvider(os.path.join(EX, "fever", answers))).run(prog)
+            self.assertIn(expected, out)
+            self.assertNotIn("Abena", "\n".join(out))
+
 
 class Syntax(unittest.TestCase):
     def test_syntax_error_has_position(self):
