@@ -1,0 +1,12 @@
+{
+ "name": "trials",
+ "version": "1.0.0",
+ "description": "Clinical trials: studies and arms, subject numbers, eligibility, reproducible block randomisation, visit schedules and windows, missed visits, enrolment progress, protocol deviations",
+ "main": "trials.pulse",
+ "files": [
+  "trials.pulse",
+  "trials_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {}
+}

@@ -1,0 +1,63 @@
+import "standardize.pulse";
+
+test "sex, yes/no, severity, outcome, route" {
+    assert std_sex(" Female ") == "F";
+    assert std_sex("boy") == "M";
+    assert std_sex("x") == "";
+    assert std_yes_no("Yes") == "Y";
+    assert std_yes_no("n/a") == "NA";
+    assert std_severity("Grade 3") == "SEVERE";
+    assert std_outcome("Ongoing") == "NOT RECOVERED/NOT RESOLVED";
+    assert std_outcome("died") == "FATAL";
+    assert std_route("PO") == "ORAL";
+    assert std_route("s.c.") == "";
+    assert std_route("SC") == "SUBCUTANEOUS";
+}
+
+test "dates" {
+    assert std_date("2024-03-14", true) == "2024-03-14";
+    assert std_date("14/03/2024", true) == "2024-03-14";
+    assert std_date("03/14/2024", false) == "2024-03-14";
+    assert std_date("14.03.2024", true) == "2024-03-14";
+    assert std_date("14-Mar-2024", true) == "2024-03-14";
+    assert std_date("March 14, 2024", true) == "2024-03-14";
+    assert std_date("Mar 2024", true) == "2024-03";
+    assert std_date("2024/03", true) == "2024-03";
+    assert std_date("31/02/2024", true) == "";
+    assert std_date("yesterday", true) == "";
+    assert date_ambiguous("03/04/2024");
+    assert !date_ambiguous("14/03/2024");
+}
+
+test "units and test names" {
+    assert std_unit("mmol/l") == "mmol/L";
+    assert std_unit("°C") == "C";
+    assert std_unit("µmol/L") == "umol/L";
+    assert std_unit("x10^9/L") == "10^9/L";
+    assert std_unit("furlongs") == "";
+    assert std_vs_test("BP systolic") == "SYSBP";
+    assert std_vs_test("SpO2") == "OXYSAT";
+    assert std_vs_test("Heart-rate") == "PULSE";
+    assert std_lb_test("Hb") == "HGB";
+    assert std_lb_test("SGPT") == "ALT";
+    assert std_lb_test("blood sugar") == "GLUC";
+}
+
+test "standardizing columns" {
+    Mapping m = standardize("SEX", "Female");
+    assert m.value == "F";
+    assert m.method == "rule";
+    assert m.describe() == "SEX: \"Female\" -> \"F\" by rule";
+    assert standardize("SEX", "F").value == "F";
+    Mapping d = standardize("DATE", "03/04/2024");
+    assert d.value == "2024-04-03";
+    assert d.note.starts_with("day/month order assumed");
+    List<Mapping> col = standardize_all("VSTESTCD", ["Temp", "SBP", "pulse ox reading", "Wt"]);
+    assert col.map(x -> x.value) == ["TEMP", "SYSBP", "", "WEIGHT"];
+    assert unmapped(col).length == 1;
+    assert mapped_share(col) == 75 percent;
+    Mapping a = from_proposal("VSTESTCD", "pulse ox reading", "OXYSAT", "Data manager K. Mensah");
+    assert a.method == "agent";
+    assert throws "Thrown" { from_proposal("VSTESTCD", "x", "SATS", "someone"); }
+    assert throws "Thrown" { standardize("COLOUR", "red"); }
+}

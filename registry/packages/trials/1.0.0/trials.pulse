@@ -1,0 +1,184 @@
+/// Clinical trials: studies and arms, subject numbering, eligibility, block randomisation,
+/// visit schedules with windows, enrolment progress and protocol deviations.
+/// Data capture is in ecrf, adverse events in safety, and CDISC datasets in cdisc.
+/// Trial data is pseudonymised: subjects are known by their trial number, not their name.
+
+/// A study and its arms. `ratio` gives the allocation ratio for each arm (1:1 is [1, 1]).
+class Study {
+    id: Text;
+    title: Text;
+    phase: Text;
+    sponsor: Text;
+    arms: List<Text>;
+    ratio: List<int>;
+    target: int;
+
+    action describe() -> Text {
+        return "{self.id} ({self.phase}): {self.title}; arms " + self.arms.join(" / ") + ", target {self.target}";
+    }
+}
+
+/// A subject in a study.
+class Subject {
+    id: Text;
+    site: Text;
+    arm: Text;
+    consented: Date;
+    enrolled: Date;
+    age: int;
+    sex: Text;
+    status: Text = "enrolled";
+}
+
+/// A scheduled visit: study day (day 1 is the day of enrolment) and how many days early or late it may be.
+class Visit {
+    name: Text;
+    day: int;
+    early: int;
+    late: int;
+}
+
+/// An eligibility criterion: inclusion (must be met) or exclusion (must not be met).
+class Criterion {
+    code: Text;
+    text: Text;
+    inclusion: bool;
+}
+
+/// A protocol deviation.
+class Deviation {
+    subject: Text;
+    noted: Date;
+    category: Text;
+    description: Text;
+    important: bool;
+}
+
+// ---- subjects ---------------------------------------------------------------------
+
+/// A number padded with zeros: pad(7, 4) gives "0007".
+function Text pad(int n, int width) {
+    Text s = "" + n;
+    while (s.length < width) { s = "0" + s; }
+    return s;
+}
+
+/// A subject number such as "GH01-0007" from the site and the subject's number at the site.
+function Text subject_id(Text site, int number) {
+    return site + "-" + pad(number, 4);
+}
+
+/// Subjects still taking part (not withdrawn, lost to follow-up or screen failed).
+function List<Subject> active_subjects(List<Subject> subjects) {
+    return subjects.filter(s -> s.status == "enrolled" || s.status == "on treatment" || s.status == "follow-up");
+}
+
+/// Number of subjects in an arm.
+function int count_in_arm(List<Subject> subjects, Text arm) {
+    return subjects.count(s -> s.arm == arm);
+}
+
+// ---- eligibility ------------------------------------------------------------------
+
+/// Criteria not satisfied: inclusion criteria answered false and exclusion criteria answered true.
+/// `met` holds one answer per criterion, in the same order.
+function List<Text> failed_criteria(List<Criterion> criteria, List<bool> met) {
+    if (criteria.length != met.length) { throw "one answer is needed for each criterion"; }
+    List<Text> failed = [];
+    for (int i = 0; i < criteria.length; i++) {
+        Criterion c = criteria[i];
+        if (c.inclusion != met[i]) { failed.append(c.code + ": " + c.text); }
+    }
+    return failed;
+}
+
+/// Eligible when no criterion fails.
+function bool eligible(List<Criterion> criteria, List<bool> met) {
+    return failed_criteria(criteria, met).is_empty();
+}
+
+// ---- randomisation ----------------------------------------------------------------
+
+/// A block randomisation list: each block holds every arm in the study's ratio, shuffled.
+/// The same seed always gives the same list, so the list can be checked and reproduced.
+/// Keep the list away from the people enrolling subjects (allocation concealment).
+function List<Text> randomisation_list(Study study, int blocks, int seed) {
+    if (study.arms.length != study.ratio.length) { throw "one ratio number is needed for each arm"; }
+    List<Text> block = [];
+    for (int i = 0; i < study.arms.length; i++) {
+        for (int k = 0; k < study.ratio[i]; k++) { block.append(study.arms[i]); }
+    }
+    random_seed(seed);
+    List<Text> out = [];
+    for (int b = 0; b < blocks; b++) {
+        for (Text arm : shuffle(block)) { out.append(arm); }
+    }
+    return out;
+}
+
+/// The block size for a study's ratio (1:1 gives 2, 2:1 gives 3). Real trials often use
+/// multiples of it, or vary it, so the next allocation can't be guessed.
+function int block_size(Study study) {
+    int n = 0;
+    for (int r : study.ratio) { n = n + r; }
+    return n;
+}
+
+// ---- visits ------------------------------------------------------------------------
+
+/// The target date of a visit (day 1 = enrolment).
+function Date visit_date(Date enrolled, Visit v) {
+    return enrolled + (v.day - 1) * 1 days;
+}
+
+/// The window of a visit as text: "2026-03-15 (2026-03-12 to 2026-03-18)".
+function Text visit_window(Date enrolled, Visit v) {
+    Date target = visit_date(enrolled, v);
+    return "{target} ({target - v.early * 1 days} to {target + v.late * 1 days})";
+}
+
+/// Whether a visit done on `actual` was "on time", "early" or "late" for its window.
+function Text visit_timing(Date enrolled, Visit v, Date actual) {
+    Date target = visit_date(enrolled, v);
+    if (actual < target - v.early * 1 days) { return "early"; }
+    if (actual > target + v.late * 1 days) { return "late"; }
+    return "on time";
+}
+
+/// Visits whose window has closed by `today` without the visit being done.
+function List<Text> missed_visits(Date enrolled, List<Visit> schedule, List<Text> done, Date today) {
+    List<Text> missed = [];
+    for (Visit v : schedule) {
+        if (!done.contains(v.name) && today > visit_date(enrolled, v) + v.late * 1 days) {
+            missed.append(v.name);
+        }
+    }
+    return missed;
+}
+
+/// The next visit not done yet, or "" when all are done.
+function Text next_visit(List<Visit> schedule, List<Text> done) {
+    for (Visit v : schedule) {
+        if (!done.contains(v.name)) { return v.name; }
+    }
+    return "";
+}
+
+// ---- progress and deviations ----------------------------------------------------------
+
+/// Enrolment as a percentage of the target.
+function percent enrolment_progress(int enrolled, int target) {
+    if (target <= 0) { throw "target must be more than 0"; }
+    return enrolled / target * 100 percent;
+}
+
+/// Months still needed to reach the target at the current monthly rate.
+function Number months_to_target(int enrolled, int target, Number per_month) {
+    if (per_month <= 0) { throw "enrolment rate must be more than 0"; }
+    return max(target - enrolled, 0) / per_month;
+}
+
+/// Important deviations (those that may affect subject safety, rights or the reliability of the results).
+function List<Deviation> important_deviations(List<Deviation> all) {
+    return all.filter(d -> d.important);
+}

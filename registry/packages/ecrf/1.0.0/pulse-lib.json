@@ -1,0 +1,12 @@
+{
+ "name": "ecrf",
+ "version": "1.0.0",
+ "description": "Electronic case report forms (OpenClinica-style): items, edit checks, queries and their life cycle, record status and locking, double data entry, CDISC ODM 1.3.2 metadata and clinical data export",
+ "main": "ecrf.pulse",
+ "files": [
+  "ecrf.pulse",
+  "ecrf_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {}
+}

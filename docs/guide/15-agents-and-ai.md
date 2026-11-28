@@ -486,6 +486,28 @@ echo p.value;
 Findings(fever_days: 3, max_temp: 39.4 degC, rash: false, neck_stiffness: true)
 ```
 
+## A ready-made agent: data standardization
+
+The `standardize` library (chapter 20) has an agent for clinical trial data. Site data is
+messy: "Female", "14/03/2024", "BP systolic", "pulse ox reading". Its rules turn most values
+into CDISC terms. For a value the rules can't map, `StandardizationAgent` asks the AI model,
+and the same cage applies: the model sees only the raw value, gives a reason, its answer is
+**blocked unless it is in the CDISC codelist**, and a data manager signs it off:
+
+<!-- run: no -->
+```pulse
+import standardize;
+
+var helper = new StandardizationAgent();
+var p = helper.propose_term("pulse ox reading", "VSTESTCD");
+echo p.value;        // OXYSAT, with the model's reason in p.trace
+echo p.status;       // pending_signoff (an answer like SATS would be blocked)
+signoff(p, by: "Data manager K. Mensah");
+```
+
+`examples/clinical-trial/trial_pipeline.pulse` uses it in a whole trial, from the eCRF to
+SDTM files.
+
 ## Try it
 
 1. Change the fever agent's constraint to `dose <= 200 mg` and see the proposal blocked.

@@ -1,0 +1,240 @@
+/// Clinical data standardization agents: turn messy source data ("Female", "14/03/2024",
+/// "mmol/l", "BP systolic", "po") into CDISC controlled terms and ISO 8601 dates.
+///
+/// Rules come first: they are fast, free and give the same answer every time. Only a value the
+/// rules can't map goes to StandardizationAgent, which asks an AI model inside Pulse's safety
+/// cage: it sees only the raw value (never patient details), must give a reason, its answer
+/// must be in the CDISC codelist or it is blocked, and a person signs it off before use.
+/// The codelists come from the cdisc library, which this library imports.
+
+import cdisc;
+
+/// The outcome of standardizing one value. method: "rule", "agent" or "unmapped".
+class Mapping {
+    target: Text;
+    raw: Text;
+    value: Text;
+    method: Text;
+    note: Text = "";
+
+    action mapped() -> bool { return !self.value.is_empty(); }
+    action describe() -> Text {
+        Text n = self.note.is_empty() ? "" : " ({self.note})";
+        return "{self.target}: \"{self.raw}\" -> \"{self.value}\" by {self.method}{n}";
+    }
+}
+
+/// Lower case, punctuation turned into spaces, single spaces.
+function Text clean(Text raw) {
+    return raw.lower().replace_all("[^a-z0-9%/^.]+", " ").trim();
+}
+
+/// Look a cleaned value up in a synonym table ("" when it isn't there).
+function Text lookup(Map<Text, Text> table, Text raw) {
+    return table.get(clean(raw), "");
+}
+
+// ---- rules -------------------------------------------------------------------------------
+
+/// SEX: "M", "F", "U" or "".
+function Text std_sex(Text raw) {
+    return lookup({"m": "M", "male": "M", "man": "M", "boy": "M", "f": "F", "female": "F", "woman": "F",
+                   "girl": "F", "u": "U", "unknown": "U", "not known": "U"}, raw);
+}
+
+/// NY: "Y", "N", "U", "NA" or "".
+function Text std_yes_no(Text raw) {
+    return lookup({"y": "Y", "yes": "Y", "true": "Y", "1": "Y", "n": "N", "no": "N", "false": "N", "0": "N",
+                   "u": "U", "unknown": "U", "na": "NA", "n/a": "NA", "not applicable": "NA"}, raw);
+}
+
+/// The month number of a month name or abbreviation (0 when it isn't one).
+function int month_number(Text name) {
+    List<Text> months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    Text m = name.trim().lower();
+    if (m.length < 3) { return 0; }
+    return months.index_of(m.substring(0, 3)) + 1;
+}
+
+/// Two digits: 3 gives "03".
+function Text two(Number n) { return n < 10 ? "0" + n : "" + n; }
+
+/// A day, month and year as an ISO 8601 date, or "" when they are not a real date.
+function Text iso(Number y, Number m, Number d) {
+    if (m < 1 || m > 12 || d < 1 || y < 1900 || y > 2100) { return ""; }
+    List<int> days = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if (d > days[m - 1]) { return ""; }
+    return "{y}-{two(m)}-{two(d)}";
+}
+
+/// A date as ISO 8601 (YYYY-MM-DD, or YYYY-MM when the day is missing), or "".
+/// Reads 2024-03-14, 2024/03/14, 14/03/2024, 14-03-2024, 14.03.2024, 14 Mar 2024, 14-Mar-2024,
+/// March 14, 2024 and Mar 2024. With numbers only, day_first decides between 03/04/2024 as
+/// 3 April (true) or 4 March (false).
+function Text std_date(Text raw, bool day_first) {
+    Text s = raw.trim().replace(",", " ").replace_all("[/.\\- ]+", " ").trim();
+    List<Text> p = s.split(" ");
+    if (p.length == 3) {
+        if (is_number(p[0]) && is_number(p[1]) && is_number(p[2])) {
+            if (p[0].length == 4) { return iso(number(p[0]), number(p[1]), number(p[2])); }
+            if (p[2].length == 4) {
+                return day_first ? iso(number(p[2]), number(p[1]), number(p[0])) : iso(number(p[2]), number(p[0]), number(p[1]));
+            }
+            return "";
+        }
+        if (is_number(p[0]) && month_number(p[1]) > 0 && is_number(p[2])) {
+            return iso(number(p[2]), month_number(p[1]), number(p[0]));
+        }
+        if (month_number(p[0]) > 0 && is_number(p[1]) && is_number(p[2])) {
+            return iso(number(p[2]), month_number(p[0]), number(p[1]));
+        }
+    }
+    if (p.length == 2) {
+        if (is_number(p[0]) && p[0].length == 4 && is_number(p[1]) && number(p[1]) >= 1 && number(p[1]) <= 12) {
+            return p[0] + "-" + two(number(p[1]));
+        }
+        if (month_number(p[0]) > 0 && is_number(p[1]) && p[1].length == 4) {
+            return p[1] + "-" + two(month_number(p[0]));
+        }
+    }
+    return "";
+}
+
+/// True when a numeric date like 03/04/2024 could be either day-first or month-first.
+function bool date_ambiguous(Text raw) {
+    List<Text> p = raw.trim().replace_all("[/.\\- ]+", " ").split(" ");
+    if (p.length != 3 || p[2].length != 4 || !is_number(p[0]) || !is_number(p[1])) { return false; }
+    return number(p[0]) <= 12 && number(p[1]) <= 12 && p[0] != p[1];
+}
+
+/// A unit in its standard form: "mmol/l" -> "mmol/L", "°C" -> "C", "bpm" -> "beats/min", or "".
+function Text std_unit(Text raw) {
+    Text u = raw.trim().lower().replace("µ", "u").replace("μ", "u").replace("°", "").replace(" ", "");
+    Map<Text, Text> m = {
+        "mmhg": "mmHg", "bpm": "beats/min", "beats/min": "beats/min", "/min": "beats/min", "b/min": "beats/min",
+        "breaths/min": "breaths/min", "rpm": "breaths/min", "c": "C", "degc": "C", "celsius": "C", "deg": "C",
+        "kg": "kg", "kgs": "kg", "kilograms": "kg", "g": "g", "cm": "cm", "m": "m", "%": "%", "percent": "%",
+        "kg/m2": "kg/m2", "kg/m^2": "kg/m2", "mmol/l": "mmol/L", "umol/l": "umol/L", "mg/dl": "mg/dL",
+        "g/dl": "g/dL", "g/l": "g/L", "mg/l": "mg/L", "u/l": "U/L", "iu/l": "U/L", "x10^9/l": "10^9/L",
+        "10^9/l": "10^9/L", "x10e9/l": "10^9/L", "10*9/l": "10^9/L", "x10^12/l": "10^12/L", "mmol/mol": "mmol/mol"};
+    return m.get(u, "");
+}
+
+/// VSTESTCD from a vital-sign name: "BP systolic" -> "SYSBP", "SpO2" -> "OXYSAT", or "".
+function Text std_vs_test(Text raw) {
+    return lookup({
+        "systolic": "SYSBP", "sbp": "SYSBP", "sys bp": "SYSBP", "systolic bp": "SYSBP", "bp systolic": "SYSBP",
+        "systolic blood pressure": "SYSBP", "diastolic": "DIABP", "dbp": "DIABP", "dia bp": "DIABP",
+        "diastolic bp": "DIABP", "bp diastolic": "DIABP", "diastolic blood pressure": "DIABP", "pulse": "PULSE",
+        "pulse rate": "PULSE", "heart rate": "PULSE", "hr": "PULSE", "resp rate": "RESP", "rr": "RESP",
+        "respiratory rate": "RESP", "respirations": "RESP", "temp": "TEMP", "temperature": "TEMP",
+        "body temperature": "TEMP", "weight": "WEIGHT", "wt": "WEIGHT", "body weight": "WEIGHT", "height": "HEIGHT",
+        "ht": "HEIGHT", "length": "HEIGHT", "bmi": "BMI", "body mass index": "BMI", "spo2": "OXYSAT",
+        "sp02": "OXYSAT", "o2 sat": "OXYSAT", "sats": "OXYSAT", "oxygen saturation": "OXYSAT"}, raw);
+}
+
+/// LBTESTCD from a lab test name: "Hb" -> "HGB", "SGPT" -> "ALT", "blood sugar" -> "GLUC", or "".
+function Text std_lb_test(Text raw) {
+    return lookup({
+        "glucose": "GLUC", "blood glucose": "GLUC", "blood sugar": "GLUC", "fbs": "GLUC", "rbs": "GLUC",
+        "sodium": "SODIUM", "na": "SODIUM", "potassium": "K", "k": "K", "chloride": "CL", "cl": "CL",
+        "bicarbonate": "BICARB", "hco3": "BICARB", "bun": "BUN", "blood urea nitrogen": "BUN", "urea": "UREA",
+        "creatinine": "CREAT", "creat": "CREAT", "cr": "CREAT", "albumin": "ALB", "alb": "ALB", "bilirubin": "BILI",
+        "total bilirubin": "BILI", "tbil": "BILI", "alt": "ALT", "sgpt": "ALT", "ast": "AST", "sgot": "AST",
+        "haemoglobin": "HGB", "hemoglobin": "HGB", "hb": "HGB", "hgb": "HGB", "wbc": "WBC", "white cell count": "WBC",
+        "white blood cells": "WBC", "leukocytes": "WBC", "neutrophils": "NEUT", "anc": "NEUT", "platelets": "PLAT",
+        "plt": "PLAT", "platelet count": "PLAT", "hba1c": "HBA1C", "a1c": "HBA1C", "glycated haemoglobin": "HBA1C",
+        "crp": "CRP", "c reactive protein": "CRP", "inr": "INR", "lactate": "LACTATE"}, raw);
+}
+
+/// AESEV: "MILD", "MODERATE", "SEVERE" or "".
+function Text std_severity(Text raw) {
+    return lookup({"mild": "MILD", "1": "MILD", "grade 1": "MILD", "moderate": "MODERATE", "2": "MODERATE",
+                   "grade 2": "MODERATE", "severe": "SEVERE", "3": "SEVERE", "grade 3": "SEVERE", "4": "SEVERE",
+                   "grade 4": "SEVERE"}, raw);
+}
+
+/// AEOUT from an outcome in words, or "".
+function Text std_outcome(Text raw) {
+    return lookup({"recovered": "RECOVERED/RESOLVED", "resolved": "RECOVERED/RESOLVED",
+                   "recovered resolved": "RECOVERED/RESOLVED", "recovered/resolved": "RECOVERED/RESOLVED",
+                   "recovering": "RECOVERING/RESOLVING", "resolving": "RECOVERING/RESOLVING",
+                   "improving": "RECOVERING/RESOLVING", "not recovered": "NOT RECOVERED/NOT RESOLVED",
+                   "ongoing": "NOT RECOVERED/NOT RESOLVED", "continuing": "NOT RECOVERED/NOT RESOLVED",
+                   "with sequelae": "RECOVERED/RESOLVED WITH SEQUELAE", "sequelae": "RECOVERED/RESOLVED WITH SEQUELAE",
+                   "fatal": "FATAL", "died": "FATAL", "death": "FATAL", "unknown": "UNKNOWN"}, raw);
+}
+
+/// ROUTE from a route in words or as a prescription abbreviation, or "".
+function Text std_route(Text raw) {
+    return lookup({"po": "ORAL", "oral": "ORAL", "by mouth": "ORAL", "iv": "INTRAVENOUS", "intravenous": "INTRAVENOUS",
+                   "im": "INTRAMUSCULAR", "intramuscular": "INTRAMUSCULAR", "sc": "SUBCUTANEOUS",
+                   "sq": "SUBCUTANEOUS", "subcut": "SUBCUTANEOUS", "subcutaneous": "SUBCUTANEOUS", "top": "TOPICAL",
+                   "topical": "TOPICAL", "inh": "INHALATION", "inhaled": "INHALATION", "neb": "INHALATION",
+                   "pr": "RECTAL", "rectal": "RECTAL", "nasal": "NASAL", "patch": "TRANSDERMAL"}, raw);
+}
+
+/// Standardize one value with the rules. target: SEX, NY, AESEV, OUT, ROUTE, VSTESTCD, LBTESTCD,
+/// UNIT or DATE (day first). A value already in its codelist is kept as it is.
+function Mapping standardize(Text target, Text raw) {
+    Text v = "";
+    Text note = "";
+    switch (target) {
+        case "SEX" -> v = std_sex(raw);
+        case "NY" -> v = std_yes_no(raw);
+        case "AESEV" -> v = std_severity(raw);
+        case "OUT" -> v = std_outcome(raw);
+        case "ROUTE" -> v = std_route(raw);
+        case "VSTESTCD" -> v = std_vs_test(raw);
+        case "LBTESTCD" -> v = std_lb_test(raw);
+        case "UNIT" -> v = std_unit(raw);
+        case "DATE" -> {
+            v = std_date(raw, true);
+            if (date_ambiguous(raw)) { note = "day/month order assumed day first: check the source"; }
+        }
+        default -> throw "unknown target: " + target + " (use SEX, NY, AESEV, OUT, ROUTE, VSTESTCD, LBTESTCD, UNIT or DATE)";
+    }
+    if (v.is_empty() && target != "UNIT" && target != "DATE" && codelist(target).contains(raw.trim())) {
+        v = raw.trim();
+    }
+    return Mapping(target: target, raw: raw, value: v, method: v.is_empty() ? "unmapped" : "rule", note: note);
+}
+
+/// Standardize a whole column; returns one Mapping per value.
+function List<Mapping> standardize_all(Text target, List<Text> raws) {
+    return raws.map(r -> standardize(target, r));
+}
+
+/// The values the rules couldn't map: the work list for the agent and for people.
+function List<Mapping> unmapped(List<Mapping> results) {
+    return results.filter(m -> !m.mapped());
+}
+
+/// Share of values the rules mapped.
+function percent mapped_share(List<Mapping> results) {
+    if (results.is_empty()) { return 100 percent; }
+    return results.count(m -> m.mapped()) / results.length * 100 percent;
+}
+
+/// A mapping made from an agent proposal once a person has signed it off.
+function Mapping from_proposal(Text target, Text raw, Text approved_value, Text reviewer) {
+    if (!codelist(target).contains(approved_value)) { throw "\"{approved_value}\" is not in codelist {target}"; }
+    return Mapping(target: target, raw: raw, value: approved_value, method: "agent", note: "signed off by " + reviewer);
+}
+
+// ---- the agent ---------------------------------------------------------------------------
+
+/// Maps a value the rules couldn't to one term of a CDISC codelist, using an AI model.
+/// Its answer is blocked unless it is in the codelist, and it needs a person's sign-off.
+agent StandardizationAgent {
+    function Text propose_term(Text raw, Text target) {
+        Text options = codelist(target).join(", ");
+        var answer = consult("Map this clinical data value to exactly one CDISC controlled term. Value: '{raw}'. " +
+                             "Codelist {target}: {options}. Answer with the term only.", expect: Text);
+        return answer.value because answer.reason;
+    }
+
+    constraint in_codelist(Text term, Text raw, Text target) {
+        require codelist(target).contains(term) else "'{term}' is not in codelist {target}";
+    }
+}

@@ -90,6 +90,11 @@ The libraries available today:
 | `maternal` | due date, gestational age, antenatal checks, pre-eclampsia, Bishop score, partograph, PPH |
 | `meds` | dose times, quantities to dispense, high-alert medicines, interactions, reconciliation |
 | `oncology` | ECOG, TNM, carboplatin dose, dose banding, RECIST, febrile neutropenia |
+| `trials` | studies, eligibility, block randomisation, visit windows, deviations |
+| `ecrf` | OpenClinica-style forms, edit checks and queries, locking, CDISC ODM export |
+| `safety` | adverse events, CTCAE grades, seriousness, causality, SUSAR deadlines, MedDRA codes |
+| `cdisc` | SDTM DM/AE/VS/LB/CM, ADaM ADSL, controlled terms, Dataset-JSON |
+| `standardize` | data standardization agents: messy source values to CDISC terms |
 
 Libraries build on each other instead of repeating each other: `scores` uses `gcs`,
 `maternal` uses `vitals`, and `oncology` uses `renal`, `dosing` and `labs`. Installing a
@@ -99,8 +104,9 @@ libraries declare the same name, so one program can import them all.
 `examples/clinical-tools/` has small working tools built on these libraries: a nutrition
 clinic, an antenatal visit, discharge medicines and a pre-chemotherapy check.
 
-More libraries for clinical trials (CDISC, MedDRA, OpenClinica-style
-eCRFs), bioinformatics and data standards (FHIR, OMOP) are being built next.
+Libraries for bioinformatics and health data standards (FHIR, HL7, OMOP, openEHR) are being
+built next. `examples/clinical-trial/` runs a whole trial pipeline, from an eCRF to SDTM
+Dataset-JSON files.
 
 For example, with `renal` and `labs` installed:
 
