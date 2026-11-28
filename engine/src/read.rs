@@ -172,8 +172,9 @@ fn field_default(vm: &mut Vm, cid: usize, i: usize) -> R<Option<Value>> {
     }
 }
 
-fn new_obj(cid: usize, fields: Vec<Option<Value>>, deid: bool) -> Value {
-    Value::Obj(Rc::new(Obj { class: cid as u32, fields: std::cell::RefCell::new(fields), deid }))
+fn new_obj(vm: &mut Vm, cid: usize, fields: Vec<Option<Value>>, deid: bool) -> Value {
+    let uid = vm.next_uid();
+    Value::Obj(Rc::new(Obj { uid, class: cid as u32, fields: std::cell::RefCell::new(fields), deid }))
 }
 
 /// An object from text values (a CSV row), with every check a literal gets.
@@ -203,7 +204,7 @@ fn build_from_text(vm: &mut Vm, cid: usize, texts: &[(String, Option<String>)], 
         }
         out.push(Some(v));
     }
-    Ok(new_obj(cid, out, false))
+    Ok(new_obj(vm, cid, out, false))
 }
 
 /// CSV as Python's csv module reads it (the "excel" dialect).
@@ -427,7 +428,7 @@ fn from_plain(vm: &mut Vm, data: &J, t: &J, place: &str) -> R<Result<Value, Stri
                 }
                 fields.push(Some(v));
             }
-            ok(new_obj(cid, fields, deid))
+            ok(new_obj(vm, cid, fields, deid))
         }
         _ => bad(format!("{place}: cannot read {}", t["s"].as_str().unwrap_or("this type"))),
     }

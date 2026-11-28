@@ -133,10 +133,13 @@ def cmd_run(path: str, check_only: bool, mock: str | None = None,
     exe = _rust_engine(engine)
     if exe is False:
         return 1
-    if exe and not mock and not user_name:
+    user = {"name": user_name, "role": user_role, "department": user_dept or ""} if user_name else None
+    if exe and not mock:
         from .engine import Unsupported, run as rust_run
         try:
-            rust_run(prog, syms, exe)
+            # output passes straight through, unless stdout was redirected inside Python
+            out = None if sys.stdout is sys.__stdout__ else print
+            rust_run(prog, syms, exe, out=out, user=user)
             return 0
         except Unsupported as u:
             if engine == "rust":
@@ -154,7 +157,6 @@ def cmd_run(path: str, check_only: bool, mock: str | None = None,
             print(f"pulse: {e}", file=sys.stderr)
             return 1
     try:
-        user = {"name": user_name, "role": user_role, "department": user_dept or ""} if user_name else None
         Interpreter(syms, model=model, user=user).run(prog)
     except PulseError as e:
         sys.stdout.flush()

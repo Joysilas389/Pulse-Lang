@@ -67,6 +67,9 @@ pub enum Op {
     Convert(u32),
     CheckLimit(u32, u32, u32),
     Unsupported(u32),
+    MakeAgent(u32),
+    Object,
+    SetTrace,
 }
 
 pub enum Handler {
@@ -118,6 +121,23 @@ pub struct ClassInfo {
     pub methods: HashMap<String, u32>,
 }
 
+/// A constraint or review: a function (self, value, context...) and, for each agent action it
+/// may check, the action inputs its context parameters bind to (None: it does not apply).
+pub struct Check {
+    pub name: String,
+    pub num: Option<u32>,
+    pub func: u32,
+    pub bindings: HashMap<String, Option<Vec<String>>>,
+}
+
+pub struct AgentInfo {
+    pub name: String,
+    pub methods: HashMap<String, (u32, bool)>,
+    pub constraints: Vec<Check>,
+    pub reviews: Vec<Check>,
+    pub signoff_roles: Vec<String>,
+}
+
 pub struct Program {
     pub units: UnitTable,
     pub funcs: Vec<Func>,
@@ -138,6 +158,9 @@ pub struct Program {
     pub unsupported_items: Vec<String>,
     pub code_names: HashMap<String, HashMap<String, String>>,
     pub types: Vec<J>,
+    pub agents: Vec<AgentInfo>,
+    pub agent_ids: HashMap<String, u32>,
+    pub user: Option<(String, String)>,
 }
 
 impl Program {
@@ -164,6 +187,7 @@ pub const BUILTINS: &[&str] = &[
     "to_json", "write_json", "read_text", "write_text", "append_text", "file_exists", "set", "queue",
     "hl7_field", "hl7_segments", "pseudonymize", "ICD10", "ICD11", "LOINC", "SNOMED",
     "load", "from_json", "read_json", "now", "wait", "audit_log", "verify_audit",
+    "panel", "resolve", "signoff", "administer", "doses_given", "total_given",
 ];
 
 struct Loop {
@@ -183,6 +207,7 @@ struct FnState {
     owner: Option<String>,
     calls: Vec<u32>,
     unsupported: Vec<String>,
+    agent: bool,
 }
 
 impl FnState {
@@ -198,6 +223,7 @@ impl FnState {
             owner,
             calls: vec![],
             unsupported: vec![],
+            agent: false,
         }
     }
 }
@@ -246,6 +272,9 @@ impl<'a> Compiler<'a> {
                 unsupported_items: vec![],
                 code_names: HashMap::new(),
                 types: vec![],
+                agents: vec![],
+                agent_ids: HashMap::new(),
+                user: None,
             },
             st: vec![],
             func_ids: HashMap::new(),
@@ -447,6 +476,47 @@ impl<'a> Compiler<'a> {
                 self.p.classes[cid].methods.insert(mname.clone(), id);
             }
         }
+        // agents: actions (self is the agent), constraints and reviews
+        let mut agent_pending: Vec<(u32, &'a J, String)> = vec![];
+        let mut check_pending: Vec<(u32, &'a J, String)> = vec![];
+        if let Some(u) = j["user"].as_object() {
+            let g = |k: &str| u.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+            self.p.user = Some((g("name"), g("role")));
+        }
+        for (aname, a) in j["agents"].as_object().into_iter().flatten() {
+            let aid = self.p.agents.len() as u32;
+            self.p.agent_ids.insert(aname.clone(), aid);
+            let mut methods = HashMap::new();
+            for (mname, m) in a["methods"].as_object().into_iter().flatten() {
+                let id = self.reserve(&format!("{aname}.{mname}"));
+                methods.insert(mname.clone(), (id, m["consult"].as_bool().unwrap_or(false)));
+                agent_pending.push((id, m, aname.clone()));
+            }
+            let mut checks = |key: &str, c: &mut Self| -> Vec<Check> {
+                let mut out = vec![];
+                for cj in a[key].as_array().into_iter().flatten() {
+                    let id = c.reserve(&format!("{aname}.{} {key}", s(cj, "name")));
+                    let num = c.numtype(&cj["num"]);
+                    let ctx: Vec<String> = cj["context"].as_array().into_iter().flatten()
+                        .map(|x| x.as_str().unwrap_or("").to_string()).collect();
+                    let mut bindings = HashMap::new();
+                    for (mk, b) in cj["bindings"].as_object().into_iter().flatten() {
+                        let v = b.as_object().map(|bm| {
+                            ctx.iter().map(|n| bm.get(n).and_then(|x| x.as_str()).unwrap_or("").to_string()).collect()
+                        });
+                        bindings.insert(mk.clone(), v);
+                    }
+                    out.push(Check { name: s(cj, "name").to_string(), num, func: id, bindings });
+                    check_pending.push((id, cj, aname.clone()));
+                }
+                out
+            };
+            let constraints = checks("constraints", &mut self);
+            let reviews = checks("reviews", &mut self);
+            let roles = a["signoff_roles"].as_array().into_iter().flatten()
+                .map(|x| x.as_str().unwrap_or("").to_string()).collect();
+            self.p.agents.push(AgentInfo { name: aname.clone(), methods, constraints, reviews, signoff_roles: roles });
+        }
         // field types and limits
         for (cname, c) in j["classes"].as_object().into_iter().flatten() {
             let cid = self.p.class_ids[cname] as usize;
@@ -470,6 +540,20 @@ impl<'a> Compiler<'a> {
         }
         for (id, f, owner) in pending {
             self.function(id, f, owner);
+        }
+        for (id, m, aname) in agent_pending {
+            self.function_with(id, m, Some(aname.clone()), true);
+            let aid = self.p.agent_ids[&aname] as usize;
+            let cons: Vec<u32> = self.p.agents[aid].constraints.iter().map(|c| c.func).collect();
+            self.p.funcs[id as usize].calls.extend(cons);
+        }
+        for (id, cj, aname) in check_pending {
+            let mut params = vec![serde_json::json!({"name": s(cj, "param"), "num": cj["num"].clone(), "default": null})];
+            for n in cj["context"].as_array().into_iter().flatten() {
+                params.push(serde_json::json!({"name": n, "num": null, "default": null}));
+            }
+            let f = serde_json::json!({"params": params, "ret": null, "body": cj["body"].clone()});
+            self.function_with(id, &f, Some(aname), false);
         }
         // consts, main and tests
         let consts = &j["consts"];
@@ -538,7 +622,12 @@ impl<'a> Compiler<'a> {
     }
 
     fn function(&mut self, id: u32, f: &J, owner: Option<String>) {
+        self.function_with(id, f, owner, false)
+    }
+
+    fn function_with(&mut self, id: u32, f: &J, owner: Option<String>, agent: bool) {
         let mut st = FnState::new(owner.clone());
+        st.agent = agent;
         let mut names = vec![];
         if owner.is_some() {
             st.scopes[0].insert("self".into(), 0);
@@ -572,6 +661,10 @@ impl<'a> Compiler<'a> {
         self.st.push(st);
         self.block_flat(&f["body"]);
         self.emit(Op::Nil);
+        if agent {
+            self.emit(Op::Nil);
+            self.emit(Op::SetTrace);
+        }
         self.emit(Op::Return);
         let st = self.st.pop().unwrap();
         self.finish(id, st);
@@ -746,7 +839,14 @@ impl<'a> Compiler<'a> {
                 } else {
                     self.expr(&n["expr"]);
                 }
-                if !n["because"].is_null() {
+                if self.st.last().unwrap().agent {
+                    if n["because"].is_null() {
+                        self.emit(Op::Nil);
+                    } else {
+                        self.expr(&n["because"]);
+                    }
+                    self.emit(Op::SetTrace);
+                } else if !n["because"].is_null() {
                     self.expr(&n["because"]);
                     self.emit(Op::Pop);
                 }
@@ -823,6 +923,10 @@ impl<'a> Compiler<'a> {
                 let p = self.pos(n);
                 self.emit(Op::AssertFail(p | 0x8000_0000));
                 self.patch(ok);
+            }
+            "Object" => {
+                self.expr(&n["message"]);
+                self.emit(Op::Object);
             }
             other => self.unsupported(other),
         }
@@ -1183,7 +1287,8 @@ impl<'a> Compiler<'a> {
                 let nid = self.name_id(&method);
                 let cs = self.callsite(nid, &method, np, kw, n);
                 // every method with this name may run
-                let ids: Vec<u32> = self.p.classes.iter().filter_map(|c| c.methods.get(&method).copied()).collect();
+                let mut ids: Vec<u32> = self.p.classes.iter().filter_map(|c| c.methods.get(&method).copied()).collect();
+                ids.extend(self.p.agents.iter().filter_map(|a| a.methods.get(&method).map(|m| m.0)));
                 self.st.last_mut().unwrap().calls.extend(ids);
                 self.emit(Op::CallMethod(cs));
             }
@@ -1191,6 +1296,8 @@ impl<'a> Compiler<'a> {
                 let name = s(f, "name").to_string();
                 if let Some(&cid) = self.p.class_ids.get(&name) {
                     self.construct(cid, n);
+                } else if let Some(&aid) = self.p.agent_ids.get(&name) {
+                    self.emit(Op::MakeAgent(aid));
                 } else if let Some(nt) = self.nominals.get(&name).copied() {
                     let args = n["args"].as_array().cloned().unwrap_or_default();
                     if let Some(a) = args.first() {
@@ -1218,6 +1325,10 @@ impl<'a> Compiler<'a> {
                             let id = (self.p.unit_list.len() - 1) as u32;
                             self.p.callsites[cs as usize].kw.push(format!("#units{id}"));
                         }
+                    }
+                    if name == "panel" {
+                        let ids: Vec<u32> = self.p.agents.iter().flat_map(|a| a.reviews.iter().map(|r| r.func)).collect();
+                        self.st.last_mut().unwrap().calls.extend(ids);
                     }
                     self.emit(Op::Builtin(cs));
                 } else {

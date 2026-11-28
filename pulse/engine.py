@@ -48,10 +48,10 @@ def _error(text: str) -> PulseError:
     return PulseError(d["kind"], d["message"], d["line"], d["col"], d.get("hint"), file=d.get("file") or None)
 
 
-def run(prog, syms, exe: str, out=None) -> None:
+def run(prog, syms, exe: str, out=None, user: dict | None = None) -> None:
     """Run the main code. Output goes to `out` (a function taking one line) or to stdout.
     Raises Unsupported (nothing ran) or PulseError (a runtime error)."""
-    data = export(prog, syms).encode()
+    data = export(prog, syms, user).encode()
     fd, report = tempfile.mkstemp(prefix="pulse-engine-", suffix=".txt")
     os.close(fd)
     try:

@@ -11,6 +11,7 @@ pub type Units = Option<Rc<Vec<(u16, i8)>>>;
 
 #[derive(Clone)]
 pub struct Obj {
+    pub uid: u64,
     pub class: u32,
     pub fields: RefCell<Vec<Option<Value>>>,
     pub deid: bool,
@@ -36,6 +37,22 @@ pub enum Value {
     Set(Rc<RefCell<Vec<Value>>>),
     Queue(Rc<RefCell<Vec<QEntry>>>),
     Code(Rc<str>, Rc<str>),
+    Agent(u32),
+    Proposal(Rc<RefCell<Proposal>>),
+}
+
+/// What an agent proposes; it waits inside the safety cage until a clinician signs it off.
+pub struct Proposal {
+    pub value: Value,
+    pub trace: Value,
+    pub source: String,
+    pub status: String,
+    pub violations: Vec<String>,
+    pub signed_by: Option<String>,
+    pub inputs: Vec<(String, Value)>,
+    pub method: Option<String>,
+    pub conflicts: Vec<String>,
+    pub reviews: Vec<String>,
 }
 
 /// A queue entry: priority tier (0 with a priority, 1 without), priority, order added, value.
@@ -98,6 +115,8 @@ impl Value {
             Value::Set(x) => Key::Other(Rc::as_ptr(x) as *const u8 as usize),
             Value::Queue(q) => Key::Other(Rc::as_ptr(q) as *const u8 as usize),
             Value::Code(a, b) => Key::Code(a.clone(), b.clone()),
+            Value::Agent(a) => Key::Other(*a as usize),
+            Value::Proposal(p) => Key::Other(Rc::as_ptr(p) as *const u8 as usize),
         }
     }
 }

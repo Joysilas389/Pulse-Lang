@@ -114,6 +114,26 @@ class Exporter:
             out["file"] = f
         return out
 
+    @staticmethod
+    def uses_consult(body) -> bool:
+        found = False
+
+        def walk(n):
+            nonlocal found
+            if found:
+                return
+            if isinstance(n, A.Consult):
+                found = True
+            elif isinstance(n, list):
+                for x in n:
+                    walk(x)
+            elif isinstance(n, A.Node):
+                for v in vars(n).values():
+                    if isinstance(v, (list, A.Node)):
+                        walk(v)
+        walk(body)
+        return found
+
     def method(self, mi):
         return {"name": mi.name, "owner": mi.owner,
                 "params": [{"name": pname, "num": self.num_type(ptype), "default": self.node(p.default)}
@@ -135,6 +155,29 @@ class Exporter:
                            for fn, fi in ci.fields.items()],
                 "methods": {mn: self.method(mi) for mn, mi in ci.methods.items()},
             }
+        all_methods = [(an, mn, mi) for an, ai in s.agents.items() for mn, mi in ai.methods.items()]
+
+        def cons(c, by_method):
+            return {"name": c.name, "param": c.param, "num": self.num_type(c.type),
+                    "context": [n for n, _ in c.context], "body": self.node(c.decl.body),
+                    "bindings": by_method(c)}
+        agents = {}
+        for an, ai in s.agents.items():
+            methods = {}
+            for mn, mi in ai.methods.items():
+                m = self.method(mi)
+                m["consult"] = self.uses_consult(mi.decl.body)
+                methods[mn] = m
+            agents[an] = {
+                "methods": methods,
+                "constraints": [cons(c, lambda c, ai=ai: {mn: self.resolver.constraint_binding(c, mi)
+                                                          for mn, mi in ai.methods.items()})
+                                for c in ai.constraints],
+                "reviews": [cons(r, lambda r: {f"{a}.{mn}": self.resolver.constraint_binding(r, mi)
+                                               for a, mn, mi in all_methods})
+                            for r in ai.reviews],
+                "signoff_roles": list(ai.decl.signoff_roles),
+            }
         consts, main, unsupported = [], [], []
         for item in prog.items:
             if isinstance(item, A.Let) and item.const:
@@ -142,7 +185,9 @@ class Exporter:
             elif isinstance(item, (A.ClassDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport,
                                    A.EnumDecl, A.TestDecl, A.ProtocolDecl)):
                 continue
-            elif isinstance(item, (A.AgentDecl, A.DepartmentDecl, A.OnDecl, A.ConstraintDecl)):
+            elif isinstance(item, A.AgentDecl):
+                continue
+            elif isinstance(item, (A.DepartmentDecl, A.OnDecl, A.ConstraintDecl)):
                 unsupported.append(type(item).__name__)
             else:
                 main.append(self.node(item))
@@ -157,9 +202,12 @@ class Exporter:
             "main": main,
             "tests": [{"name": t.name, "body": self.node(t.body), "line": t.line} for t in s.tests],
             "unsupported": unsupported,
+            "agents": agents,
             "codes": {sysname: dict(table) for sysname, table in NAMES.items()},
         }
 
 
-def export(prog, syms) -> str:
-    return json.dumps(Exporter(syms).program(prog), separators=(",", ":"))
+def export(prog, syms, user: dict | None = None) -> str:
+    data = Exporter(syms).program(prog)
+    data["user"] = user
+    return json.dumps(data, separators=(",", ":"))

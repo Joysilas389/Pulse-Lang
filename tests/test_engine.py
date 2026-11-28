@@ -54,7 +54,7 @@ try { echo [1][5]; } catch (e) { echo e; }
         self.assertEqual(rust(src), ["caught bad", "done", "index 5 out of range for list of length 1"])
 
     def test_unsupported_runs_nothing(self):
-        prog, syms, _ = compile_source('echo "a";\naudit_log();\n', "t.pulse")
+        prog, syms, _ = compile_source('echo "a";\necho http_get("http://localhost:9/x");\n', "t.pulse")
         out = []
         with self.assertRaises(Unsupported):
             run(prog, syms, EXE, out=out.append)

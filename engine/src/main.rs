@@ -6,6 +6,7 @@
 //! error (JSON on standard error), 3 the program uses something this engine does not run yet
 //! (nothing was executed, so the Python engine can run it instead).
 
+mod agent;
 mod audit;
 mod builtins;
 mod compile;
@@ -129,6 +130,7 @@ fn real_main() -> i32 {
         let mut lines = vec![];
         for (name, f) in tests {
             *machine.clock() = 0.0;
+            machine.history.clear();
             let line = match machine.call(f, vec![]) {
                 Ok(_) => format!("{{\"name\":{},\"error\":null}}", json_str(&name)),
                 Err(e) => {
