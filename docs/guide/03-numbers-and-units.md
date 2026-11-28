@@ -250,6 +250,24 @@ Body surface area: 1.75 m^2
 Dividing a quantity by `1` of its unit gives a plain number in that unit. That's the
 honest way to say "from here on, this is just a number".
 
+`pow(a, b)` raises a to the power b, and `ln`, `exp` and `log10` give logarithms. They work
+on plain numbers, since the logarithm of 5 kg has no meaning. MELD and similar scores use
+them:
+
+```pulse
+echo pow(2, 10);
+echo round(ln(10), 3);
+echo round(exp(1), 3);
+echo log10(1000);
+```
+
+```output
+1024
+2.303
+2.718
+3
+```
+
 ## Types with a clinical meaning
 
 A systolic and a diastolic pressure are both in `mmHg`, but mixing them up is a serious

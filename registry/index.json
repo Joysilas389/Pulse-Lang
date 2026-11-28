@@ -16,6 +16,21 @@
         }
       }
     },
+    "dosing": {
+      "description": "Dose calculations: body surface area, ideal and adjusted body weight, dose by weight or surface with ceilings, renal adjustment, volumes, infusion rates, drip rates, dilutions",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "3de625b97017be3216ded26a679a4e4592bd1fd14d22e131c966941822d7d4ff",
+            "dosing.pulse": "959b019b7ada3e8bfc9ebf818c536aae387de13582213bae10eb2f5099b4cd37",
+            "dosing_test.pulse": "5f8d66990973924ac94f170b55677f69fa14e0ae22fb96364b777ed6ab5c95b1"
+          },
+          "main": "dosing.pulse"
+        }
+      }
+    },
     "fluids": {
       "description": "Holliday-Segar maintenance fluids (4-2-1 and 100-50-20 rules) and dehydration deficit for children",
       "latest": "1.0.0",
@@ -43,6 +58,81 @@
             "gcs_test.pulse": "d5eaa8451797deee948cd3b2a7f5e047c0bed5b88fdd157c18285ff35338c210"
           },
           "main": "gcs.pulse"
+        }
+      }
+    },
+    "labs": {
+      "description": "Laboratory results: reference ranges, L/H/LL/HH flags, WHO anaemia grades, conventional/SI unit conversion, HbA1c, anion gap, corrected calcium and sodium, osmolality, LDL",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "b119428c34c09e148ec2b7e1390643fa5ac4237d90b2e064e9ea4c532328f64a",
+            "labs.pulse": "e82895c0eb6a4fd409365d3b31fd62cb64732698a3f78c9a493a02e01173c2cf",
+            "labs_test.pulse": "c0a78b757153bace9d0747c615a348dc2058396d2c8f3da96e43540ca761fbad"
+          },
+          "main": "labs.pulse"
+        }
+      }
+    },
+    "renal": {
+      "description": "Kidney function: eGFR (CKD-EPI 2021, bedside Schwartz), Cockcroft-Gault creatinine clearance, KDIGO CKD, albuminuria and AKI stages, renal dose bands",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "abf8c2b286eb7935468c620d3809b631e8428d2c69ab14e3a9f0da0245a72981",
+            "renal.pulse": "188df60e82425b016b9ff67d90ed849146ae4f2b87dd9602667c2eb290aa30d2",
+            "renal_test.pulse": "7606f71f6312cc7eb256b2ec2b727367c8c48f2803fbdde9162ae28238c14bcc"
+          },
+          "main": "renal.pulse"
+        }
+      }
+    },
+    "scores": {
+      "description": "Clinical scores: GCS, APGAR, CURB-65, CHA2DS2-VASc, HAS-BLED, Wells PE, McIsaac, Child-Pugh, MELD",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "143f8403dc1cb264fb95f9d9dc7408009a6363dfad6498d89178e1883dd6186f",
+            "scores.pulse": "cb727b0c4f02984c6f89f0c181c39c899e7972facfc154b9ba78e7241d508886",
+            "scores_test.pulse": "8691592fc4a361020cdd759d448a8dbe206a6cbc21c773a59de40b8964d1a88d"
+          },
+          "main": "scores.pulse"
+        }
+      }
+    },
+    "terminology": {
+      "description": "Clinical terminologies: ICD-11 and ICD-10 chapters, ICD-11 stems and extension codes, a starter ICD-10 to ICD-11 map, LOINC and SNOMED CT check digits, common LOINC and SNOMED codes",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "f97d4f2f4ce2e42908211a8e8cec424443d2e308868b61275756b000169991d7",
+            "terminology.pulse": "0c95196cf4764ac676509fd04846bb1d8cdd43d6063b2549888042904b22c751",
+            "terminology_test.pulse": "8fe9823fc639bafb2b018912f51a03f5b4ca84132651c3594c037b4867e5e6ae"
+          },
+          "main": "terminology.pulse"
+        }
+      }
+    },
+    "vitals": {
+      "description": "Vital signs: NEWS2 with its response, qSOFA, SIRS, shock index, mean arterial pressure, APLS normal ranges for children, IMCI fast breathing",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "88c64cbdf53817009d8500c9497bcb58d7fa3a670cef346c6886720a316a6dc1",
+            "vitals.pulse": "d79b770f786e1e0106a7daa4a6122b2d6f92f6d1734972c4368d9fe3326eaaec",
+            "vitals_test.pulse": "6e878769ee265fe20803224c27ff0408a8c4db86d0084f77a8d6184cf020282b"
+          },
+          "main": "vitals.pulse"
         }
       }
     }

@@ -1,0 +1,12 @@
+{
+ "name": "labs",
+ "version": "1.0.0",
+ "description": "Laboratory results: reference ranges, L/H/LL/HH flags, WHO anaemia grades, conventional/SI unit conversion, HbA1c, anion gap, corrected calcium and sodium, osmolality, LDL",
+ "main": "labs.pulse",
+ "files": [
+  "labs.pulse",
+  "labs_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {}
+}

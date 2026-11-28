@@ -1,0 +1,12 @@
+{
+ "name": "renal",
+ "version": "1.0.0",
+ "description": "Kidney function: eGFR (CKD-EPI 2021, bedside Schwartz), Cockcroft-Gault creatinine clearance, KDIGO CKD, albuminuria and AKI stages, renal dose bands",
+ "main": "renal.pulse",
+ "files": [
+  "renal.pulse",
+  "renal_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {}
+}
