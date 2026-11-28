@@ -196,6 +196,9 @@ details, or a default value. Fields that identify a patient must be confidential
   confidential name: Text  fhir "Patient.name" """,
     "KeyError": """A map was read with a key it doesn't have. Check first with map.has(key),
 or use map.get(key, default).""",
+    "Thrown": """Your program ran 'throw "message"' and no 'catch' handled it. Wrap the code in
+  try { ... } catch (e) { ... }
+to handle it. Safety stops (limits, require rules, sign-off) can never be caught.""",
     "LoopLimit": """A while loop ran over 10 million times and was stopped. Check that its
 condition eventually becomes false.""",
 }

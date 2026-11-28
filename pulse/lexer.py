@@ -10,11 +10,15 @@ KEYWORDS = {
     "constraint", "require", "else", "let", "if", "for", "in", "return",
     "because", "true", "false", "and", "or", "not", "type", "self", "none",
     "while", "break", "continue", "review", "object",
+    # Java / PHP style (v1.0)
+    "function", "var", "foreach", "try", "catch", "finally", "throw", "null", "this", "elseif",
 }
 
 # Longest first so that "..", "->", "==" win over single characters.
 SYMBOLS = [
-    "..", "->", "==", "!=", "<=", ">=",
+    "===", "!==", "=>",
+    "..", "->", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=",
+    "!", ";", "?",
     "+", "-", "*", "/", "^", "%", "<", ">", "=", "(", ")", "{", "}", "[", "]",
     ",", ":", ".",
 ]
@@ -76,12 +80,30 @@ def tokenize(src: str) -> list[Token]:
                     advance()
             toks.append(Token("NUMBER", src[start:i], sl, sc))
             continue
+        if c == "$" and i + 1 < n and (src[i + 1].isalpha() or src[i + 1] == "_"):
+            advance()          # PHP style: $name is the same as name
+            c = src[i]
         if c.isalpha() or c == "_":
             start = i
             while i < n and (src[i].isalnum() or src[i] == "_"):
                 advance()
             word = src[start:i]
             toks.append(Token("KEYWORD" if word in KEYWORDS else "IDENT", word, sl, sc))
+            continue
+        if c == "'":           # PHP style: single quotes are plain text, no {interpolation}
+            advance()
+            buf = []
+            while i < n and src[i] != "'":
+                if src[i] == "\n":
+                    raise PulseError("SyntaxError", "unterminated string", sl, sc)
+                if src[i] == "\\" and i + 1 < n and src[i + 1] in "'\\":
+                    advance()
+                buf.append(src[i])
+                advance()
+            if i >= n:
+                raise PulseError("SyntaxError", "unterminated string", sl, sc)
+            advance()
+            toks.append(Token("STRING", "".join(buf), sl, sc))
             continue
         if c == '"':
             advance()
@@ -151,7 +173,7 @@ def tokenize(src: str) -> list[Token]:
         for sym in SYMBOLS:
             if src.startswith(sym, i):
                 advance(len(sym))
-                toks.append(Token("SYMBOL", sym, sl, sc))
+                toks.append(Token("SYMBOL", {"===": "==", "!==": "!="}.get(sym, sym), sl, sc))
                 break
         else:
             raise PulseError("SyntaxError", f"unexpected character {c!r}", sl, sc)

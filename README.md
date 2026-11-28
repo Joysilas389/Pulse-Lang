@@ -1,4 +1,4 @@
-# Pulse (v0.9 prototype)
+# Pulse (v1.0 prototype)
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
 
@@ -85,6 +85,8 @@ safety stop, such as a physiological limit or an unsigned proposal, exits with c
 | Saved records (v0.9) | `records("ward.db")`, `save(child)`, `find(Child)`: versions kept, doses and audit log saved across runs; one run is one transaction |
 | Roles and consent (v0.9) | `signoff by "Nurse", "Doctor"` in an agent; staff sign in to `pulse app --staff staff.csv`; patients without AI consent are never sent to the model |
 | Mini EHR (v0.9) | `examples/ehr/ward.pulse`: admit children, add nurses' notes, fever medicine with schedules across days, and charts, as a phone app with sign-in |
+| Java / PHP style (v1.0) | `int x = 5;`, `function f(Child $c): mg { }`, `String name;` fields, `&&` `\|\|` `!`, `for (int i = 0; i < n; i++)`, `foreach ($xs as $x)`, `x++`, `x += 1`, `c ? a : b`, `new`, `this`, `null`, `echo`, `elseif`, optional `;`. Old style still works, and both can be mixed (`examples/java_style/fever_ward.pulse`) |
+| try / catch / throw (v1.0) | Handle data and model errors; safety stops can never be caught |
 | App screen (v0.6) | `form(Child)` and `confirm(p, role: "Nurse")`, run in the terminal or as a phone web page with `pulse app file.pulse` (`examples/fever/fever_app.pulse`) |
 | Friendly errors | "did you mean" hints for names, fields, units and types; `pulse explain <ErrorKind>` |
 
@@ -114,10 +116,23 @@ signoff(proposal, by: "Dr. Owusu")
 administer(proposal)
 ```
 
-Statements: `let x[: T] = e`, assignment, `if/else`, `for x in list`, `return e [because "trace"]`,
+The same agent in Java / PHP style (both styles can be mixed):
+
+```pulse
+agent DosingAgent {
+    function propose(Deidentified<Patient> p): mg {
+        return p.weight * 15 mg/kg because "15 mg/kg loading dose";
+    }
+    constraint ceiling(mg dose) {
+        require dose <= 2 g else "exceeds 2 g single-dose ceiling";
+    }
+}
+```
+
+Statements: `let x[: T] = e` (or `Type x = e;`), assignment, `x += e`, `x++`, `try/catch/throw`, `if/else`, `for x in list`, `return e [because "trace"]`,
 `require cond else "msg"`. Types: unit expressions, `Number`, `Text`, `Bool`, class names,
 `List<T>`, `Proposal<T>`, `Deidentified<C>`, nominal types. Built-ins: `print`, `text`,
-`pseudonymize`, `round`, `min`, `max`, `abs`, `signoff`, `administer`, `audit_log`,
+`pseudonymize`, `round`, `floor`, `ceil`, `min`, `max`, `abs`, `signoff`, `administer`, `audit_log`,
 `verify_audit`, and `.to(unit)`, `.length`, `.contains()`, `.append()`, `.upper()`.
 
 ## Not built (aspirational in the blueprint)

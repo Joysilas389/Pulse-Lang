@@ -1,6 +1,6 @@
 # The Pulse Language Specification
 
-**Version 0.9 (draft).** This document defines what a valid Pulse program is and what it
+**Version 1.0 (draft).** This document defines what a valid Pulse program is and what it
 means. When the implementation and this document disagree, that is a bug in one of them.
 
 Pulse runs a program in two phases:
@@ -504,6 +504,62 @@ item prices load as money.
 * `import a.b.c` (a library name) is accepted for forward compatibility. It loads nothing and
   produces a warning.
 
+## 9a. Java and PHP style
+
+Pulse accepts the spellings Java and PHP programmers already know. Both styles mean exactly
+the same thing and may be mixed in one file; every safety check applies to both.
+
+| Pulse style | Java / PHP style |
+| :--- | :--- |
+| `let x = 5` | `var x = 5;` or `Number x = 5;` or `int x = 5;` |
+| `let names: List<Text> = []` | `List<String> names;` (no value: `0`, `""`, `false`, `[]`, `{}`, `0 mg`) |
+| `action f(c: Child) -> mg { }` | `function f(Child $c): mg { }`, `function mg f(Child c) { }`, `mg f(Child c) { }` |
+| `name: Text` field | `String name;` |
+| `and`, `or`, `not` | `&&`, `\|\|`, `!` (`!` binds tighter than `==`, as in Java) |
+| `none`, `self` | `null`, `this` |
+| `else if` | `elseif` |
+| `for x in xs { }` | `for (x in xs)`, `for (Child c : ward)`, `foreach ($xs as $x)`, `foreach ($map as $k => $v)` |
+| `while c { }` | `while (c) { }`; also `for (int i = 0; i < n; i++) { }` |
+| `x = x + 1` | `x++`, `++x`, `x += 1`, `x -= 1`, `x *= 2`, `x /= 2` (also `--`) |
+| `if c { a } else { b }` as a value | `c ? a : b` (both sides must have the same type) |
+| `print(x)` | `echo x;` |
+| `Child(name: "A")` | `new Child(name: "A")` |
+| `==`, `!=` | `===`, `!==` also accepted (Pulse comparisons are already strict) |
+
+Other details:
+
+* **Semicolons** are optional everywhere.
+* **`$`** before a name is allowed and ignored: `$c` is `c`.
+* **Single quotes** make plain text without `{interpolation}`: `'50% {not a value}'`.
+* **Type names:** `int`, `integer`, `long`, `float`, `double` (and `Integer`, `Double`, ...) mean
+  `Number`; `String`/`string` mean `Text`; `boolean`/`bool` mean `Bool`; `ArrayList` means
+  `List`; `HashMap` means `Map`; `void` as a return type means no value. Units remain types:
+  `mg dose = 240 mg;`.
+* **`public`** may be written before members and functions. It changes nothing: Pulse has no
+  private members. Patient data is protected with `confidential` instead.
+* Named arguments stay Pulse style: `new Child(name: "Ama", weight: 16 kg)`.
+* `null` cannot be stored in a variable, as before: Pulse has no null values to forget to check.
+
+### Errors you can handle: try, catch, throw
+
+```pulse
+try {
+    let rows = load(Child, from: "ward.csv");
+} catch (Exception e) {          // or: catch (e)
+    echo "could not read the ward list: " + e;
+} finally {
+    echo "done";
+}
+throw "weight is missing";       // stops the program unless caught
+```
+
+`e` is the error message as `Text`. `throw` takes `Text` and must not contain confidential
+data (`PHILeak`). `catch` handles `Thrown`, `DataError`, `KeyError`, `IndexError`,
+`ArithmeticError` and `ModelError`. **Safety stops can never be caught**: a
+`PhysiologicalLimit`, `SafetyViolation`, `SafetyCage` or `LoopLimit` always ends the run, so
+no program can hide a failed safety rule. Every caught error is written to the audit log
+(kind and line only). `finally` always runs, also after `return`, `break` or `continue`.
+
 ## 10. Privacy: PHI taint
 
 A value is **tainted** (contains PHI) if it comes from:
@@ -550,6 +606,7 @@ Verification errors stop the program before it runs. Runtime errors stop it wher
 | `LimitError` | literal value outside a field's `limit` |
 | `ImportError` | missing file, or statements in an imported file |
 | `FhirError` | a class cannot be loaded from FHIR: a field with no source, an unknown source, or an identifying field that is not `confidential` |
+| runtime: `Thrown` | a `throw "message"` that no `catch` handled |
 | runtime: `DataError` | a CSV file or form value could not be read into the class |
 | runtime: `ModelError` | a `consult()` call failed or returned an unusable answer |
 | runtime: `PhysiologicalLimit`, `SafetyViolation`, `SafetyCage`, `KeyError`, `IndexError`, `ArithmeticError`, `LoopLimit` | |

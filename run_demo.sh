@@ -37,3 +37,7 @@ for ex in triage labs diagnosis; do
   PYTHONPATH=. python3 -m pulse run --mock "examples/clinic/${ex}_answers.json" "examples/clinic/${ex}.pulse" 2>&1
   echo "(exit code $?)"
 done
+echo "================================================================"
+echo "\$ pulse run examples/java_style/fever_ward.pulse"
+PYTHONPATH=. python3 -m pulse run examples/java_style/fever_ward.pulse 2>&1
+echo "(exit code $?)"

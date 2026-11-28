@@ -1329,6 +1329,149 @@ agent A {
         self.assertTrue(check_pin({"pin_sha256": hashlib.sha256(b"9").hexdigest()}, "9"))
 
 
+JAVA_STYLE = r"""// Java / PHP style Pulse
+class Child {
+    confidential String name;
+    int age = 0;
+    kg weight limit 2 kg .. 80 kg;
+    public List<Text> allergies = [];
+
+    function label(): String {
+        return "child aged " + text(this.age);
+    }
+    Number years() { return this.age; }
+}
+
+function mg maxDaily(Child $c) {
+    return $c.weight * 60 mg/kg;
+}
+
+double square(double x) { return x * x; }
+
+function describe(Number n): String {
+    return n > 10 ? "big" : 'small';
+}
+
+var c = new Child(name: "Ama", age: 4, weight: 16 kg);
+mg total = 0 mg;
+int count;
+for (int i = 0; i < 3; i++) {
+    total += 240 mg;
+    count++;
+}
+echo "total {total}, count {count}";
+echo maxDaily(c);
+echo square(3);
+echo describe(12) + " " + describe(2);
+echo c.label();
+
+Map<String, int> beds = {"A": 1, "B": 2};
+foreach ($beds as $ward => $n) { echo "{ward}: {n}"; }
+foreach (["x", "y"] as $s) { echo s; }
+for (String s : ["p", "q"]) { echo s; }
+for (s in ["m"]) { echo s; }
+
+bool ok = !false && (1 < 2 || false);
+echo ok;
+if (count === 3) { echo "three"; } elseif (count == 4) { echo "four"; } else { echo "other"; }
+
+try {
+    throw "weight missing";
+} catch (Exception e) {
+    echo "caught: " + e;
+} finally {
+    echo "done";
+}
+
+let k = 5; k -= 2; k *= 4; k /= 2; --k;
+echo k;
+int j = 0;
+while (j < 10) { j++; if (j == 2) { continue; } if (j > 4) { break; } }
+echo j;
+"""
+
+
+class JavaPhpSyntax(unittest.TestCase):
+    def test_full_sample(self):
+        self.assertEqual(run(JAVA_STYLE), [
+            "total 720 mg, count 3", "960 mg", "9", "big small", "child aged 4",
+            "A: 1", "B: 2", "x", "y", "p", "q", "m", "true", "three",
+            "caught: weight missing", "done", "5", "5"])
+
+    def test_example_runs(self):
+        out = run(read("java_style", "fever_ward.pulse"))
+        self.assertEqual(out[-1], "2 children need paracetamol, 420 mg in total.")
+
+    def test_old_and_new_styles_mix(self):
+        self.assertEqual(run("let a = 2\nint b = 3;\nprint(a + b)\n"), ["5"])
+
+    def test_type_aliases(self):
+        self.assertEqual(run('String s = "x"; boolean b = true; double d = 1.5; echo s + text(d);'), ["x1.5"])
+
+    def test_not_binds_tighter_than_equals(self):
+        self.assertEqual(run("bool b = !false == true; echo b;"), ["true"])
+
+    def test_safety_stops_cannot_be_caught(self):
+        src = PATIENT.replace("weight: kg", "weight: kg limit 2 kg .. 80 kg") + \
+            'try { p.weight = 500 kg; } catch (e) { echo "caught"; }\n'
+        with self.assertRaises(PulseError) as cm:
+            run(src)
+        self.assertEqual(cm.exception.diag.kind, "PhysiologicalLimit")
+
+    def test_uncaught_throw(self):
+        with self.assertRaises(PulseError) as cm:
+            run('throw "stop";')
+        self.assertEqual(cm.exception.diag.kind, "Thrown")
+        self.assertEqual(cm.exception.diag.message, "stop")
+
+    def test_throw_with_phi_is_a_leak(self):
+        self.assertIn("PHILeak", [k for k, _ in errors(PATIENT + "throw p.name;\n")])
+
+    def test_throw_needs_text(self):
+        self.assertIn("TypeError", [k for k, _ in errors("throw 5;")])
+
+    def test_finally_runs_on_return(self):
+        src = 'function f(): Number { try { return 1; } finally { echo "cleanup"; } }\necho f();'
+        self.assertEqual(run(src), ["cleanup", "1"])
+
+    def test_increment_needs_unit(self):
+        self.assertIn("UnitError", [k for k, _ in errors("mg d = 5 mg; d++;")])
+
+    def test_ternary_types_must_match(self):
+        self.assertIn("TypeError", [k for k, _ in errors('var x = true ? 1 : "a";')])
+
+    def test_foreach_key_value_needs_map(self):
+        self.assertIn("TypeError", [k for k, _ in errors("foreach ([1] as $k => $v) { echo v; }")])
+
+    def test_declaration_without_value(self):
+        self.assertEqual(run("int n; List<Text> xs; mg d; echo n; echo xs.length; echo d;"), ["0", "0", "0 mg"])
+
+    def test_class_variable_needs_a_starting_value(self):
+        self.assertIn("SyntaxError", str(self._compile_err("class C { x: Number }\nC c;")))
+
+    def _compile_err(self, src):
+        try:
+            compile_source(src)
+        except (CompileErrors, PulseError) as e:
+            return repr(getattr(e, "diags", None) or e.diag)
+        return ""
+
+    def test_floor_and_ceil(self):
+        self.assertEqual(run("echo floor(2.7); echo ceil(2.1 mg); echo floor(3);"), ["2", "3 mg", "3"])
+
+    def test_java_typed_agent(self):
+        src = """
+class Child { confidential String name; kg weight; }
+agent A {
+    mg propose(Deidentified<Child> c) { return c.weight * 10 mg/kg because "10 mg/kg"; }
+    constraint cap(mg d) { require d <= 1 g else "too much"; }
+}
+var p = new A().propose(new Child(name: "x", weight: 10 kg).deidentify());
+echo p.value;
+"""
+        self.assertEqual(run(src), ["100 mg"])
+
+
 class Syntax(unittest.TestCase):
     def test_syntax_error_has_position(self):
         errs = errors("let x = (1 + \n")

@@ -158,6 +158,11 @@ class Proposal:
 MAX_LOOP_ITERATIONS = 10_000_000
 
 
+# Errors a 'try { } catch (e) { }' block may handle. Safety stops (limits, the safety cage,
+# sign-off rules) and the loop limit can never be caught: they always end the run.
+CATCHABLE = {"Thrown", "DataError", "KeyError", "IndexError", "ArithmeticError", "ModelError"}
+
+
 class BreakSignal(Exception):
     pass
 
@@ -567,6 +572,8 @@ class Interpreter:
             for item in items:
                 inner = Env(env)
                 inner.vars[s.var] = item
+                if s.value_var is not None:
+                    inner.vars[s.value_var] = seq[self.key(item)]
                 try:
                     self.exec_block(s.body, inner)
                 except BreakSignal:
@@ -586,6 +593,41 @@ class Interpreter:
                     break
                 except ContinueSignal:
                     continue
+        elif isinstance(s, A.ForC):
+            scope = Env(env)
+            if s.init is not None:
+                self.exec(s.init, scope)
+            count = 0
+            while s.cond is None or self.eval(s.cond, scope):
+                count += 1
+                if count > MAX_LOOP_ITERATIONS:
+                    self.fail(s, "LoopLimit", f"loop ran more than {MAX_LOOP_ITERATIONS:,} times",
+                              "clinical code must terminate; check the loop condition")
+                try:
+                    self.exec_block(s.body, Env(scope))
+                except BreakSignal:
+                    break
+                except ContinueSignal:
+                    pass
+                if s.update is not None:
+                    self.exec(s.update, scope)
+        elif isinstance(s, A.Throw):
+            self.fail(s, "Thrown", fmt(self.eval(s.expr, env)))
+        elif isinstance(s, A.Try):
+            try:
+                try:
+                    self.exec_block(s.body, Env(env))
+                except PulseError as err:
+                    if s.handler is None or err.diag.kind not in CATCHABLE:
+                        raise
+                    self.record("error_caught", {"kind": err.diag.kind, "line": err.diag.line})
+                    inner = Env(env)
+                    if s.var is not None:
+                        inner.vars[s.var] = err.diag.message
+                    self.exec_block(s.handler, inner)
+            finally:
+                if s.final is not None:
+                    self.exec_block(s.final, Env(env))
         elif isinstance(s, A.Break):
             raise BreakSignal()
         elif isinstance(s, A.Continue):
@@ -1010,6 +1052,11 @@ class Interpreter:
             q: Quantity = args[0]
             digits = int(args[1].value) if len(args) > 1 else 0
             return Quantity(round(q.value, digits), dict(q.units), q.tag)
+        if n in ("floor", "ceil"):
+            import math
+            q = args[0]
+            f = math.floor if n == "floor" else math.ceil
+            return Quantity(float(f(q.value + (1e-9 if n == "floor" else -1e-9))), dict(q.units), q.tag)
         if n == "abs":
             q = args[0]
             return Quantity(abs(q.value), dict(q.units), q.tag)
@@ -1075,6 +1122,8 @@ class Interpreter:
             return Quantity(-v.value, dict(v.units), v.tag)
         if isinstance(e, A.Binary):
             return self.binary(e, env)
+        if isinstance(e, A.Ternary):
+            return self.eval(e.then if self.eval(e.cond, env) else e.els, env)
         if isinstance(e, A.UnitConv):
             q = self.eval(e.obj, env).convert(e.units)
             q.tag = None

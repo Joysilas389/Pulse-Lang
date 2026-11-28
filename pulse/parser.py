@@ -6,6 +6,16 @@ from .errors import PulseError, did_you_mean
 from .lexer import Token, tokenize
 from .units import UNITS, is_unit
 
+# Java / PHP type names accepted as spellings of Pulse types (v1.0).
+TYPE_ALIASES = {
+    "int": "Number", "integer": "Number", "Integer": "Number", "long": "Number", "Long": "Number",
+    "float": "Number", "Float": "Number", "double": "Number", "Double": "Number",
+    "string": "Text", "String": "Text",
+    "bool": "Bool", "boolean": "Bool", "Boolean": "Bool",
+    "ArrayList": "List", "array": "List", "HashMap": "Map",
+}
+COMPOUND = {"+=": "+", "-=": "-", "*=": "*", "/=": "/"}
+
 
 class Parser:
     def __init__(self, tokens: list[Token]):
@@ -52,15 +62,65 @@ class Parser:
     def ident(self, what: str = "a name") -> Token:
         return self.expect("IDENT", what=what)
 
+    def skip_semis(self) -> None:
+        while self.at_sym(";"):
+            self.next()
+
+    def skip_public(self) -> None:
+        """'public' is accepted for Java/PHP habits and changes nothing: every member is public."""
+        while self.tok.kind == "IDENT" and self.tok.value == "public" and self.peek().kind in ("IDENT", "KEYWORD"):
+            self.next()
+
+    def typed_name(self):
+        """Java style 'Type name' at the cursor: returns (TypeRef, name token) and moves past both,
+        or None (cursor unchanged) when the tokens are not a type followed by a name on the same line."""
+        t = self.tok
+        if t.kind != "IDENT":
+            return None
+        save = self.i
+        try:
+            ty = self.type_ref()
+        except PulseError:
+            self.i = save
+            return None
+        n = self.tok
+        if n.kind == "IDENT" and n.line == t.line:
+            self.next()
+            return ty, n
+        self.i = save
+        return None
+
+    def default_for(self, ty: A.TypeRef, at: Token):
+        """Starting value for 'Number count;' style declarations without '='."""
+        if ty.kind == "unit":
+            return A.Num(at.line, at.col, 0.0, dict(ty.units))
+        if ty.kind == "name" and ty.name == "Number":
+            return A.Num(at.line, at.col, 0.0, None)
+        if ty.kind == "name" and ty.name == "Text":
+            return A.Str(at.line, at.col, "")
+        if ty.kind == "name" and ty.name == "Bool":
+            return A.Bool(at.line, at.col, False)
+        if ty.kind == "generic" and ty.name == "List":
+            return A.ListLit(at.line, at.col, [])
+        if ty.kind == "generic" and ty.name == "Map":
+            return A.MapLit(at.line, at.col, [])
+        raise PulseError("SyntaxError", f"give '{at.value}' a starting value", at.line, at.col,
+                         f"e.g. {ty} {at.value} = ...;")
+
     # ---- program -------------------------------------------------------
     def parse_program(self) -> A.Program:
         items = []
+        self.skip_semis()
         while not self.at("EOF"):
             items.append(self.top_item())
+            self.skip_semis()
         return A.Program(1, 1, items)
 
     def top_item(self):
+        self.skip_public()
         t = self.tok
+        if self.at_kw("function"):
+            return self.function_decl()
         if self.at_kw("import"):
             self.next()
             if self.at("STRING"):
@@ -93,22 +153,39 @@ class Parser:
         self.sym("{")
         fields, methods = [], []
         while not self.at_sym("}"):
+            self.skip_public()
             if self.at_kw("action"):
                 methods.append(self.action_decl())
+            elif self.at_kw("function"):
+                methods.append(self.function_decl())
             else:
-                fields.append(self.field_decl())
+                member = self.field_decl()
+                (methods if isinstance(member, A.ActionDecl) else fields).append(member)
+            self.skip_semis()
         self.sym("}")
         return A.ClassDecl(t.line, t.col, name, parent, fields, methods)
 
-    def field_decl(self) -> A.FieldDecl:
+    def field_decl(self):
         t = self.tok
         conf = False
         if self.at_kw("confidential"):
             self.next()
             conf = True
-        name_tok = self.ident("field name, 'confidential' or 'action'")
-        self.sym(":")
-        ty = self.type_ref()
+        if self.tok.kind == "IDENT" and self.peek().kind == "SYMBOL" and self.peek().value == ":":
+            name_tok = self.next()
+            self.next()
+            ty = self.type_ref()
+        else:                                   # Java style: [confidential] Type name
+            got = self.typed_name()
+            if got is None:
+                b = self.tok
+                raise PulseError("SyntaxError", f"expected a field, found {b.value!r}", b.line, b.col,
+                                 "write 'name: Type' or 'Type name;', e.g. 'Number age;'")
+            ty, name_tok = got
+            if self.at_sym("("):                # Java style method: Type name(...) { ... }
+                if conf:
+                    raise PulseError("SyntaxError", "a method cannot be confidential", t.line, t.col)
+                return self.method_rest(t, name_tok.value, ty)
         lo = hi = default = None
         if self.at_kw("limit"):
             self.next()
@@ -134,9 +211,18 @@ class Parser:
         self.sym("(")
         out = []
         while not self.at_sym(")"):
-            p = self.ident("parameter name")
-            self.sym(":")
-            out.append(A.Param(p.line, p.col, p.value, self.type_ref()))
+            if self.tok.kind == "IDENT" and self.peek().kind == "SYMBOL" and self.peek().value == ":":
+                p = self.next()
+                self.next()
+                out.append(A.Param(p.line, p.col, p.value, self.type_ref()))
+            else:                               # Java / PHP style: Type name
+                got = self.typed_name()
+                if got is None:
+                    b = self.tok
+                    raise PulseError("SyntaxError", f"expected a parameter, found {b.value!r}", b.line, b.col,
+                                     "write 'name: Type' or 'Type name', e.g. 'Child c'")
+                ty, p = got
+                out.append(A.Param(p.line, p.col, p.value, ty))
             if not self.at_sym(")"):
                 self.sym(",")
         self.sym(")")
@@ -152,12 +238,38 @@ class Parser:
             ret = self.type_ref()
         return A.ActionDecl(t.line, t.col, name, params, ret, self.block())
 
+    def function_decl(self) -> A.ActionDecl:
+        """PHP / Java style: function name(params) [: Type] { }  or  function Type name(params) { }"""
+        t = self.kw("function")
+        if self.tok.kind == "IDENT" and not (self.peek().kind == "SYMBOL" and self.peek().value == "("):
+            got = self.typed_name()
+            if got is None:
+                b = self.tok
+                raise PulseError("SyntaxError", f"expected a function name, found {b.value!r}", b.line, b.col)
+            ty, name_tok = got
+            return self.method_rest(t, name_tok.value, ty)
+        name = self.ident("function name").value
+        return self.method_rest(t, name, None)
+
+    def method_rest(self, t: Token, name: str, ret) -> A.ActionDecl:
+        params = self.params()
+        if ret is None and (self.at_sym("->") or self.at_sym(":")):
+            self.next()
+            ret = self.type_ref()
+        if ret is not None and ret.kind == "name" and ret.name == "void":
+            ret = None
+        return A.ActionDecl(t.line, t.col, name, params, ret, self.block())
+
     def agent_decl(self) -> A.AgentDecl:
         t = self.kw("agent")
         name = self.ident("agent name").value
         self.sym("{")
         methods, constraints, reviews, roles = [], [], [], []
         while not self.at_sym("}"):
+            self.skip_public()
+            if self.at_kw("function"):
+                methods.append(self.function_decl())
+                continue
             if self.at_kw("review"):
                 r = self.next()
                 rname = self.ident("review name").value
@@ -191,10 +303,16 @@ class Parser:
                     if not self.at_sym(","):
                         break
                     self.next()
+            elif self.at_sym(";"):
+                self.next()
             else:
                 t2 = self.tok
+                got = self.typed_name()
+                if got is not None and self.at_sym("("):     # Java style: mg propose(Child c) { ... }
+                    methods.append(self.method_rest(t2, got[1].value, got[0]))
+                    continue
                 raise PulseError("SyntaxError",
-                                 f"expected 'action', 'constraint', 'review' or 'signoff by' in agent, found {t2.value!r}",
+                                 f"expected 'action', 'function', 'constraint', 'review' or 'signoff by' in agent, found {t2.value!r}",
                                  t2.line, t2.col)
         self.sym("}")
         return A.AgentDecl(t.line, t.col, name, methods, constraints, reviews, roles)
@@ -231,6 +349,7 @@ class Parser:
         if t.kind == "IDENT" and is_unit(t.value):
             return A.TypeRef(t.line, t.col, "unit", units=self.unit_expr())
         name = self.ident("type").value
+        name = TYPE_ALIASES.get(name, name)
         if self.at_sym("<"):
             self.next()
             args = [self.type_ref()]
@@ -245,33 +364,38 @@ class Parser:
     def block(self) -> list:
         self.sym("{")
         out = []
+        self.skip_semis()
         while not self.at_sym("}"):
             if self.at("EOF"):
                 t = self.tok
                 raise PulseError("SyntaxError", "missing '}'", t.line, t.col)
             out.append(self.statement())
+            self.skip_semis()
         self.sym("}")
         return out
 
     def statement(self):
         t = self.tok
-        if self.at_kw("let"):
-            self.next()
-            name = self.ident("variable name").value
-            ty = None
-            if self.at_sym(":"):
-                self.next()
-                ty = self.type_ref()
-            self.sym("=")
-            return A.Let(t.line, t.col, name, ty, self.expression())
+        if self.at_kw("let") or self.at_kw("var"):
+            return self.let_stmt()
         if self.at_kw("if"):
             return self.if_stmt()
         if self.at_kw("for"):
+            return self.for_stmt()
+        if self.at_kw("foreach"):
+            return self.foreach_stmt()
+        if self.at_kw("try"):
+            return self.try_stmt()
+        if self.at_kw("throw"):
             self.next()
-            var = self.ident("loop variable").value
-            self.kw("in")
-            it = self.expression()
-            return A.For(t.line, t.col, var, it, self.block())
+            return A.Throw(t.line, t.col, self.expression())
+        if self.at_kw("function"):
+            return self.function_decl()
+        if (t.kind == "IDENT" and t.value == "echo" and self.peek().line == t.line
+                and not (self.peek().kind == "SYMBOL" and self.peek().value in ("=", ".", "[", ";"))):
+            self.next()
+            arg = self.expression()
+            return A.ExprStmt(t.line, t.col, A.Call(t.line, t.col, A.Name(t.line, t.col, "print"), [arg], {}))
         if self.at_kw("while"):
             self.next()
             cond = self.expression()
@@ -285,7 +409,7 @@ class Parser:
         if self.at_kw("return"):
             self.next()
             expr = because = None
-            if not self.at_sym("}") and self.tok.line == t.line:
+            if not self.at_sym("}") and not self.at_sym(";") and self.tok.line == t.line:
                 expr = self.expression()
                 if self.at_kw("because"):
                     self.next()
@@ -299,38 +423,160 @@ class Parser:
             cond = self.expression()
             self.kw("else")
             return A.Require(t.line, t.col, cond, self.expression())
+        return self.simple_statement()
+
+    def let_stmt(self) -> A.Let:
+        t = self.next()                          # let / var
+        name = self.ident("variable name").value
+        ty = None
+        if self.at_sym(":"):
+            self.next()
+            ty = self.type_ref()
+        self.sym("=")
+        return A.Let(t.line, t.col, name, ty, self.expression())
+
+    def simple_statement(self):
+        """Typed declaration, assignment, x += y, x++, or a call."""
+        t = self.tok
+        if self.at_sym("++") or self.at_sym("--"):
+            op = self.next()
+            target = self.postfix()
+            return self.step(t, target, op)
+        got = self.typed_name()
+        if got is not None:
+            ty, name_tok = got
+            if self.at_sym("("):                 # Java style function: Type name(params) { ... }
+                return self.method_rest(t, name_tok.value, ty)
+            if ty.kind == "name" and ty.name == "void":
+                raise PulseError("SyntaxError", "a variable cannot be void", t.line, t.col)
+            if self.at_sym("="):
+                self.next()
+                return A.Let(t.line, t.col, name_tok.value, ty, self.expression())
+            return A.Let(t.line, t.col, name_tok.value, ty, self.default_for(ty, name_tok))
         expr = self.expression()
         if self.at_sym("="):
             eq = self.next()
             if not isinstance(expr, (A.Name, A.Member, A.Index)):
                 raise PulseError("SyntaxError", "invalid assignment target", eq.line, eq.col)
             return A.Assign(t.line, t.col, expr, self.expression())
+        if self.tok.kind == "SYMBOL" and self.tok.value in COMPOUND:
+            eq = self.next()
+            if not isinstance(expr, (A.Name, A.Member, A.Index)):
+                raise PulseError("SyntaxError", "invalid assignment target", eq.line, eq.col)
+            rhs = self.expression()
+            return A.Assign(t.line, t.col, expr, A.Binary(eq.line, eq.col, COMPOUND[eq.value], expr, rhs))
+        if self.at_sym("++") or self.at_sym("--"):
+            return self.step(t, expr, self.next())
         return A.ExprStmt(t.line, t.col, expr)
 
+    def step(self, t: Token, target, op: Token) -> A.Assign:
+        if not isinstance(target, (A.Name, A.Member, A.Index)):
+            raise PulseError("SyntaxError", f"'{op.value}' needs a variable", op.line, op.col)
+        one = A.Num(op.line, op.col, 1.0, None)
+        return A.Assign(t.line, t.col, target, A.Binary(op.line, op.col, op.value[0], target, one))
+
+    def for_stmt(self):
+        t = self.kw("for")
+        if not self.at_sym("("):
+            var = self.ident("loop variable").value
+            self.kw("in")
+            it = self.expression()
+            return A.For(t.line, t.col, var, it, self.block())
+        self.sym("(")
+        # for (x in list)
+        if self.tok.kind == "IDENT" and self.peek().kind == "KEYWORD" and self.peek().value == "in":
+            var = self.next().value
+            self.next()
+            it = self.expression()
+            self.sym(")")
+            return A.For(t.line, t.col, var, it, self.block())
+        # for (Type x : list)   Java enhanced for
+        save = self.i
+        got = self.typed_name()
+        if got is not None and self.at_sym(":"):
+            self.next()
+            it = self.expression()
+            self.sym(")")
+            return A.For(t.line, t.col, got[1].value, it, self.block())
+        self.i = save
+        # for (init; cond; update)
+        init = None if self.at_sym(";") else (self.let_stmt() if self.at_kw("let") or self.at_kw("var")
+                                                 else self.simple_statement())
+        self.sym(";")
+        cond = None if self.at_sym(";") else self.expression()
+        self.sym(";")
+        update = None if self.at_sym(")") else self.simple_statement()
+        self.sym(")")
+        return A.ForC(t.line, t.col, init, cond, update, self.block())
+
+    def foreach_stmt(self) -> A.For:
+        """PHP style: foreach (list as x) { }  or  foreach (map as key => value) { }"""
+        t = self.kw("foreach")
+        self.sym("(")
+        it = self.expression()
+        a = self.tok
+        if not (a.kind == "IDENT" and a.value == "as"):
+            raise PulseError("SyntaxError", "write: foreach (list as item) { ... }", a.line, a.col)
+        self.next()
+        var = self.ident("loop variable").value
+        value_var = None
+        if self.at_sym("=>"):
+            self.next()
+            value_var = self.ident("value variable").value
+        self.sym(")")
+        return A.For(t.line, t.col, var, it, self.block(), value_var)
+
+    def try_stmt(self) -> A.Try:
+        t = self.kw("try")
+        body = self.block()
+        var = handler = final = None
+        if self.at_kw("catch"):
+            self.next()
+            if self.at_sym("("):
+                self.next()
+                got = self.typed_name()            # catch (Exception e) or catch (e)
+                var = got[1].value if got else self.ident("error variable").value
+                self.sym(")")
+            handler = self.block()
+        if self.at_kw("finally"):
+            self.next()
+            final = self.block()
+        if handler is None and final is None:
+            raise PulseError("SyntaxError", "'try' needs a 'catch' or 'finally' block", t.line, t.col)
+        return A.Try(t.line, t.col, body, var, handler, final)
+
     def if_stmt(self) -> A.If:
-        t = self.kw("if")
+        t = self.next()                          # if / elseif
         cond = self.expression()
         then = self.block()
         els = None
-        if self.at_kw("else"):
+        if self.at_kw("elseif"):
+            els = [self.if_stmt()]
+        elif self.at_kw("else"):
             self.next()
             els = [self.if_stmt()] if self.at_kw("if") else self.block()
         return A.If(t.line, t.col, cond, then, els)
 
     # ---- expressions ---------------------------------------------------
     def expression(self):
-        return self.or_expr()
+        cond = self.or_expr()
+        if self.at_sym("?"):                     # cond ? a : b
+            t = self.next()
+            then = self.expression()
+            self.sym(":")
+            return A.Ternary(t.line, t.col, cond, then, self.expression())
+        return cond
 
     def or_expr(self):
         left = self.and_expr()
-        while self.at_kw("or"):
+        while self.at_kw("or") or self.at_sym("||"):
             t = self.next()
             left = A.Binary(t.line, t.col, "or", left, self.and_expr())
         return left
 
     def and_expr(self):
         left = self.not_expr()
-        while self.at_kw("and"):
+        while self.at_kw("and") or self.at_sym("&&"):
             t = self.next()
             left = A.Binary(t.line, t.col, "and", left, self.not_expr())
         return left
@@ -366,6 +612,9 @@ class Parser:
         if self.at_sym("-"):
             t = self.next()
             return A.Unary(t.line, t.col, "-", self.unary())
+        if self.at_sym("!"):                     # Java style: binds tighter than ==
+            t = self.next()
+            return A.Unary(t.line, t.col, "not", self.unary())
         return self.postfix()
 
     def postfix(self):
@@ -445,10 +694,13 @@ class Parser:
         if self.at_kw("true") or self.at_kw("false"):
             self.next()
             return A.Bool(t.line, t.col, t.value == "true")
-        if self.at_kw("none"):
+        if self.at_kw("none") or self.at_kw("null"):
             self.next()
             return A.NoneLit(t.line, t.col)
-        if self.at_kw("self"):
+        if t.kind == "IDENT" and t.value == "new" and self.peek().kind == "IDENT" and self.peek().line == t.line:
+            self.next()                          # Java / PHP: new Child(...) is the same as Child(...)
+            return self.primary()
+        if self.at_kw("self") or self.at_kw("this"):
             self.next()
             return A.SelfRef(t.line, t.col)
         if t.kind == "IDENT" and t.value == "consult" and self.peek().kind == "SYMBOL" and self.peek().value == "(":

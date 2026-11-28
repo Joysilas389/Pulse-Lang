@@ -1,0 +1,71 @@
+// The fever ward written in Java / PHP style (Pulse v1.0).
+//
+//   pulse run examples/java_style/fever_ward.pulse
+//
+// Same safety rules as examples/fever: units are checked, names stay confidential,
+// and the agent's dose waits for a nurse to sign it off. Both styles can be mixed
+// in one file: 'let x = 1' and 'int x = 1;' mean the same.
+//
+// Teaching example only: not validated for clinical use.
+
+class Child {
+    confidential String name;
+    int age;
+    kg weight limit 2 kg .. 80 kg;
+    degC temperature = 37 degC;
+
+    function hasFever(): bool {
+        return this.temperature >= 38 degC;
+    }
+}
+
+agent FeverAgent {
+    // Paracetamol 15 mg/kg, rounded down to a whole 10 mg.
+    function propose(Deidentified<Child> c): mg {
+        mg dose = c.weight * 15 mg/kg;
+        int tens = floor(dose / 10 mg);
+        return tens * 10 mg because "15 mg/kg, rounded down to 10 mg";
+    }
+
+    constraint perDose(mg dose, Deidentified<Child> c) {
+        require dose <= c.weight * 15 mg/kg else "more than 15 mg/kg";
+        require dose <= 1 g else "more than 1 g";
+    }
+
+    signoff by "Nurse", "Doctor"
+}
+
+function String feverLabel(Child $c) {
+    return $c.hasFever() ? "fever" : 'no fever';
+}
+
+List<Child> ward = [
+    new Child(name: "Ama Owusu", age: 4, weight: 16 kg, temperature: 39.2 degC),
+    new Child(name: "Kofi Mensah", age: 7, weight: 23.5 kg, temperature: 37.1 degC),
+    new Child(name: "Esi Boateng", age: 2, weight: 12 kg, temperature: 38.6 degC),
+];
+
+FeverAgent helper = new FeverAgent();
+int treated = 0;
+mg total = 0 mg;
+
+for (int i = 0; i < ward.length; i++) {
+    Child child = ward[i];
+    echo "Bed {i + 1}: age {child.age}, {feverLabel(child)}";
+    if (!child.hasFever()) {
+        continue;
+    }
+    var p = helper.propose(child.deidentify());
+    try {
+        if (p.status != "pending_signoff") {
+            throw "the dose was not ready for sign-off";
+        }
+        echo "    proposed {p.value} ({p.trace}), waiting for a nurse";
+        treated++;
+        total += p.value;
+    } catch (Exception e) {
+        echo "    not given: " + e;
+    }
+}
+
+echo "{treated} children need paracetamol, {total} in total.";
