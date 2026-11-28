@@ -1,0 +1,51 @@
+// Morning handover report from a JSON ward list (Pulse v1.1 everyday tools).
+//
+//   pulse run examples/tools/handover.pulse
+//
+// Reads ward.json (weights in kg, g or plain numbers are all converted to kg), writes
+// handover.json without names, and shows text and list tools along the way.
+// Teaching example only: not validated for clinical use.
+
+class Child {
+    confidential String name;
+    String bed;
+    int age;
+    kg weight limit 2 kg .. 80 kg;
+    degC temperature limit 30 degC .. 45 degC;
+    confidential String note = "";
+}
+
+class BedReport {
+    String bed;
+    int age;
+    kg weight;
+    degC temperature;
+    bool fever;
+    String advice;
+}
+
+List<Child> ward = read_json("ward.json", as: List<Child>);
+List<BedReport> report = [];
+List<degC> temps = [];
+List<Text> feverBeds = [];
+
+foreach ($ward as $c) {
+    bool fever = c.temperature >= 38 degC;
+    String advice = fever ? "recheck in 1 hour" : 'routine';
+    report.append(new BedReport(bed: c.bed, age: c.age, weight: c.weight,
+                                temperature: c.temperature, fever: fever, advice: advice));
+    temps.append(c.temperature);
+    if (fever) {
+        feverBeds.append(c.bed);
+    }
+}
+
+temps.sort();
+degC average = sum(temps) / temps.length;
+echo "Children: {ward.length}";
+echo "Highest temperature: {temps.last()}, average {round(average, 1)}";
+echo "Beds with fever: {feverBeds.join(', ')}";
+
+write_json("handover.json", report);
+List<BedReport> saved = read_json("handover.json", as: List<BedReport>);
+echo "Saved handover.json: {saved.length} beds, no names or notes.";

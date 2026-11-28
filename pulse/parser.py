@@ -643,7 +643,10 @@ class Parser:
                         self.next()
                         if k.value in kwargs:
                             raise PulseError("SyntaxError", f"argument {k.value!r} given twice", k.line, k.col)
-                        kwargs[k.value] = self.expression()
+                        if k.value == "as" and self.tok.kind == "IDENT":
+                            kwargs[k.value] = self.type_arg()
+                        else:
+                            kwargs[k.value] = self.expression()
                     else:
                         if kwargs:
                             raise PulseError("SyntaxError", "positional argument after named argument",
@@ -725,6 +728,14 @@ class Parser:
         got = "end of file" if t.kind == "EOF" else repr(t.value)
         raise PulseError("SyntaxError", f"expected an expression, found {got}", t.line, t.col)
 
+
+    def type_arg(self):
+        """'as: Child' stays a name (a class); 'as: List<Child>', 'as: mg', 'as: Number' become a TypeExpr."""
+        t = self.tok
+        ty = self.type_ref()
+        if ty.kind == "name" and ty.name not in ("Number", "Text", "Bool"):
+            return A.Name(t.line, t.col, ty.name)
+        return A.TypeExpr(t.line, t.col, ty)
 
     def consult(self) -> A.Consult:
         """consult(<prompt>, expect: <type>)"""

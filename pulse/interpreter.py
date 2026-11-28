@@ -756,6 +756,11 @@ class Interpreter:
                 return self.invoke(obj.cls.methods[name], e, env, obj)[0]
             if isinstance(obj, AgentObj):
                 return self.call_agent(obj, obj.info.methods[name], e, env)
+            from .checker import METHOD_ALIASES
+            name = METHOD_ALIASES.get(name, name)
+            if isinstance(obj, (list, dict, str)) and name not in ("contains", "append", "keys", "values",
+                                                                    "has", "remove", "get", "upper"):
+                return self.std_method(e, obj, name, [self.eval(a, env) for a in e.args])
             if isinstance(obj, list):
                 arg = self.eval(e.args[0], env)
                 if name == "contains":
@@ -805,7 +810,169 @@ class Interpreter:
             return self.builtin(n, e, env)
         raise AssertionError(type(f))
 
+    def std_method(self, e, obj, name, args):
+        def idx(q, size, allow_end=False):
+            i = q.value
+            limit = size + (1 if allow_end else 0)
+            if i != int(i) or not (0 <= i < limit):
+                self.fail(e, "IndexError", f"index {fmt(q)} out of range for length {size}")
+            return int(i)
+        if isinstance(obj, str):
+            if name == "lower":
+                return obj.lower()
+            if name == "upper":
+                return obj.upper()
+            if name == "trim":
+                return obj.strip()
+            if name == "starts_with":
+                return obj.startswith(args[0])
+            if name == "ends_with":
+                return obj.endswith(args[0])
+            if name == "index_of":
+                return Quantity(float(obj.find(args[0])))
+            if name == "replace":
+                return obj.replace(args[0], args[1])
+            if name == "split":
+                if args[0] == "":
+                    self.fail(e, "ArithmeticError", "split() needs a separator that is not empty")
+                return obj.split(args[0])
+            if name == "substring":
+                a = idx(args[0], len(obj), allow_end=True)
+                b = idx(args[1], len(obj), allow_end=True) if len(args) > 1 else len(obj)
+                return obj[a:max(a, b)]
+            if name == "is_empty":
+                return obj == ""
+        if isinstance(obj, list):
+            if name == "is_empty":
+                return not obj
+            if name in ("first", "last"):
+                if not obj:
+                    self.fail(e, "IndexError", f"{name}() of an empty list")
+                return obj[0] if name == "first" else obj[-1]
+            if name == "index_of":
+                return Quantity(float(next((i for i, x in enumerate(obj) if self.equal(x, args[0])), -1)))
+            if name == "remove_at":
+                return obj.pop(idx(args[0], len(obj)))
+            if name == "insert":
+                obj.insert(idx(args[0], len(obj), allow_end=True), args[1])
+                return None
+            if name == "sort":
+                if obj and isinstance(obj[0], Quantity):
+                    obj.sort(key=lambda q: q.si())
+                else:
+                    obj.sort()
+                return None
+            if name == "reverse":
+                obj.reverse()
+                return None
+            if name == "clear":
+                obj.clear()
+                return None
+            if name == "slice":
+                a = idx(args[0], len(obj), allow_end=True)
+                b = idx(args[1], len(obj), allow_end=True) if len(args) > 1 else len(obj)
+                return obj[a:max(a, b)]
+            if name == "join":
+                return args[0].join(obj)
+        if isinstance(obj, dict):
+            if name == "is_empty":
+                return not obj
+            if name == "put":
+                obj[self.key(args[0])] = args[1]
+                return None
+        raise AssertionError(name)
+
+    def file_path(self, e, path: str) -> str:
+        base = os.path.dirname(getattr(e, "file", None) or "")
+        return path if os.path.isabs(path) else os.path.join(base, path)
+
+    def stdlib(self, n, e: A.Call, env):
+        from . import stdlib as S
+        if n in ("from_json", "read_json"):
+            t = self.resolver.type_arg(e.kwargs["as"], n)
+            src = self.eval(e.args[0], env)
+            if n == "read_json":
+                try:
+                    with open(self.file_path(e, src), encoding="utf-8-sig") as fh:
+                        src = fh.read()
+                except OSError as err:
+                    self.fail(e, "DataError", f"cannot read {src}: {err.strerror}")
+            try:
+                data = json.loads(src)
+            except ValueError as err:
+                self.fail(e, "DataError", f"not valid JSON: {err}")
+            try:
+                v = S.from_plain(self, data, t)
+            except ValueError as err:
+                self.fail(e, "DataError", f"JSON does not match {t}: {err}")
+            self.record("read_json", {"type": str(t), "line": e.line})
+            return v
+        args = [self.eval(a, env) for a in e.args]
+        if n == "number":
+            from .types import NumT as _N
+            try:
+                return parse_field_text(args[0], type("F", (), {"type": _N()})())
+            except ValueError:
+                self.fail(e, "DataError", f"'{args[0]}' is not a number")
+        if n == "is_number":
+            import re
+            return re.fullmatch(r"\s*[-+]?\d+(\.\d+)?\s*", args[0]) is not None
+        if n == "range":
+            a, b = (0.0, args[0].value) if len(args) == 1 else (args[0].value, args[1].value)
+            if b - a > MAX_LOOP_ITERATIONS:
+                self.fail(e, "LoopLimit", f"range() of more than {MAX_LOOP_ITERATIONS:,} numbers")
+            out, x = [], a
+            while x < b - 1e-9:
+                out.append(Quantity(float(x)))
+                x += 1
+            return out
+        if n == "sum":
+            units = getattr(e, "unit_hint", {}) or {}
+            total = Quantity(0.0, dict(units))
+            for q in args[0]:
+                total = Quantity(total.value + q.convert(total.units).value, dict(total.units), q.tag) \
+                    if total.units or not q.units else q.convert(q.units)
+            return total
+        if n == "sqrt":
+            import math
+            q = args[0]
+            if q.value < 0:
+                self.fail(e, "ArithmeticError", "square root of a negative number")
+            return Quantity(math.sqrt(q.value), {u: x // 2 for u, x in q.units.items()})
+        if n == "pow":
+            try:
+                v = float(args[0].value) ** float(args[1].value)
+            except (OverflowError, ZeroDivisionError):
+                self.fail(e, "ArithmeticError", "pow() result is too large or undefined")
+            if isinstance(v, complex):
+                self.fail(e, "ArithmeticError", "pow() of a negative number to a fraction")
+            return Quantity(v)
+        if n == "file_exists":
+            return os.path.exists(self.file_path(e, args[0]))
+        if n == "read_text":
+            try:
+                with open(self.file_path(e, args[0]), encoding="utf-8-sig") as fh:
+                    return fh.read()
+            except OSError as err:
+                self.fail(e, "DataError", f"cannot read {args[0]}: {err.strerror}")
+        if n == "to_json":
+            return json.dumps(S.to_plain(args[0]), ensure_ascii=False)
+        if n in ("write_text", "append_text", "write_json"):
+            content = json.dumps(S.to_plain(args[1]), indent=2, ensure_ascii=False) + "\n" \
+                if n == "write_json" else args[1]
+            try:
+                with open(self.file_path(e, args[0]), "a" if n == "append_text" else "w", encoding="utf-8") as fh:
+                    fh.write(content)
+            except OSError as err:
+                self.fail(e, "DataError", f"cannot write {args[0]}: {err.strerror}")
+            self.record("file_write", {"file": args[0], "line": e.line})
+            return None
+        raise AssertionError(n)
+
     def builtin(self, n, e: A.Call, env):
+        from .checker import STDLIB_FUNCS
+        if n in STDLIB_FUNCS:
+            return self.stdlib(n, e, env)
         if n == "extract":
             from . import nlp
             ci = self.syms.classes[e.kwargs["as"].name]

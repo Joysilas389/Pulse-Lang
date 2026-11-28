@@ -288,3 +288,9 @@ class Ternary(Node):
     cond: Any
     then: Any
     els: Any
+
+
+@dataclass
+class TypeExpr(Node):
+    """A type written as an argument, e.g. from_json(text, as: List<Child>)."""
+    type: Any

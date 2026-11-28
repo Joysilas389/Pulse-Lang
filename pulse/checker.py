@@ -29,7 +29,23 @@ BUILTINS = {"consult", "panel", "resolve", "print", "text", "pseudonymize", "sig
             "abs", "audit_log", "verify_audit", "now", "wait", "doses_given", "total_given",
             "load", "form", "confirm", "load_fhir", "export_fhir", "same_patient",
             "extract", "mentions", "redact", "records", "save", "find", "id_of", "has_consent",
-            "choose", "pick", "given_doses"}
+            "choose", "pick", "given_doses",
+            # everyday tools (v1.1)
+            "number", "is_number", "range", "sum", "sqrt", "pow",
+            "read_text", "write_text", "append_text", "file_exists",
+            "to_json", "from_json", "read_json", "write_json"}
+FILE_WRITERS = {"write_text", "append_text", "write_json"}
+STD_METHODS = {
+    "TextT": ["lower", "upper", "trim", "starts_with", "ends_with", "index_of", "replace", "split", "substring", "is_empty"],
+    "ListT": ["is_empty", "first", "last", "index_of", "remove_at", "insert", "sort", "reverse", "clear", "slice", "join"],
+    "MapT": ["is_empty", "put"],
+}
+# Java / PHP spellings of the same methods
+METHOD_ALIASES = {"startsWith": "starts_with", "endsWith": "ends_with", "indexOf": "index_of",
+                  "isEmpty": "is_empty", "removeAt": "remove_at", "toLowerCase": "lower",
+                  "toUpperCase": "upper", "toUpper": "upper", "toLower": "lower"}
+STDLIB_FUNCS = {"number", "is_number", "range", "sum", "sqrt", "pow", "read_text", "write_text",
+                "append_text", "file_exists", "to_json", "from_json", "read_json", "write_json"}
 
 
 # ---- symbol tables (shared with the interpreter) ------------------------
@@ -965,6 +981,213 @@ class Checker:
             self.err(e, "TypeError", f"cannot index {t}")
         return ANY, taint
 
+    def std_method(self, e: A.Call, f: A.Member, ot, otaint):
+        """Text, List and Map methods added in v1.1. Returns (type, taint) or None if unknown."""
+        name = METHOD_ALIASES.get(f.name, f.name)
+        if name not in STD_METHODS.get(type(ot).__name__, ()):
+            return None
+        args = [self.expr(a) for a in e.args]
+        if e.kwargs:
+            self.err(e, "TypeError", f"{f.name}() takes no named arguments")
+        taint = otaint or any(t for _, t in args)
+
+        def want(types: list, msg: str) -> bool:
+            if len(args) != len(types):
+                self.err(e, "TypeError", msg)
+                return False
+            for a, (t, _), ty in zip(e.args, args, types):
+                if isinstance(t, AnyT):
+                    continue
+                if ty == "text" and not isinstance(t, TextT):
+                    self.err(a, "TypeError", f"{f.name}() needs Text here, got {t}")
+                elif ty == "number" and not (isinstance(t, NumT) and not t.dims):
+                    self.err(a, "TypeError", f"{f.name}() needs a Number here, got {t}")
+                elif not isinstance(ty, str) and not self.assignable(ty, t):
+                    self.mismatch(a, ty, t, f"{f.name}()")
+            return True
+
+        def taint_var():
+            if any(t for _, t in args) and isinstance(f.obj, A.Name):
+                v = self.lookup(f.obj.name)
+                if v:
+                    v.taint = True
+
+        if isinstance(ot, TextT):
+            if name in ("lower", "upper", "trim"):
+                want([], f"{f.name}() takes no arguments")
+                return TEXT, taint
+            if name in ("starts_with", "ends_with"):
+                want(["text"], f"{f.name}() takes one Text")
+                return BOOL, taint
+            if name == "index_of":
+                want(["text"], f"{f.name}() takes one Text")
+                return NUMBER, taint
+            if name == "replace":
+                want(["text", "text"], 'replace() takes two Texts, e.g. note.replace("pt", "patient")')
+                return TEXT, taint
+            if name == "split":
+                want(["text"], 'split() takes a separator, e.g. line.split(",")')
+                return ListT(TEXT), taint
+            if name == "substring":
+                if not 1 <= len(args) <= 2:
+                    self.err(e, "TypeError", "substring() takes a start and an optional end")
+                else:
+                    want(["number"] * len(args), "")
+                return TEXT, taint
+            if name == "is_empty":
+                want([], f"{f.name}() takes no arguments")
+                return BOOL, taint
+        if isinstance(ot, ListT):
+            el = ot.elem
+            if name == "is_empty":
+                want([], f"{f.name}() takes no arguments")
+                return BOOL, otaint and not self.phi_type(el)
+            if name in ("first", "last"):
+                want([], f"{f.name}() takes no arguments")
+                return el, otaint or self.phi_type(el)
+            if name == "index_of":
+                want([el], f"{f.name}() takes one value")
+                return NUMBER, taint
+            if name == "remove_at":
+                want(["number"], "remove_at() takes an index")
+                return el, otaint or self.phi_type(el)
+            if name == "insert":
+                want(["number", el], "insert() takes an index and a value")
+                taint_var()
+                return NONE, False
+            if name in ("sort", "reverse", "clear"):
+                want([], f"{f.name}() takes no arguments")
+                if name == "sort" and not isinstance(el, (NumT, TextT, AnyT)):
+                    self.err(e, "TypeError", f"sort() works on lists of numbers, quantities or Text, not {el}",
+                             "sort objects by a field with a loop for now")
+                return NONE, False
+            if name == "slice":
+                if not 1 <= len(args) <= 2:
+                    self.err(e, "TypeError", "slice() takes a start and an optional end")
+                else:
+                    want(["number"] * len(args), "")
+                return ot, otaint or self.phi_type(ot)
+            if name == "join":
+                want(["text"], 'join() takes a separator, e.g. names.join(", ")')
+                if not isinstance(el, (TextT, AnyT)):
+                    self.err(e, "TypeError", f"join() needs a List<Text>, got {ot}", "map values to text first")
+                return TEXT, taint
+        if isinstance(ot, MapT):
+            if name == "is_empty":
+                want([], f"{f.name}() takes no arguments")
+                return BOOL, otaint
+            if name == "put":
+                want([ot.key, ot.value], "put() takes a key and a value")
+                taint_var()
+                return NONE, False
+        return None
+
+    def e_TypeExpr(self, e):
+        return ANY, False
+
+    def type_arg(self, node, what: str):
+        """The type named by 'as: ...' in from_json / read_json."""
+        if isinstance(node, A.TypeExpr):
+            return self.resolve(node.type)
+        if isinstance(node, A.Name):
+            if node.name in self.syms.classes:
+                return InstT(node.name)
+            if node.name in self.syms.nominals:
+                return self.syms.nominals[node.name]
+        self.err(node, "TypeError",
+                 f"{what} needs 'as: <type>', e.g. as: Child or as: List<Child>")
+        return ANY
+
+    def stdlib_call(self, e: A.Call, name: str, args, kw, taint):
+        def need(n, msg):
+            if len(args) != n:
+                self.err(e, "TypeError", msg)
+                return False
+            return True
+
+        def is_text(i):
+            return i < len(args) and isinstance(args[i][0], (TextT, AnyT))
+
+        def plain_number(t):
+            return isinstance(t, AnyT) or (isinstance(t, NumT) and not t.dims)
+
+        if name in FILE_WRITERS:
+            if self.ctx.in_agent or self.ctx.in_constraint:
+                self.err(e, "SafetyCage", f"{name}() cannot be used inside an agent",
+                         "agents propose; the main program writes files")
+            if len(args) != 2 or kw or not is_text(0):
+                self.err(e, "TypeError", f'{name}() needs a file name and a value, e.g. {name}("out.txt", text)')
+                return NONE, False
+            if name != "write_json" and not is_text(1):
+                self.err(e.args[1], "TypeError", f"{name}() writes Text, got {args[1][0]}",
+                         "use text(x), or write_json() for lists, maps and objects")
+            if args[1][1] or args[0][1]:
+                self.err(e.args[1], "PHILeak", f"confidential data reaches {name}()",
+                         "de-identify it first: a file is an output, like print()")
+            elif self.ctx.pc_taint:
+                self.err(e, "PHILeak", f"{name}() inside a branch that depends on confidential data")
+            return NONE, False
+        if name == "number":
+            if need(1, 'number() takes one Text, e.g. number("38.5")') and not is_text(0):
+                self.err(e.args[0], "TypeError", f"number() reads Text, got {args[0][0]}")
+            return NUMBER, taint
+        if name in ("is_number", "file_exists"):
+            if need(1, f"{name}() takes one Text") and not is_text(0):
+                self.err(e.args[0], "TypeError", f"{name}() needs Text, got {args[0][0]}")
+            return BOOL, taint
+        if name == "range":
+            if not 1 <= len(args) <= 2 or kw or not all(plain_number(t) for t, _ in args):
+                self.err(e, "TypeError", "range() takes one or two Numbers: range(5) is 0..4, range(1, 6) is 1..5")
+            return ListT(NUMBER), taint
+        if name == "sum":
+            if not need(1, "sum() takes one list"):
+                return ANY, taint
+            lt = args[0][0]
+            if isinstance(lt, AnyT):
+                return ANY, taint
+            if not isinstance(lt, ListT) or not isinstance(lt.elem, (NumT, AnyT)):
+                self.err(e.args[0], "TypeError", f"sum() needs a list of numbers or quantities, got {lt}")
+                return ANY, taint
+            e.unit_hint = dict(lt.elem.units) if isinstance(lt.elem, NumT) else {}
+            return (lt.elem if isinstance(lt.elem, NumT) else NUMBER), taint
+        if name == "sqrt":
+            if not need(1, "sqrt() takes one value"):
+                return ANY, taint
+            t = args[0][0]
+            if isinstance(t, AnyT):
+                return ANY, taint
+            if not isinstance(t, NumT):
+                self.err(e.args[0], "TypeError", f"sqrt() needs a number, got {t}")
+                return ANY, taint
+            if any(x % 2 for x in t.units.values()):
+                self.err(e.args[0], "UnitError", f"cannot take the square root of {t.describe()}",
+                         "make it a plain number first, e.g. sqrt(height / 1 cm * weight / 1 kg / 3600)")
+                return ANY, taint
+            units = {u: x // 2 for u, x in t.units.items()}
+            return NumT(dims_of(units), units), taint
+        if name == "pow":
+            if need(2, "pow() takes two Numbers, e.g. pow(2, 10)"):
+                for a, (t, _) in zip(e.args, args):
+                    if not plain_number(t):
+                        self.err(a, "TypeError", f"pow() works on plain Numbers, got {t}")
+            return NUMBER, taint
+        if name == "read_text":
+            if need(1, 'read_text() takes a file name, e.g. read_text("note.txt")') and not is_text(0):
+                self.err(e.args[0], "TypeError", "read_text() needs a file name as Text")
+            return TEXT, taint
+        if name == "to_json":
+            if need(1, "to_json() takes one value") and isinstance(args[0][0], NoneT):
+                self.err(e.args[0], "TypeError", "cannot turn None into JSON")
+            return TEXT, taint
+        if name in ("from_json", "read_json"):
+            what = f"{name}()"
+            if len(args) != 1 or not is_text(0) or set(kw) != {"as"}:
+                self.err(e, "TypeError", f'{what} needs Text and a type, e.g. {name}({"text" if name == "from_json" else chr(34) + "ward.json" + chr(34)}, as: List<Child>)')
+                return ANY, taint
+            t = self.type_arg(e.kwargs["as"], what)
+            return t, taint or self.phi_type(t)
+        raise AssertionError(name)
+
     def e_Member(self, e: A.Member):
         t, taint = self.expr(e.obj)
         if isinstance(t, AnyT):
@@ -1142,8 +1365,12 @@ class Checker:
                     if not isinstance(at, (TextT, AnyT)):
                         self.err(e.args[0], "TypeError", f"contains() needs Text, got {at}")
                     return BOOL, otaint or ataint
-            methods = {ListT: ["contains", "append"], TextT: ["upper", "contains"],
-                       MapT: ["has", "get", "remove", "keys", "values"]}.get(type(ot), [])
+            got = self.std_method(e, f, ot, otaint)
+            if got is not None:
+                return got
+            methods = sorted(set(STD_METHODS.get(type(ot).__name__, [])) |
+                             set({"ListT": ["contains", "append"], "TextT": ["upper", "contains"],
+                                  "MapT": ["has", "get", "remove", "keys", "values"]}.get(type(ot).__name__, [])))
             self.err(f, "NameError", f"{ot} has no action '{f.name}' (or wrong arguments)",
                      did_you_mean(f.name, methods) or (f"available: {', '.join(methods)}" if methods else None))
             return ANY, otaint
@@ -1396,6 +1623,8 @@ class Checker:
             if self.ctx.in_agent or self.ctx.in_constraint:
                 self.err(e, "SafetyCage", "export_fhir() cannot be used inside an agent")
             return NONE, False
+        if name in STDLIB_FUNCS:
+            return self.stdlib_call(e, name, args, kw, taint)
         top_only = {"records", "save", "choose", "pick"}
         if name in top_only and (self.ctx.in_agent or self.ctx.in_constraint):
             self.err(e, "SafetyCage", f"{name}() cannot be used inside an agent",
