@@ -1,0 +1,62 @@
+import "sequence.pulse";
+
+const SEQ = "ATGGCCATTGTAATGGGCCGCTGAAAGGGTGCCCGATAG";
+
+test "checks and strands" {
+    assert clean_sequence("atg gcc\n12 att") == "ATGGCCATT";
+    assert is_dna(SEQ);
+    assert !is_dna("AUG");
+    assert is_rna("AUGGCC");
+    assert is_protein("MAIVMGR*");
+    assert complement("ATGC") == "TACG";
+    assert reverse_complement(SEQ) == "CTATCGGGCACCCTTTCAGCGGCCCATTACAATGGCCAT";
+    assert transcribe("ATGC") == "AUGC";
+    assert back_transcribe("AUGC") == "ATGC";
+    assert throws "Thrown" { complement("AUG"); }
+}
+
+test "composition" {
+    assert base_counts("AACG")["A"] == 2;
+    assert round(gc_content(SEQ), 1) == 56.4 percent;
+    assert melting_temperature("ATGCATGC") == 24 degC;
+    assert round(melting_temperature("AGCTAGCTAGCTAGCTAG"), 1) == 48 degC;
+}
+
+test "translation" {
+    assert translate(SEQ, 0, false) == "MAIVMGR*KGAR*";
+    assert translate(SEQ, 0, true) == "MAIVMGR";
+    assert translate(transcribe(SEQ), 0, true) == "MAIVMGR";
+    assert codon_to_amino_acid("TAA") == "*";
+    assert codon_to_amino_acid("ANG") == "X";
+    assert three_letter("MAK*") == "Met-Ala-Lys-Ter";
+    assert find_orfs(SEQ, 3) == ["MAIVMGR"];
+    assert find_orfs(SEQ, 10).is_empty();
+}
+
+test "searching and comparing" {
+    assert find_motif("GATATATGCATATACTT", "ATAT") == [2, 4, 10];
+    assert hamming_distance("GAGCCTACTAACGGGAT", "CATCGTAATGACGGCCT") == 7;
+    assert kmers("ATGCA", 3) == ["ATG", "TGC", "GCA"];
+    assert kmer_counts("AAAA", 2)["AA"] == 3;
+    assert throws "Thrown" { hamming_distance("AT", "A"); }
+}
+
+test "FASTA" {
+    List<FastaRecord> recs = parse_fasta(">seq1 HBB fragment\nATGGTG\nCACCTG\n; a comment\n>seq2\nATG\n");
+    assert recs.length == 2;
+    assert recs[0].id == "seq1";
+    assert recs[0].description == "HBB fragment";
+    assert recs[0].sequence == "ATGGTGCACCTG";
+    assert recs[1].length() == 3;
+    assert to_fasta(recs[0], 5) == ">seq1 HBB fragment\nATGGT\nGCACC\nTG\n";
+    assert throws "Thrown" { parse_fasta("ATG"); }
+}
+
+test "IUPAC codes and soft-masked bases" {
+    assert is_dna("ACGTRYN");
+    assert complement("AcgR") == "TgcY";
+    assert reverse_complement("AAgN") == "NcTT";
+    assert matches_iupac("G", "R");
+    assert !matches_iupac("C", "R");
+    assert masked_regions("ACgtaGGcc") == ["3-5", "8-9"];
+}

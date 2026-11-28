@@ -99,6 +99,7 @@ phone's or computer's browser. Chapter 22 explains every part of Argon.
 | `pulse check file.pulse` | only checks it (runs nothing) |
 | `pulse test file.pulse` | runs the `test` blocks in the file (chapter 19) |
 | `pulse explain PHILeak` | explains an error and how to fix it |
+| `pulse audit file.pulse` | a compliance report: confidential fields, `declassify` releases, agents, library hashes |
 | `pulse new myproject` | starts a new project folder with a sample program |
 | `argon` | opens the Pulse IDE |
 

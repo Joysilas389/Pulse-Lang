@@ -1,0 +1,14 @@
+{
+ "name": "variants",
+ "version": "1.1.0",
+ "description": "Genetic variants: VCF parsing (multi-allelic split, INFO, genotypes), variant types, Ti/Tv, frameshifts, zygosity, allele frequency, Hardy-Weinberg, carrier frequency, ACMG/AMP 2015 classification rules (uses genomics)",
+ "main": "variants.pulse",
+ "files": [
+  "variants.pulse",
+  "variants_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {
+  "genomics": "1.1.0"
+ }
+}

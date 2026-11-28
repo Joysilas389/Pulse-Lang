@@ -1,0 +1,83 @@
+import "growth.pulse";
+
+// Day 0 is WHO weight-for-age for boys at birth (L 0.3487, M 3.3464, S 0.14602);
+// the day 1 row is only for testing interpolation.
+const TABLE = "Day\tL\tM\tS\n0\t0.3487\t3.3464\t0.14602\n1\t0.3127\t3.3174\t0.14693\n";
+
+test "LMS z-scores" {
+    assert round(zscore_lms(3.3464, 0.3487, 3.3464, 0.14602), 3) == 0;
+    assert round(zscore_lms(2.5, 0.3487, 3.3464, 0.14602), 2) == -1.9;
+    assert round(zscore_lms(1.8, 0.3487, 3.3464, 0.14602), 2) == -3.82;
+    // WHO adjustment beyond -3 and +3 for weight
+    assert round(zscore_who(1.8, 0.3487, 3.3464, 0.14602), 2) == -3.74;
+    assert round(zscore_who(5.5, 0.3487, 3.3464, 0.14602), 2) == 3.77;
+    assert round(value_at_z(0.3487, 3.3464, 0.14602, -2), 2) == 2.46;
+}
+
+test "WHO tables" {
+    List<LMSRow> t = who_table(TABLE);
+    assert t.length == 2;
+    assert t[1].m == 3.3174;
+    LMSRow mid = lms_at(t, 0.5);
+    assert round(mid.m, 4) == 3.3319;
+    assert round(zscore_from_table(t, 0, 2.5, true), 2) == -1.9;
+    assert throws "Thrown" { lms_at(t, 5); }
+}
+
+test "percentiles" {
+    assert round(percentile(1.96), 1) == 97.5;
+    assert round(percentile(-2), 1) == 2.3;
+    assert round(percentile(0)) == 50;
+}
+
+test "categories" {
+    assert wasting(-3.2) == "severe wasting";
+    assert wasting(1.5) == "possible risk of overweight";
+    assert stunting(-2.5) == "stunted";
+    assert underweight(-1) == "normal";
+    assert bmi_for_age(2.5) == "obesity";
+    assert muac_child(112 mm) == "SAM";
+    assert muac_colour(120 mm) == "yellow";
+    assert muac_adult_low(220 mm);
+}
+
+test "acute malnutrition and care" {
+    assert acute_malnutrition(-1, 130 mm, true) == "SAM";
+    assert acute_malnutrition(-2.5, 130 mm, false) == "MAM";
+    assert acute_malnutrition(-1, 130 mm, false) == "none";
+    assert sam_care(true, false, false) == "outpatient therapeutic programme (RUTF at home, weekly review)";
+    assert sam_care(false, false, false) == "inpatient care (stabilisation centre)";
+    assert round(weight_gain_velocity(5.0 kg, 5.6 kg, 14), 1) == 8.6;
+    GrowthAssessment a = assess_child(18, -3.4, -2.1, -3.1, 110 mm, false);
+    assert a.acute == "SAM";
+    assert a.needs_referral();
+    assert a.summary().starts_with("SAM: wasting severe wasting, stunting stunted");
+}
+
+test "other helpers" {
+    assert expected_weight(6) == 7 kg;
+    assert expected_weight(36) == 14 kg;
+    assert expected_weight(96) == 31 kg;
+    assert mid_parental_height(175 cm, 162 cm, true) == 175 cm;
+}
+
+test "damaged WHO tables fail loudly" {
+    Text good = "Day\tL\tM\tS\n0\t0.3487\t3.3464\t0.14602\n1\t0.3127\t3.3174\t0.14693\n";
+    assert who_table(good).length == 2;
+    assert throws "Thrown" { who_table("Day L M S\n0 0.3487 3.3464 0.14602\n1 0.3127 x 0.14693\n"); }
+    assert throws "Thrown" { who_table("Day L M S\n1 0.3487 3.3464 0.14602\n0 0.3127 3.3174 0.14693\n"); }
+    assert throws "Thrown" { who_table("Day L M S\n0 0.3487 -3.3 0.14602\n"); }
+    assert throws "Thrown" { who_table("Day L M S\n0 0.3487 3.3464\n"); }
+    assert who_table_checked(good, sha256(good)).length == 2;
+    assert throws "Thrown" { who_table_checked(good + " ", sha256(good)); }
+}
+
+test "length or height: the WHO 0.7 cm rule, by exact age in days" {
+    Number days = age_days(date("2024-12-01"), on: date("2026-11-28"));
+    assert days == 727;
+    assert length_for_tables(84 cm, days, true) == 84.7 cm;
+    assert length_for_tables(84 cm, days, false) == 84 cm;
+    assert length_for_tables(90 cm, 731, false) == 89.3 cm;
+    assert length_for_tables(90 cm, 731, true) == 90 cm;
+    assert throws "Thrown" { length_for_tables(840 cm, 300, false); }
+}

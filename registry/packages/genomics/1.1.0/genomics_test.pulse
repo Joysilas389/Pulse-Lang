@@ -1,0 +1,74 @@
+import "genomics.pulse";
+
+test "builds, chromosomes and regions" {
+    assert genome_build("hg19") == "GRCh37";
+    assert genome_build("GRCh38") == "GRCh38";
+    assert normalize_chrom("7") == "chr7";
+    assert normalize_chrom("MT") == "chrM";
+    assert throws "Thrown" { normalize_chrom("23"); }
+    assert chrom_order("X") == 23;
+    Region cftr = parse_region("chr7:117,559,590-117,668,665");
+    assert cftr.length() == 109076;
+    assert cftr.text() == "chr7:117559590-117668665";
+    assert overlaps(cftr, parse_region("7:117668000-117670000"));
+    assert !overlaps(cftr, parse_region("chr8:117559590-117668665"));
+    assert contains_position(cftr, "7", 117559593);
+    List<Gene> genes = [Gene(symbol: "CFTR", chrom: "chr7", start: 117559590, end: 117668665, strand: "+"),
+                        Gene(symbol: "HBB", chrom: "chr11", start: 5225464, end: 5229395, strand: "-")];
+    assert genes_in(parse_region("chr11:5220000-5226000"), genes).map(g -> g.symbol) == ["HBB"];
+}
+
+test "HGVS" {
+    Hgvs a = parse_hgvs("NM_000546.6:c.215C>G");
+    assert a.reference == "NM_000546.6";
+    assert a.kind == "c";
+    assert a.position == "215";
+    assert a.ref_allele == "C" && a.alt_allele == "G";
+    assert a.variant_type == "substitution";
+    assert parse_hgvs("NC_000007.14:g.117559593del").variant_type == "deletion";
+    assert parse_hgvs("NM_004006.2:c.4375_4379dup").position == "4375_4379";
+    assert parse_hgvs("NM_000518.5:c.20delinsTG").variant_type == "deletion-insertion";
+    Hgvs p = parse_hgvs("NP_000537.3:p.Arg72Pro");
+    assert p.variant_type == "missense";
+    assert parse_hgvs("NP_000509.1:p.(Glu7Val)").variant_type == "missense";
+    assert parse_hgvs("NP_000537.3:p.Arg213Ter").variant_type == "nonsense";
+    assert hgvs_protein_short("p.Glu7Val") == "p.E7V";
+    assert throws "Thrown" { parse_hgvs("c.215C>G"); }
+}
+
+test "coverage" {
+    List<int> d = [32, 40, 8, 25, 0, 41];
+    assert round(mean_depth(d), 2) == 24.33;
+    assert round(breadth_of_coverage(d, 20), 1) == 66.7 percent;
+    assert low_coverage(d, 20) == [3, 5];
+}
+
+test "FASTQ" {
+    List<FastqRecord> reads = parse_fastq("@r1\nACGTAC\n+\nIIII5!\n@r2\nACGT\n+\n++++\n");
+    assert reads.length == 2;
+    assert phred_scores("I5+!") == [40, 20, 10, 0];
+    assert error_probability(30) == 0.001;
+    assert round(mean_quality(reads[0]), 1) == 30;
+    FastqRecord t = trim_3prime(reads[0], 20);
+    assert t.sequence == "ACGTA";
+    assert passing_reads(reads, 20).length == 1;
+    assert throws "Thrown" { parse_fastq("@r1\nACG\n+\nII\n"); }
+}
+
+test "BED intervals and 1-based regions" {
+    Region r = parse_region("chr7:101-200");
+    BedInterval b = to_bed(r);
+    assert b.start0 == 100 && b.end == 200;
+    assert b.length() == r.length();
+    assert from_bed(b).text() == "chr7:101-200";
+    BedInterval line = parse_bed_line("chr1\t0\t10\texon1");
+    assert from_bed(line).start == 1 && line.name == "exon1";
+}
+
+test "Phred+33 and Phred+64" {
+    assert phred_scores_offset("hhT", 64) == [40, 40, 20];
+    assert phred_scores_offset("II5", 33) == [40, 40, 20];
+    assert guess_phred_offset(["II5+#"]) == 33;
+    assert guess_phred_offset(["hhhTT"]) == 64;
+    assert guess_phred_offset(["IIII"]) == 0;
+}

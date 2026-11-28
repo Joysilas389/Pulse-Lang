@@ -17,6 +17,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Unit and end-to-end tests
         run: python -m unittest discover -s tests -v
+      - name: Guide examples print what the guide says
+        run: python tools/guide_check.py
       - name: Install script and CLI smoke test
         run: |
           ./install.sh
@@ -25,3 +27,23 @@ jobs:
           pulse check examples/02_privacy.pulse
           pulse new /tmp/demo && pulse run /tmp/demo/main.pulse
           ! pulse check examples/errors/phi_leaks.pulse
+
+  # The same tests on other systems, including ARM64 (like phones running Termux). The golden
+  # randomisation test proves random_seed() gives identical lists everywhere.
+  platforms:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    # Windows is new to CI: its results are reported but don't fail the run until it is green.
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit and end-to-end tests
+        run: python -m unittest discover -s tests -v
+        env:
+          PYTHONUTF8: "1"

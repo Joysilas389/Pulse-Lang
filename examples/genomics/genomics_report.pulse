@@ -7,8 +7,9 @@
 // 2. read the patient's VCF, keep the good calls, and describe the HBB variant (variants, genomics)
 // 3. turn the pharmacogenomic panel into prescribing advice for an HIV clinic (pharmacogenomics)
 //
-// The patient's name is confidential and never leaves this program; the genotypes are
-// clinical results used for the advice, like a lab value.
+// The patient's name and genotypes are confidential, and so is everything worked out from them.
+// Each result shown to the clinician is released with declassify(..., reason: "..."), and
+// `pulse audit genomics_report.pulse` lists every release.
 // Teaching example only: not validated for clinical use.
 
 import variants;
@@ -17,8 +18,8 @@ import pharmacogenomics;
 class Patient {
     confidential String name;
     String record;
-    String cyp2b6;
-    String cyp2d6;
+    confidential String cyp2b6;
+    confidential String cyp2d6;
 }
 
 Patient kofi = new Patient(name: "Kofi Mensah", record: "rec-311", cyp2b6: "*6/*6", cyp2d6: "*1/*17");
@@ -38,8 +39,9 @@ foreach (passing(calls) as $v) {
     Text gene = v.info["GENE"];
     Text hgvs = v.info["HGVS"];
     Hgvs h = parse_hgvs(hgvs);
-    echo "{gene} {hgvs} ({h.variant_type}, {variant_type(v.ref, v.alt)}): {zygosity(v.genotype)}";
-    if (v.id == "rs334" && zygosity(v.genotype) == "heterozygous") {
+    Text zyg = declassify(zygosity(v.genotype), reason: "zygosity for the genetic counselling report");
+    echo "{gene} {hgvs} ({h.variant_type}, {variant_type(v.ref, v.alt)}): {zyg}";
+    if (v.id == "rs334" && zyg == "heterozygous") {
         echo "    one HbS allele: sickle cell trait (HbAS); offer counselling and partner testing";
     }
 }
@@ -48,6 +50,6 @@ echo "ACMG for rs334 with PS3, PM5, PP3, PP4: " + acmg_classify(["PS3", "PM5", "
 // 3. pharmacogenomics
 List<PgxResult> panel = [cyp2b6(kofi.cyp2b6), cyp2d6(kofi.cyp2d6)];
 foreach (["efavirenz", "codeine"] as $drug) {
-    PgxAdvice a = advice_for(drug, panel);
+    PgxAdvice a = declassify(advice_for(drug, panel), reason: "prescribing advice for the HIV clinic prescriber");
     echo (a.action_needed ? "ACTION " : "") + "{a.drug}: {a.advice}";
 }

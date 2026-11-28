@@ -202,14 +202,20 @@ echo shuffle(["P1", "P2", "P3", "P4"]);
 ```
 
 ```output
-Participant 1: arm A
-Participant 2: arm B
+Participant 1: arm B
+Participant 2: arm A
 Participant 3: arm A
 Participant 4: arm A
-Participant 5: arm B
-Participant 6: arm B
-[P2, P3, P1, P4]
+Participant 5: arm A
+Participant 6: arm A
+[P4, P2, P3, P1]
 ```
+
+Five of six in arm A shows why trials use blocks: simple randomisation can be unbalanced in
+small groups (the `trials` library's `randomisation_list` uses permuted blocks).
+
+The generator is Pulse's own (xoshiro256**), not the computer's, so the same seed gives the
+same allocation on Linux, macOS, Windows and Termux.
 
 Every random call is written to the audit log. Agents can't use random numbers at all,
 so an agent's advice is always repeatable.

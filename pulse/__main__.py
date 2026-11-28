@@ -259,6 +259,23 @@ def cmd_doc(path: str, out: str | None) -> int:
     return 0
 
 
+def cmd_audit(path: str, out: str | None) -> int:
+    """Print (or write) the compliance and security report of a program."""
+    compiled = _compile(path)
+    if compiled is None:
+        return 1
+    prog, syms, src, sources = compiled
+    from .audit import report
+    text = report(prog, syms, path)
+    if out:
+        with open(out, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        print(f"wrote {out}")
+    else:
+        print(text, end="")
+    return 0
+
+
 def cmd_new(name: str) -> int:
     if os.path.exists(name):
         print(f"pulse: '{name}' already exists", file=sys.stderr)
@@ -339,9 +356,14 @@ diastolic blood pressure (both mmHg). Pulse stops you swapping them by accident.
 If you really mean it, convert both to the plain unit with .to(mmHg).""",
     "PHILeak": """Confidential patient data (PHI) could reach an output. Fields marked
 'confidential' can't be printed, logged, sent to an AI agent, copied into normal fields,
-or even revealed by an 'if' around a print. Use .deidentify() or pseudonymize() first.
-  print(patient.name)                       <- blocked
-  print(pseudonymize(patient.national_id))  <- fine""",
+or even revealed by an 'if' around a print. Anything worked out from them is confidential
+too. Use .deidentify() or pseudonymize() first, or release one result with declassify()
+(listed by pulse audit).
+  print(patient.name)                                         <- blocked
+  print(pseudonymize(patient.national_id))                    <- fine
+  print(advice_for("efavirenz", [cyp2b6(patient.cyp2b6)]))    <- blocked: worked out from a genotype
+  print(declassify(advice_for("efavirenz", [cyp2b6(patient.cyp2b6)]), reason: "prescriber"))  <- fine
+  print(declassify(patient.cyp2b6, reason: "x"))              <- blocked: the genotype itself""",
     "SafetyCage": """An AI agent's output isn't safely fenced in. Every agent action must say
 what it returns, be guarded by a 'constraint', and only reach a patient through
 signoff(proposal, by: "...") followed by administer(proposal).
@@ -459,6 +481,9 @@ def main(argv=None) -> int:
     p_doc = sub.add_parser("doc", help="write a Markdown clinical safety summary of a .pulse file")
     p_doc.add_argument("file")
     p_doc.add_argument("-o", "--out", metavar="FILE.md", help="where to write it (default: <file>_safety.md; - for screen)")
+    p_audit = sub.add_parser("audit", help="compliance report: confidential fields, declassify() releases, agents, library hashes")
+    p_audit.add_argument("file")
+    p_audit.add_argument("-o", "--out", metavar="FILE.md")
     p_check = sub.add_parser("check", help="verify a .pulse file without running it")
     p_check.add_argument("file")
     p_new = sub.add_parser("new", help="create a new project folder with a starter program")
@@ -491,6 +516,8 @@ def main(argv=None) -> int:
         return cmd_run(ns.file, True)
     if ns.command == "doc":
         return cmd_doc(ns.file, ns.out)
+    if ns.command == "audit":
+        return cmd_audit(ns.file, ns.out)
     if ns.command == "new":
         return cmd_new(ns.name)
     if ns.command in ("install", "remove", "libs", "init"):

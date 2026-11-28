@@ -2,10 +2,10 @@
   "name": "clinical-tools",
   "version": "0.1.0",
   "dependencies": {
-    "growth": "1.0.0",
-    "maternal": "1.0.0",
-    "meds": "1.0.0",
-    "oncology": "1.0.0",
+    "growth": "1.1.0",
+    "maternal": "1.1.0",
+    "meds": "1.1.0",
+    "oncology": "1.1.0",
     "fluids": "1.1.0"
   }
 }

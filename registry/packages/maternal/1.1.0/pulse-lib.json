@@ -1,0 +1,14 @@
+{
+ "name": "maternal",
+ "version": "1.1.0",
+ "description": "Maternal and newborn care: gestational age and EDD, term categories, WHO ANC schedule, fundal height, hypertension in pregnancy, magnesium sulfate checks, Bishop score, partograph, PPH, obstetric shock index, birth-weight categories",
+ "main": "maternal.pulse",
+ "files": [
+  "maternal.pulse",
+  "maternal_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {
+  "vitals": "1.0.0"
+ }
+}

@@ -1,0 +1,270 @@
+/// Child growth and nutrition: WHO z-scores (LMS method), percentiles, WHO growth
+/// categories, MUAC, acute malnutrition (SAM / MAM) and where to treat it, expected weight,
+/// mid-parental height and weight-gain velocity.
+///
+/// z-scores need the WHO reference tables. Download them from the WHO Child Growth Standards
+/// pages (for example "wfa_boys_0-to-5-years_zscores.txt"), read the file with read_text()
+/// and pass the text to who_table(). Check results against your local guidelines.
+
+/// One row of a WHO LMS table: age (days or months, as in the file), and L, M, S.
+class LMSRow {
+    age: Number;
+    l: Number;
+    m: Number;
+    s: Number;
+}
+
+/// The result of a nutrition assessment, ready to show, store or send.
+class GrowthAssessment {
+    age_months: Number;
+    whz: Number;
+    haz: Number;
+    waz: Number;
+    muac: mm;
+    oedema: bool;
+    wasting: Text;
+    stunting: Text;
+    underweight: Text;
+    acute: Text;
+    advice: Text;
+
+    action summary() -> Text {
+        return "{self.acute}: wasting {self.wasting}, stunting {self.stunting}, underweight {self.underweight}. {self.advice}";
+    }
+
+    action needs_referral() -> bool {
+        return self.acute == "SAM";
+    }
+}
+
+// ---- WHO tables and z-scores -------------------------------------------------------
+
+/// Read a WHO LMS table (the text of a WHO z-score .txt file: a header line, then rows that
+/// start with age, L, M, S). Columns are separated by tabs or spaces.
+/// A damaged file fails loudly instead of giving wrong z-scores: every row must have numbers
+/// for age, L, M and S, ages must go up, M must be above 0, S between 0 and 1, L within -5 to 5.
+function List<LMSRow> who_table(Text content) {
+    List<LMSRow> rows = [];
+    List<Text> lines = content.split("\n");
+    for (int i = 1; i < lines.length; i++) {
+        Text line = lines[i].trim().replace_all("[ \t]+", " ");
+        if (line.is_empty()) { continue; }
+        List<Text> cols = line.split(" ");
+        int n = i + 1;
+        if (cols.length < 4 || !is_number(cols[0]) || !is_number(cols[1]) || !is_number(cols[2]) || !is_number(cols[3])) {
+            throw "WHO table line {n} is not age, L, M, S: the file may be damaged";
+        }
+        LMSRow r = LMSRow(age: number(cols[0]), l: number(cols[1]), m: number(cols[2]), s: number(cols[3]));
+        if (r.m <= 0 || r.s <= 0 || r.s >= 1 || r.l < -5 || r.l > 5) {
+            throw "WHO table line {n} has impossible L, M or S values: the file may be damaged";
+        }
+        if (!rows.is_empty() && r.age <= rows[rows.length - 1].age) {
+            throw "WHO table line {n}: ages must go up row by row";
+        }
+        rows.append(r);
+    }
+    if (rows.is_empty()) { throw "no LMS rows found: is this a WHO z-score table?"; }
+    return rows;
+}
+
+/// who_table() for a file whose SHA-256 you have recorded (for example when it was downloaded
+/// and checked): a file that has changed since is refused.
+function List<LMSRow> who_table_checked(Text content, Text expected_sha256) {
+    if (sha256(content) != expected_sha256.lower().trim()) {
+        throw "WHO table does not match its recorded SHA-256: it has changed since it was checked";
+    }
+    return who_table(content);
+}
+
+/// Length or height as the WHO tables expect it. Under 2 years (730 days) the tables use
+/// length lying down; from 2 years, height standing. A child under 2 measured standing gets
+/// 0.7 cm added; a child of 2 or more measured lying down gets 0.7 cm taken off (WHO).
+/// Work out age_days with age_days(born, on: visit): never from rounded months.
+function cm length_for_tables(cm measured, Number age_days, bool standing) {
+    if (age_days < 0 || age_days > 6940) { throw "age {age_days} days is outside 0-19 years"; }
+    if (measured < 35 cm || measured > 210 cm) { throw "length {measured} is outside 35-210 cm: check the entry"; }
+    if (age_days < 730 && standing) { return measured + 0.7 cm; }
+    if (age_days >= 730 && !standing) { return measured - 0.7 cm; }
+    return measured;
+}
+
+/// L, M and S at an age, interpolated between the two nearest rows of the table.
+function LMSRow lms_at(List<LMSRow> table, Number age) {
+    if (table.is_empty()) { throw "empty LMS table"; }
+    if (age < table[0].age || age > table[table.length - 1].age) {
+        throw "age " + age + " is outside the table (" + table[0].age + " to " + table[table.length - 1].age + ")";
+    }
+    for (int i = 0; i < table.length; i++) {
+        LMSRow r = table[i];
+        if (r.age == age) { return r; }
+        if (r.age > age) {
+            LMSRow a = table[i - 1];
+            Number f = (age - a.age) / (r.age - a.age);
+            return LMSRow(age: age, l: a.l + f * (r.l - a.l), m: a.m + f * (r.m - a.m), s: a.s + f * (r.s - a.s));
+        }
+    }
+    return table[table.length - 1];
+}
+
+/// The measurement at a given z-score: M (1 + L S z)^(1/L).
+function Number value_at_z(Number l, Number m, Number s, Number z) {
+    if (l == 0) { return m * exp(s * z); }
+    return m * pow(1 + l * s * z, 1 / l);
+}
+
+/// The plain LMS z-score: ((x / M)^L - 1) / (L S).
+function Number zscore_lms(Number x, Number l, Number m, Number s) {
+    if (x <= 0 || m <= 0 || s <= 0) { throw "measurement, M and S must be more than 0"; }
+    if (l == 0) { return ln(x / m) / s; }
+    return (pow(x / m, l) - 1) / (l * s);
+}
+
+/// The WHO z-score: the LMS z-score, with WHO's adjustment beyond +3 or -3 for weight-based
+/// indicators (weight-for-age, weight-for-height, BMI-for-age). Use zscore_lms for length or height.
+function Number zscore_who(Number x, Number l, Number m, Number s) {
+    Number z = zscore_lms(x, l, m, s);
+    if (z > 3) {
+        Number sd3 = value_at_z(l, m, s, 3);
+        Number sd2 = value_at_z(l, m, s, 2);
+        return 3 + (x - sd3) / (sd3 - sd2);
+    }
+    if (z < -3) {
+        Number sd3 = value_at_z(l, m, s, -3);
+        Number sd2 = value_at_z(l, m, s, -2);
+        return -3 + (x - sd3) / (sd2 - sd3);
+    }
+    return z;
+}
+
+/// The z-score of a measurement at an age, from a WHO table.
+function Number zscore_from_table(List<LMSRow> table, Number age, Number x, bool weight_based) {
+    LMSRow r = lms_at(table, age);
+    return weight_based ? zscore_who(x, r.l, r.m, r.s) : zscore_lms(x, r.l, r.m, r.s);
+}
+
+/// The percentile (0-100) of a z-score, from the normal distribution.
+function Number percentile(Number z) {
+    // Abramowitz and Stegun 7.1.26: error below 0.00002
+    Number x = abs(z) / sqrt(2);
+    Number t = 1 / (1 + 0.3275911 * x);
+    Number poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    Number erf = 1 - poly * exp(-x * x);
+    Number p = z >= 0 ? 0.5 * (1 + erf) : 0.5 * (1 - erf);
+    return p * 100;
+}
+
+// ---- WHO categories ---------------------------------------------------------------
+
+/// Weight-for-height (or length) z-score, children under 5.
+function Text wasting(Number whz) {
+    if (whz < -3) { return "severe wasting"; }
+    if (whz < -2) { return "moderate wasting"; }
+    if (whz > 3) { return "obese"; }
+    if (whz > 2) { return "overweight"; }
+    if (whz > 1) { return "possible risk of overweight"; }
+    return "normal";
+}
+
+/// Height (or length)-for-age z-score.
+function Text stunting(Number haz) {
+    if (haz < -3) { return "severely stunted"; }
+    if (haz < -2) { return "stunted"; }
+    if (haz > 3) { return "very tall"; }
+    return "normal";
+}
+
+/// Weight-for-age z-score.
+function Text underweight(Number waz) {
+    if (waz < -3) { return "severely underweight"; }
+    if (waz < -2) { return "underweight"; }
+    return "normal";
+}
+
+/// BMI-for-age z-score, ages 5 to 19.
+function Text bmi_for_age(Number baz) {
+    if (baz < -3) { return "severe thinness"; }
+    if (baz < -2) { return "thinness"; }
+    if (baz > 2) { return "obesity"; }
+    if (baz > 1) { return "overweight"; }
+    return "normal";
+}
+
+// ---- MUAC and acute malnutrition --------------------------------------------------
+
+/// Mid-upper arm circumference, children 6-59 months: "SAM" below 115 mm, "MAM" below 125 mm.
+function Text muac_child(mm muac) {
+    if (muac < 115 mm) { return "SAM"; }
+    if (muac < 125 mm) { return "MAM"; }
+    return "normal";
+}
+
+/// MUAC tape colour for children 6-59 months: "red", "yellow" or "green".
+function Text muac_colour(mm muac) {
+    switch (muac_child(muac)) {
+        case "SAM" -> return "red";
+        case "MAM" -> return "yellow";
+        default -> return "green";
+    }
+}
+
+/// MUAC in pregnancy or for adults: below 230 mm suggests undernutrition (a common programme cut-off).
+function bool muac_adult_low(mm muac) {
+    return muac < 230 mm;
+}
+
+/// Acute malnutrition, children 6-59 months (WHO 2013): "SAM", "MAM" or "none".
+/// Bilateral pitting oedema means SAM whatever the other measures.
+function Text acute_malnutrition(Number whz, mm muac, bool oedema) {
+    if (oedema || whz < -3 || muac < 115 mm) { return "SAM"; }
+    if (whz < -2 || muac < 125 mm) { return "MAM"; }
+    return "none";
+}
+
+/// Where to treat SAM (WHO): inpatient care when the child fails the appetite test,
+/// has a medical complication, or has severe (+++) oedema; otherwise outpatient care.
+function Text sam_care(bool passes_appetite_test, bool complications, bool severe_oedema) {
+    if (!passes_appetite_test || complications || severe_oedema) {
+        return "inpatient care (stabilisation centre)";
+    }
+    return "outpatient therapeutic programme (RUTF at home, weekly review)";
+}
+
+/// Weight gain in g/kg/day between two weights; above 5 g/kg/day is adequate in SAM recovery.
+function Number weight_gain_velocity(kg first, kg last, Number days) {
+    if (days <= 0) { throw "days must be more than 0"; }
+    return (last - first) / first * 1000 / days;
+}
+
+/// A full assessment from z-scores and MUAC, with advice.
+function GrowthAssessment assess_child(Number age_months, Number whz, Number haz, Number waz, mm muac, bool oedema) {
+    Text acute = acute_malnutrition(whz, muac, oedema);
+    Text advice = "Routine growth monitoring.";
+    if (acute == "SAM") {
+        advice = "Severe acute malnutrition: do the appetite test, check for complications and refer.";
+    } elseif (acute == "MAM") {
+        advice = "Moderate acute malnutrition: supplementary feeding and review in 2 weeks.";
+    } elseif (haz < -2) {
+        advice = "Stunted: counsel on feeding, check for chronic illness, review monthly.";
+    }
+    return GrowthAssessment(age_months: age_months, whz: whz, haz: haz, waz: waz, muac: muac, oedema: oedema,
+                            wasting: wasting(whz), stunting: stunting(haz), underweight: underweight(waz),
+                            acute: acute, advice: advice);
+}
+
+// ---- other growth helpers ----------------------------------------------------------
+
+/// Estimated weight for age when the child can't be weighed (APLS):
+/// 0-12 months (0.5 x months) + 4; 1-5 years (2 x years) + 8; 6-12 years (3 x years) + 7.
+function kg expected_weight(Number age_months) {
+    if (age_months < 0 || age_months > 156) { throw "expected_weight is for ages 0 to 12 years"; }
+    if (age_months <= 12) { return (0.5 * age_months + 4) * 1 kg; }
+    Number years = floor(age_months / 12);
+    if (years <= 5) { return (2 * years + 8) * 1 kg; }
+    return (3 * years + 7) * 1 kg;
+}
+
+/// Mid-parental (target) height: the parents' average plus 6.5 cm for a boy, minus 6.5 cm for a girl.
+function cm mid_parental_height(cm father, cm mother, bool boy) {
+    cm average = (father + mother) / 2;
+    return boy ? average + 6.5 cm : average - 6.5 cm;
+}

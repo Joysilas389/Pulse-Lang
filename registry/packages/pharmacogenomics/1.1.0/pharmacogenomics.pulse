@@ -1,0 +1,259 @@
+/// Pharmacogenomics: star-allele diplotypes to activity scores and phenotypes for CYP2D6,
+/// CYP2C19, CYP2B6, TPMT and DPYD, and short CPIC-style prescribing advice for codeine,
+/// clopidogrel, efavirenz, thiopurines and fluoropyrimidines.
+///
+/// Allele function follows CPIC tables, including alleles common in African populations
+/// (CYP2D6*17 and *29, CYP2B6*6 and *18). The advice is a summary: always check the current
+/// CPIC guideline (cpicpgx.org) and the drug label. Diplotypes are genetic data: keep them in
+/// confidential fields; results worked out from them are confidential too, and declassify(advice,
+/// reason: "...") releases one for the prescriber (listed by pulse audit).
+
+/// A gene result.
+class PgxResult {
+    gene: Text;
+    diplotype: Text;
+    activity: Number;
+    phenotype: Text;          // "indeterminate" when an allele is unknown or uncalled: never assumed *1
+    flag: Text = "";          // why a result is indeterminate
+
+    action describe() -> Text {
+        Text a = self.activity >= 0 ? " (activity score {self.activity})" : "";
+        return "{self.gene} {self.diplotype}: {self.phenotype}{a}";
+    }
+}
+
+/// Prescribing advice for a drug and a phenotype.
+class PgxAdvice {
+    drug: Text;
+    gene: Text;
+    phenotype: Text;
+    action_needed: bool;
+    advice: Text;
+
+    action describe() -> Text { return "{self.drug} ({self.gene} {self.phenotype}): {self.advice}"; }
+}
+
+// ---- diplotypes ---------------------------------------------------------------------------
+
+/// The two alleles of a diplotype: "*1/*4" gives ["*1", "*4"]; "*1/*2x2" gives ["*1", "*2x2"].
+function List<Text> alleles(Text diplotype) {
+    List<Text> a = diplotype.trim().replace(" ", "").split("/");
+    if (a.length != 2 || !a[0].starts_with("*") || !a[1].starts_with("*")) {
+        throw "a diplotype looks like *1/*4 (two alleles joined by /)";
+    }
+    return a;
+}
+
+/// Copies of an allele written with a duplication: "*2x2" gives 2, "*1" gives 1.
+function int copies(Text allele) {
+    int x = allele.lower().index_of("x");
+    if (x < 0) { return 1; }
+    Text n = allele.substring(x + 1, allele.length);
+    return n == "n" || n == "N" ? 3 : number(n);
+}
+
+/// The allele without its duplication suffix: "*2x2" gives "*2".
+function Text base_allele(Text allele) {
+    int x = allele.lower().index_of("x");
+    return x < 0 ? allele : allele.substring(0, x);
+}
+
+/// Whether a diplotype is written as two star alleles (*1/*4). Uncalled ("./.", "*1/?") is not.
+function bool well_formed(Text diplotype) {
+    return diplotype.trim().replace(" ", "").matches("\\*[0-9A-Za-z]+(x[0-9Nn]+)?/\\*[0-9A-Za-z]+(x[0-9Nn]+)?");
+}
+
+/// A result that can't be interpreted. An unknown or uncalled allele is never treated as *1
+/// (normal function): the advice says to confirm the genotype.
+function PgxResult indeterminate(Text gene, Text diplotype, Text why) {
+    return PgxResult(gene: gene, diplotype: diplotype, activity: -1, phenotype: "indeterminate", flag: why);
+}
+
+// ---- CYP2D6 -------------------------------------------------------------------------------
+
+/// CYP2D6 allele activity value (CPIC): *1, *2, *35 1; *9, *17, *29, *41 0.5; *10 0.25;
+/// *3, *4, *5, *6, *36 0. Unknown alleles throw.
+function Number cyp2d6_allele_activity(Text allele) {
+    Map<Text, Number> v = {"*1": 1, "*2": 1, "*35": 1, "*9": 0.5, "*17": 0.5, "*29": 0.5, "*41": 0.5, "*10": 0.25,
+                           "*3": 0, "*4": 0, "*5": 0, "*6": 0, "*36": 0};
+    Text b = base_allele(allele);
+    if (!v.has(b)) { throw "a CYP2D6 allele is not in this table: check the CPIC allele function table"; }
+    return v[b] * copies(allele);
+}
+
+/// CYP2D6 phenotype from its diplotype (CPIC 2019 activity-score bands):
+/// 0 poor, 0.25-1 intermediate, 1.25-2.25 normal, above 2.25 ultrarapid metabolizer.
+function PgxResult cyp2d6(Text diplotype) {
+    if (!well_formed(diplotype)) { return indeterminate("CYP2D6", diplotype, "diplotype not called"); }
+    List<Text> a = alleles(diplotype);
+    List<Text> known = ["*1", "*2", "*35", "*9", "*17", "*29", "*41", "*10", "*3", "*4", "*5", "*6", "*36"];
+    if (!known.contains(base_allele(a[0])) || !known.contains(base_allele(a[1]))) {
+        return indeterminate("CYP2D6", diplotype, "allele not in this library's CPIC table");
+    }
+    Number score = cyp2d6_allele_activity(a[0]) + cyp2d6_allele_activity(a[1]);
+    Text p = "normal metabolizer";
+    if (score == 0) { p = "poor metabolizer"; }
+    elseif (score <= 1) { p = "intermediate metabolizer"; }
+    elseif (score > 2.25) { p = "ultrarapid metabolizer"; }
+    return PgxResult(gene: "CYP2D6", diplotype: diplotype, activity: score, phenotype: p);
+}
+
+// ---- CYP2C19 -----------------------------------------------------------------------------
+
+/// CYP2C19 phenotype: *1 normal, *2 and *3 no function, *17 increased function.
+function PgxResult cyp2c19(Text diplotype) {
+    if (!well_formed(diplotype)) { return indeterminate("CYP2C19", diplotype, "diplotype not called"); }
+    List<Text> a = alleles(diplotype);
+    List<Text> known = ["*1", "*2", "*3", "*17"];
+    if (!known.contains(a[0]) || !known.contains(a[1])) {
+        return indeterminate("CYP2C19", diplotype, "CYP2C19 alleles here are *1, *2, *3 and *17");
+    }
+    int no_function = a.count(x -> x == "*2" || x == "*3");
+    int up = a.count(x -> x == "*17");
+    Text p = "normal metabolizer";
+    if (no_function == 2) { p = "poor metabolizer"; }
+    elseif (no_function == 1) { p = "intermediate metabolizer"; }
+    elseif (up == 2) { p = "ultrarapid metabolizer"; }
+    elseif (up == 1) { p = "rapid metabolizer"; }
+    return PgxResult(gene: "CYP2C19", diplotype: diplotype, activity: -1, phenotype: p);
+}
+
+// ---- CYP2B6 -------------------------------------------------------------------------------
+
+/// CYP2B6 phenotype (efavirenz): *1 normal, *4 increased, *6 decreased, *18 no function.
+function PgxResult cyp2b6(Text diplotype) {
+    if (!well_formed(diplotype)) { return indeterminate("CYP2B6", diplotype, "diplotype not called"); }
+    List<Text> a = alleles(diplotype);
+    List<Text> known = ["*1", "*4", "*6", "*18"];
+    if (!known.contains(a[0]) || !known.contains(a[1])) {
+        return indeterminate("CYP2B6", diplotype, "CYP2B6 alleles here are *1, *4, *6 and *18");
+    }
+    int low = a.count(x -> x == "*6" || x == "*18");
+    int up = a.count(x -> x == "*4");
+    Text p = "normal metabolizer";
+    if (low == 2) { p = "poor metabolizer"; }
+    elseif (low == 1) { p = "intermediate metabolizer"; }
+    elseif (up == 2) { p = "ultrarapid metabolizer"; }
+    elseif (up == 1) { p = "rapid metabolizer"; }
+    return PgxResult(gene: "CYP2B6", diplotype: diplotype, activity: -1, phenotype: p);
+}
+
+// ---- TPMT and DPYD ----------------------------------------------------------------------------
+
+/// TPMT phenotype: *1 normal; *2, *3A, *3B, *3C no function.
+function PgxResult tpmt(Text diplotype) {
+    if (!well_formed(diplotype)) { return indeterminate("TPMT", diplotype, "diplotype not called"); }
+    List<Text> a = alleles(diplotype);
+    List<Text> known = ["*1", "*2", "*3A", "*3B", "*3C"];
+    if (!known.contains(a[0]) || !known.contains(a[1])) {
+        return indeterminate("TPMT", diplotype, "TPMT alleles here are *1, *2, *3A, *3B and *3C");
+    }
+    int no_function = a.count(x -> x != "*1");
+    Text p = no_function == 0 ? "normal metabolizer" : (no_function == 1 ? "intermediate metabolizer" : "poor metabolizer");
+    return PgxResult(gene: "TPMT", diplotype: diplotype, activity: -1, phenotype: p);
+}
+
+/// DPYD variant activity (CPIC): "c.1905+1G>A" (*2A) and "c.1679T>G" (*13) 0; "c.2846A>T" and
+/// "c.1129-5923C>G" (HapB3) 0.5; "normal" 1.
+function Number dpyd_variant_activity(Text variant) {
+    Map<Text, Number> v = {"normal": 1, "c.1905+1G>A": 0, "c.1679T>G": 0, "c.2846A>T": 0.5, "c.1129-5923C>G": 0.5};
+    if (!v.has(variant)) { throw "a DPYD variant is not in this table: use normal, c.1905+1G>A, c.1679T>G, c.2846A>T or c.1129-5923C>G"; }
+    return v[variant];
+}
+
+/// DPYD phenotype from the two alleles' variants (write "normal" for an allele without a variant):
+/// activity score 2 normal, 1-1.5 intermediate, 0-0.5 poor metabolizer.
+function PgxResult dpyd(Text first, Text second) {
+    List<Text> known = ["normal", "c.1905+1G>A", "c.1679T>G", "c.2846A>T", "c.1129-5923C>G"];
+    if (!known.contains(first) || !known.contains(second)) {
+        return indeterminate("DPYD", first + " / " + second, "variant not in this library's CPIC table");
+    }
+    Number score = dpyd_variant_activity(first) + dpyd_variant_activity(second);
+    Text p = score == 2 ? "normal metabolizer" : (score >= 1 ? "intermediate metabolizer" : "poor metabolizer");
+    return PgxResult(gene: "DPYD", diplotype: first + " / " + second, activity: score, phenotype: p);
+}
+
+// ---- prescribing advice -------------------------------------------------------------------------
+
+function PgxAdvice advise(Text drug, PgxResult r, bool action_needed, Text text) {
+    if (r.phenotype == "indeterminate") {
+        return PgxAdvice(drug: drug, gene: r.gene, phenotype: r.phenotype, action_needed: true,
+                         advice: "{r.gene} result indeterminate ({r.flag}): no genotype-guided dose; confirm the genotype before relying on it");
+    }
+    return PgxAdvice(drug: drug, gene: r.gene, phenotype: r.phenotype, action_needed: action_needed, advice: text);
+}
+
+/// Codeine (and tramadol is similar) by CYP2D6 (CPIC).
+function PgxAdvice codeine_advice(PgxResult r) {
+    if (r.gene != "CYP2D6") { throw "codeine advice needs a CYP2D6 result"; }
+    switch (r.phenotype) {
+        case "ultrarapid metabolizer" -> return advise("codeine", r, true, "avoid codeine: risk of morphine toxicity; use a non-opioid or an opioid not metabolised by CYP2D6");
+        case "poor metabolizer" -> return advise("codeine", r, true, "avoid codeine: little pain relief; use a non-opioid or an opioid not metabolised by CYP2D6");
+        case "intermediate metabolizer" -> return advise("codeine", r, false, "use the label dose; if pain relief is poor, choose an alternative");
+        default -> return advise("codeine", r, false, "use the label dose");
+    }
+}
+
+/// Clopidogrel by CYP2C19 (CPIC, cardiovascular indications such as ACS with PCI).
+function PgxAdvice clopidogrel_advice(PgxResult r) {
+    if (r.gene != "CYP2C19") { throw "clopidogrel advice needs a CYP2C19 result"; }
+    if (r.phenotype == "poor metabolizer" || r.phenotype == "intermediate metabolizer") {
+        return advise("clopidogrel", r, true, "clopidogrel works less well: use prasugrel or ticagrelor if there is no contraindication");
+    }
+    return advise("clopidogrel", r, false, "use the standard dose");
+}
+
+/// Efavirenz by CYP2B6 (CPIC; standard dose 600 mg a day).
+function PgxAdvice efavirenz_advice(PgxResult r) {
+    if (r.gene != "CYP2B6") { throw "efavirenz advice needs a CYP2B6 result"; }
+    if (r.phenotype == "poor metabolizer") {
+        return advise("efavirenz", r, true, "high levels and side effects likely: consider starting at 400 or 200 mg a day");
+    }
+    if (r.phenotype == "intermediate metabolizer") {
+        return advise("efavirenz", r, true, "consider starting at 400 mg a day");
+    }
+    return advise("efavirenz", r, false, "use the standard 600 mg a day");
+}
+
+/// Thiopurines (azathioprine, mercaptopurine) by TPMT (CPIC).
+function PgxAdvice thiopurine_advice(PgxResult r) {
+    if (r.gene != "TPMT") { throw "thiopurine advice needs a TPMT result"; }
+    if (r.phenotype == "poor metabolizer") {
+        return advise("thiopurines", r, true, "risk of life-threatening myelosuppression: for malignancy start at a tenth of the dose three times a week; for other conditions choose an alternative");
+    }
+    if (r.phenotype == "intermediate metabolizer") {
+        return advise("thiopurines", r, true, "start at 30-80 percent of the normal dose and adjust to blood counts");
+    }
+    return advise("thiopurines", r, false, "use the normal starting dose");
+}
+
+/// Fluoropyrimidines (fluorouracil, capecitabine) by DPYD (CPIC).
+function PgxAdvice fluoropyrimidine_advice(PgxResult r) {
+    if (r.gene != "DPYD") { throw "fluoropyrimidine advice needs a DPYD result"; }
+    if (r.phenotype == "poor metabolizer") {
+        return advise("fluoropyrimidines", r, true, "avoid fluorouracil and capecitabine: risk of severe or fatal toxicity");
+    }
+    if (r.phenotype == "intermediate metabolizer") {
+        return advise("fluoropyrimidines", r, true, "start at half the dose, then adjust to toxicity (or to drug levels)");
+    }
+    return advise("fluoropyrimidines", r, false, "use the label dose");
+}
+
+/// Advice for a drug from the results available: the drug's gene is found among the results.
+function PgxAdvice advice_for(Text drug, List<PgxResult> results) {
+    Map<Text, Text> gene_of = {"codeine": "CYP2D6", "tramadol": "CYP2D6", "clopidogrel": "CYP2C19",
+                               "efavirenz": "CYP2B6", "azathioprine": "TPMT", "mercaptopurine": "TPMT",
+                               "fluorouracil": "DPYD", "capecitabine": "DPYD"};
+    Text d = drug.trim().lower();
+    if (!gene_of.has(d)) { throw "no pharmacogenomic rule here for " + drug; }
+    List<PgxResult> match = results.filter(r -> r.gene == gene_of[d]);
+    if (match.is_empty()) { throw "{drug} needs a {gene_of[d]} result"; }
+    PgxResult r = match[0];
+    switch (gene_of[d]) {
+        case "CYP2D6" -> return codeine_advice(r);
+        case "CYP2C19" -> return clopidogrel_advice(r);
+        case "CYP2B6" -> return efavirenz_advice(r);
+        case "TPMT" -> return thiopurine_advice(r);
+        default -> return fluoropyrimidine_advice(r);
+    }
+}

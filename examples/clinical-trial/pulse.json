@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "dependencies": {
     "trials": "1.0.0",
-    "ecrf": "1.0.0",
+    "ecrf": "1.1.0",
     "safety": "1.0.0",
-    "cdisc": "1.0.0",
-    "standardize": "1.0.0"
+    "cdisc": "1.1.0",
+    "standardize": "1.1.0"
   }
 }

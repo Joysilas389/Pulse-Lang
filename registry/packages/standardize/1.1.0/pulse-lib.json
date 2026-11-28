@@ -1,0 +1,14 @@
+{
+ "name": "standardize",
+ "version": "1.1.0",
+ "description": "Clinical data standardization agents: rules map raw values (sex, yes/no, dates, units, vital-sign and lab test names, severity, outcome, route) to CDISC controlled terms and ISO 8601; an AI agent handles the rest inside the safety cage, blocked unless the answer is in the codelist, with human sign-off (builds on cdisc)",
+ "main": "standardize.pulse",
+ "files": [
+  "standardize.pulse",
+  "standardize_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {
+  "cdisc": "1.1.0"
+ }
+}
