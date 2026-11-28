@@ -1,0 +1,128 @@
+// Pulse standard EHR record types:  import ehr;
+//
+// Records point to their patient by record id (id_of(patient)), the way hospital systems
+// link tables. Identifying details are confidential, so Pulse keeps them out of logs,
+// files, alerts and AI prompts.
+
+enum Sex { female, male, other, unknown }
+enum Severity { mild, moderate, severe }
+enum EncounterStatus { open, finished, cancelled }
+
+class Patient {
+    confidential String name;
+    confidential String mrn = "";
+    confidential String phone = "";
+    confidential String address = "";
+    Date born;
+    Sex sex = Sex.unknown;
+    List<Text> consent = ["treatment"];
+}
+
+class Encounter {
+    String patient;
+    String department;
+    Date start;
+    String reason;
+    EncounterStatus status = EncounterStatus.open;
+}
+
+class VitalSigns {
+    String patient;
+    Date taken;
+    degC temperature limit 25 degC .. 45 degC;
+    bpm heart_rate limit 20 bpm .. 300 bpm;
+    breaths/min resp_rate limit 2 breaths/min .. 120 breaths/min;
+    percent spo2 limit 40 percent .. 100 percent;
+}
+
+class BloodPressure {
+    String patient;
+    Date taken;
+    mmHg systolic limit 40 mmHg .. 300 mmHg;
+    mmHg diastolic limit 20 mmHg .. 200 mmHg;
+}
+
+class Growth {
+    String patient;
+    Date taken;
+    kg weight limit 0.3 kg .. 400 kg;
+    cm height limit 20 cm .. 260 cm;
+}
+
+class Problem {
+    String patient;
+    ICD10 code;
+    Date onset;
+    String status = "active";
+}
+
+class Allergy {
+    String patient;
+    String substance;
+    String reaction;
+    Severity severity;
+}
+
+class MedicationOrder {
+    String patient;
+    String drug;
+    mg dose;
+    String route;
+    hours every;
+    Date start;
+    int days;
+    String ordered_by = "";
+    String status = "active";
+}
+
+// Lab results come in many units, so the unit travels as text next to the value.
+class LabResult {
+    String patient;
+    LOINC test;
+    Number value;
+    String unit;
+    Date taken;
+    String flag = "";
+}
+
+class ClinicalNote {
+    String patient;
+    Date written;
+    String author;
+    confidential String text;
+}
+
+// Drug families for allergy checks: an allergy to penicillin also rules out amoxicillin.
+// A small teaching table, not a complete drug-allergy database.
+const Map<Text, Text> DRUG_FAMILY = {
+    "penicillin": "penicillin", "amoxicillin": "penicillin", "ampicillin": "penicillin",
+    "flucloxacillin": "penicillin", "benzylpenicillin": "penicillin", "phenoxymethylpenicillin": "penicillin",
+    "piperacillin": "penicillin", "co-amoxiclav": "penicillin",
+    "cefalexin": "cephalosporin", "cefuroxime": "cephalosporin", "ceftriaxone": "cephalosporin",
+    "ibuprofen": "nsaid", "diclofenac": "nsaid", "naproxen": "nsaid", "aspirin": "nsaid",
+    "sulfamethoxazole": "sulfonamide", "co-trimoxazole": "sulfonamide"
+};
+
+function String drug_family(String drug) {
+    return DRUG_FAMILY.get(drug.trim().lower(), drug.trim().lower());
+}
+
+// True if the drug, or a drug of the same family, is on the allergy list.
+function bool is_allergic(List<Allergy> allergies, String drug) {
+    foreach ($allergies as $a) {
+        if (drug_family(a.substance) == drug_family(drug)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function List<Problem> active_problems(List<Problem> problems) {
+    List<Problem> out = [];
+    foreach ($problems as $p) {
+        if (p.status == "active") {
+            out.append(p);
+        }
+    }
+    return out;
+}

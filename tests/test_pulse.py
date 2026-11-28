@@ -1873,6 +1873,84 @@ echo alerts().length;
         self.assertEqual(run(src), ["0", "1", "2"])
 
 
+class EncryptedEhr(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+        self.old = os.environ.get("PULSE_DB_KEY")
+        os.environ["PULSE_DB_KEY"] = "correct horse battery staple"
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.dir, ignore_errors=True)
+        if self.old is None:
+            os.environ.pop("PULSE_DB_KEY", None)
+        else:
+            os.environ["PULSE_DB_KEY"] = self.old
+
+    def example(self):
+        import shutil
+        path = os.path.join(self.dir, "clinic_ehr.pulse")
+        shutil.copy(os.path.join(EX, "ehr", "clinic_ehr.pulse"), path)
+        out = []
+        run_source(read("ehr", "clinic_ehr.pulse"), out=out.append, path=path)
+        return out
+
+    def test_example_twice_and_file_is_encrypted(self):
+        first = self.example()
+        self.assertEqual(first[0], "Registered Patient/1")
+        self.assertIn("Amoxicillin: ALLERGY (penicillin family), do not give", first)
+        second = self.example()
+        self.assertTrue(second[0].startswith("Found Patient/1"))
+        self.assertIn("Visits so far: 2", second)
+        with open(os.path.join(self.dir, "clinic.db"), "rb") as fh:
+            raw = fh.read()
+        self.assertNotIn(b"Ama", raw)
+        self.assertNotIn(b"KBTH", raw)
+
+    def test_wrong_or_missing_key(self):
+        self.example()
+        os.environ["PULSE_DB_KEY"] = "wrong"
+        with self.assertRaises(PulseError) as cm:
+            self.example()
+        self.assertIn("wrong PULSE_DB_KEY", cm.exception.diag.message)
+        os.environ.pop("PULSE_DB_KEY")
+        with self.assertRaises(PulseError) as cm:
+            self.example()
+        self.assertIn("PULSE_DB_KEY", cm.exception.diag.message)
+
+    def test_plain_open_of_encrypted_file_refused(self):
+        self.example()
+        db = os.path.join(self.dir, "clinic.db").replace("\\", "/")
+        with self.assertRaises(PulseError) as cm:
+            run(f'records("{db}");')
+        self.assertIn("is encrypted", cm.exception.diag.message)
+
+    def test_tampering_detected(self):
+        import sqlite3
+        from pulse.store import Store, StoreError
+        path = os.path.join(self.dir, "t.db")
+        st = Store(path, "k")
+        st.save("P/1", "P", {"name": "Ama"}, None)
+        st.commit()
+        db = sqlite3.connect(path)
+        data = db.execute("SELECT data FROM records").fetchone()[0]
+        flipped = data[:-6] + ("A" if data[-6] != "A" else "B") + data[-5:]
+        db.execute("UPDATE records SET data = ?", (flipped,))
+        db.commit()
+        db.close()
+        st = Store(path, "k")
+        with self.assertRaises(StoreError):
+            st.find("P")
+        st.rollback()
+
+    def test_allergy_families(self):
+        src = """import ehr;
+var a = [new Allergy(patient: "P/1", substance: "Penicillin", reaction: "rash", severity: Severity.severe)];
+echo is_allergic(a, "amoxicillin"); echo is_allergic(a, "ceftriaxone"); echo is_allergic(a, "Paracetamol");"""
+        self.assertEqual(run(src), ["true", "false", "false"])
+
+
 class Syntax(unittest.TestCase):
     def test_syntax_error_has_position(self):
         errs = errors("let x = (1 + \n")

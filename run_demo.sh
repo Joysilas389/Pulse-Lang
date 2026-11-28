@@ -63,3 +63,8 @@ echo "================================================================"
 echo "\$ pulse run examples/monitor/picu_monitor.pulse"
 PYTHONPATH=. python3 -m pulse run examples/monitor/picu_monitor.pulse 2>&1
 echo "(exit code $?)"
+echo "================================================================"
+echo "\$ PULSE_DB_KEY=demo pulse run examples/ehr/clinic_ehr.pulse"
+PULSE_DB_KEY=demo PYTHONPATH=. python3 -m pulse run examples/ehr/clinic_ehr.pulse 2>&1
+echo "(exit code $?)"
+rm -f examples/ehr/clinic.db
