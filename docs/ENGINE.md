@@ -4,8 +4,13 @@ Pulse 2.0 can run programs on a bytecode virtual machine written in Rust. It is 
 than the Python engine on loops, recursion and number work: a benchmark of loops, recursion
 and lambdas went from 6.3 s to 0.17 s, about 37 times faster, counting the checks Python still runs first.
 
+Since Pulse 2.1 it is the default once it is built: `pulse run program.pulse` uses it, and
+quietly lets Python run anything it does not run yet. Choose an engine yourself with
+`--engine python` or `--engine rust` (which says when it falls back).
+
 ```
-python -m pulse run --engine rust program.pulse
+python -m pulse run program.pulse                  # Rust if built, otherwise Python
+python -m pulse run --engine python program.pulse  # always Python
 python -m pulse test --engine rust program_test.pulse
 ```
 

@@ -3,6 +3,7 @@
 use crate::value::*;
 use crate::vm::{mk_err, mk_err_hint, PErr, Vm, MAX_LOOP};
 use sha2::{Digest, Sha256};
+use std::io::Write;
 use std::rc::Rc;
 
 type R<T> = Result<T, PErr>;
@@ -241,6 +242,7 @@ pub fn call(vm: &mut Vm, name: &str, args: Vec<Value>, kw: Vec<(String, Value)>,
         }
         "log" => {
             let level = kwarg(&kw, "level").map(|v| vm.fmt(v)).unwrap_or_else(|| "info".into());
+            let _ = vm.out.flush();
             eprintln!("[{}] {}", level.to_uppercase(), vm.fmt(&args[0]));
             Ok(Value::None)
         }

@@ -17,6 +17,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 
 from .errors import PulseError
 from .export import export
@@ -51,14 +52,23 @@ def run(prog, syms, exe: str, out=None) -> None:
     """Run the main code. Output goes to `out` (a function taking one line) or to stdout.
     Raises Unsupported (nothing ran) or PulseError (a runtime error)."""
     data = export(prog, syms).encode()
-    if out is None:
-        sys.stdout.flush()
-        r = subprocess.run([exe, "run"], input=data, stdout=None, stderr=subprocess.PIPE)
-        stdout = None
-    else:
-        r = subprocess.run([exe, "run"], input=data, capture_output=True)
-        stdout = r.stdout.decode()
-    stderr = r.stderr.decode()
+    fd, report = tempfile.mkstemp(prefix="pulse-engine-", suffix=".txt")
+    os.close(fd)
+    try:
+        if out is None:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            r = subprocess.run([exe, "run", report], input=data)   # the program's output goes straight through
+            stdout = None
+        else:
+            r = subprocess.run([exe, "run", report], input=data, capture_output=True)
+            stdout = r.stdout.decode()
+            if r.stderr:
+                print(r.stderr.decode(), end="", file=sys.stderr)
+        with open(report, encoding="utf-8") as fh:
+            stderr = fh.read()
+    finally:
+        os.remove(report)
     if r.returncode == 3:
         raise Unsupported(stderr.strip().removeprefix("unsupported: "))
     if stdout is not None:
@@ -68,8 +78,6 @@ def run(prog, syms, exe: str, out=None) -> None:
         raise _error(stderr)
     if r.returncode != 0:
         raise PulseError("InternalError", stderr.strip() or f"the Rust engine stopped (code {r.returncode})")
-    if stderr:
-        print(stderr, end="", file=sys.stderr)
 
 
 def run_tests(prog, syms, exe: str) -> list:
