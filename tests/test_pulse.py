@@ -1051,6 +1051,162 @@ print(back[0].medication, back[0].dose, same_patient(back[0], kids[0]))
         self.assertTrue(os.path.exists(os.path.join(d, "given_doses.json")))
 
 
+# ---- v0.8: medical language, triage, labs, diagnosis ---------------------------------
+class MedicalLanguage(unittest.TestCase):
+    NOTE = ("Kofi Mensah, 4 year old boy, brought by Mrs. Ama Mensah (tel 024 123 4567) on 28/11/2026. "
+            "MRN KBTH-1002. T 38.9C, HR 140, RR 48, SpO2 91% on air, BP 90/60, wt 16 kg. "
+            "Fever for 3 days, cough. No convulsions, denies vomiting or diarrhoea. Neck stiffness absent.")
+
+    def test_measurements(self):
+        from pulse import nlp
+        got = {f: nlp.measurement(self.NOTE, f) for f in
+               ("age", "temperature", "heart_rate", "resp_rate", "spo2", "systolic", "diastolic", "weight", "glucose")}
+        self.assertEqual(got, {"age": "4", "temperature": "38.9 degC", "heart_rate": "140", "resp_rate": "48",
+                               "spo2": "91 percent", "systolic": "90 mmHg", "diastolic": "60 mmHg",
+                               "weight": "16 kg", "glucose": None})
+        self.assertEqual(nlp.measurement("temp 101.2 F", "temperature"), "38.44 degC")
+
+    def test_negation(self):
+        from pulse import nlp
+        got = {t: nlp.mentions(self.NOTE, t) for t in
+               ("fever", "cough", "convulsions", "vomiting", "diarrhoea", "neck stiffness", "rash")}
+        self.assertEqual(got, {"fever": "present", "cough": "present", "convulsions": "absent",
+                               "vomiting": "absent", "diarrhoea": "absent", "neck stiffness": "absent",
+                               "rash": "not mentioned"})
+        self.assertEqual(nlp.mentions("No fever. Rash on both arms.", "rash"), "present")
+        self.assertEqual(nlp.mentions("No fever, cough or rash.", "rash"), "absent")
+
+    def test_redact(self):
+        from pulse import nlp
+        text, counts = nlp.redact(self.NOTE, names=["Kofi Mensah"])
+        for secret in ("Kofi", "Mensah", "024 123 4567", "28/11/2026", "KBTH-1002"):
+            self.assertNotIn(secret, text)
+        self.assertIn("T 38.9C, HR 140, RR 48, SpO2 91%", text)
+        self.assertEqual(counts["PHONE"], 1)
+
+    SRC = """
+class Record {
+    confidential name: Text
+    confidential note: Text
+}
+class Vitals {
+    temperature: degC
+    heart_rate: bpm
+    spo2: percent
+}
+let r = Record(name: "Kofi Mensah", note: "Kofi Mensah: T 38.9C, HR 140, SpO2 91%. No convulsions.")
+let text = redact(r.note, names: [r.name])
+let v = extract(text, as: Vitals)
+print(text)
+print(v.temperature, v.heart_rate, v.spo2, mentions(text, "convulsions"))
+"""
+
+    def test_pipeline(self):
+        self.assertEqual(run(self.SRC), ["[NAME]: T 38.9C, HR 140, SpO2 91%. No convulsions.",
+                                         "38.9 degC 140 bpm 91 percent absent"])
+
+    def test_unredacted_note_is_phi(self):
+        src = self.SRC.replace("let text = redact(r.note, names: [r.name])", "let text = r.note")
+        self.assertIn("PHILeak", [k for k, _ in errors(src)])
+
+    def test_extract_unknown_field(self):
+        src = self.SRC.replace("    spo2: percent\n", "    spo2: percent\n    mood: Number\n")
+        self.assertIn("TypeError", [k for k, _ in errors(src)])
+
+    def test_extract_missing_value(self):
+        src = self.SRC.replace("HR 140, ", "")
+        with self.assertRaises(PulseError) as cm:
+            run(src)
+        self.assertIn("heart_rate", cm.exception.diag.message)
+
+    def test_consult_returns_a_record(self):
+        src = """
+class Findings {
+    fever_days: Number
+    neck_stiffness: Bool
+    temperature: degC
+}
+agent R {
+    action read(note: Text) -> Findings {
+        let a = consult("Read: {note}", expect: Findings)
+        return a.value because a.reason
+    }
+    constraint sane(f: Findings) {
+        require f.fever_days <= 60 else "implausible"
+    }
+}
+let p = R().read("fever 3 days, stiff neck, T 101.3 F")
+print(p.value.fever_days, p.value.neck_stiffness, round(p.value.temperature, 1), p.status)
+"""
+        out, _ = run_mock(src, [{"value": {"fever_days": 3, "neck_stiffness": True,
+                                           "temperature": {"value": 101.3, "unit": "degC"}}, "reason": "r"}])
+        # the model answered 101.3 degC: valid unit, so the limit-free field accepts it
+        self.assertEqual(out, ["3 true 101.3 degC pending_signoff"])
+        with self.assertRaises(PulseError) as cm:
+            run_mock(src, [{"value": {"fever_days": 3, "neck_stiffness": True,
+                                      "temperature": {"value": 38, "unit": "mg"}}, "reason": "r"}])
+        self.assertEqual(cm.exception.diag.kind, "ModelError")
+
+    def test_consult_record_schema(self):
+        from pulse.model import Expect
+        ex = Expect("record", cls="F", fields=[("t", Expect("quantity", {"degC": 1}), False),
+                                               ("note", Expect("text"), True)])
+        sch = ex.schema()["properties"]["value"]
+        self.assertEqual(sch["required"], ["t", "note"])
+        self.assertEqual(sch["properties"]["note"]["anyOf"][1], {"type": "null"})
+
+    def test_consult_record_cannot_hold_phi(self):
+        src = """
+class F {
+    confidential name: Text
+}
+agent R {
+    action read(note: Text) -> Text {
+        let a = consult("Read: {note}", expect: F)
+        return "x" because "y"
+    }
+    constraint ok(t: Text) {
+        require t != "" else "empty"
+    }
+}
+"""
+        self.assertIn("PHILeak", [k for k, _ in errors(src)])
+
+
+def run_example(folder, name, answers):
+    from pulse.interpreter import Interpreter
+    from pulse.model import ScriptedProvider
+    path = os.path.join(EX, folder, name)
+    prog, syms, _ = compile_source(read(folder, name), path)
+    out = []
+    Interpreter(syms, out.append, model=ScriptedProvider(os.path.join(EX, folder, answers))).run(prog)
+    return out
+
+
+class ClinicExamples(unittest.TestCase):
+    def test_triage(self):
+        out = run_example("clinic", "triage.pulse", "triage_answers.json")
+        self.assertIn("  CATEGORY: queue (AI: Mild cough and fever with normal oxygen saturation and no danger signs; "
+                      "the child is playing normally.)", out)
+        self.assertIn("  AI said priority, overruled: [safety: an emergency sign is in the note, safety: SpO2 below 90%]", out)
+        joined = "\n".join(out)
+        for secret in ("Kofi", "Asante", "Ama", "Yaw", "024 555 0101"):
+            self.assertNotIn(secret, joined)
+
+    def test_labs(self):
+        out = run_example("clinic", "labs.pulse", "labs_answers.json")
+        self.assertTrue(out[0].startswith("Age 4: haemoglobin 6.4 g/dL CRITICAL low"))
+        self.assertEqual(out[-1], "  Report held back: [critical_marked: critical results must be marked URGENT]")
+
+    def test_diagnosis_team(self):
+        out = run_example("clinic", "diagnosis.pulse", "diagnosis_answers.json")
+        self.assertIn("Status: conflict", out)
+        self.assertIn("  objection: InfectiousDiseasesAgent.meningitis_workup: suspected meningitis: plan a lumbar "
+                      "puncture (unless contraindicated)", out)
+        self.assertIn("Plan approved by Dr. Asante", out)
+        self.assertNotIn("Esi Mensah", "\n".join(out))
+
+
 class Syntax(unittest.TestCase):
     def test_syntax_error_has_position(self):
         errs = errors("let x = (1 + \n")

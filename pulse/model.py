@@ -33,12 +33,17 @@ class ModelError(Exception):
 @dataclass
 class Expect:
     """What a consult() call expects back, derived from its `expect:` type."""
-    kind: str                 # "quantity" | "number" | "text" | "bool"
+    kind: str                 # "quantity" | "number" | "text" | "bool" | "record"
     units: dict | None = None
+    fields: list | None = None   # for "record": [(name, Expect, optional)]
+    cls: str | None = None
 
     def describe(self) -> str:
         if self.kind == "quantity":
             return f"a quantity in {format_units(self.units)}"
+        if self.kind == "record":
+            return (f"a {self.cls} record with fields " + ", ".join(
+                f"{n} ({ex.describe()}{', or null if not stated' if opt else ''})" for n, ex, opt in self.fields))
         return {"number": "a plain number", "text": "a short text", "bool": "true or false"}[self.kind]
 
     def allowed_units(self) -> list[str]:
@@ -48,7 +53,24 @@ class Expect:
         expected = format_units(self.units)
         return same if expected in same else [expected] + same
 
+    def value_schema(self) -> dict:
+        if self.kind == "record":
+            props = {}
+            for n, ex, opt in self.fields:
+                sub = ex.value_schema()
+                props[n] = {"anyOf": [sub, {"type": "null"}]} if opt else sub
+            return {"type": "object", "properties": props, "required": [n for n, _, _ in self.fields],
+                    "additionalProperties": False}
+        if self.kind == "quantity":
+            return {"type": "object", "properties": {"value": {"type": "number"},
+                                                     "unit": {"type": "string", "enum": self.allowed_units()}},
+                    "required": ["value", "unit"], "additionalProperties": False}
+        return {"number": {"type": "number"}, "text": {"type": "string"}, "bool": {"type": "boolean"}}[self.kind]
+
     def schema(self) -> dict:
+        if self.kind == "record":
+            return {"type": "object", "properties": {"value": self.value_schema(), "reason": {"type": "string"}},
+                    "required": ["value", "reason"], "additionalProperties": False}
         value = {
             "quantity": {"type": "number"},
             "number": {"type": "number"},
@@ -103,6 +125,26 @@ def to_pulse_value(data: dict, expect: Expect):
     if not isinstance(reason, str) or not reason.strip():
         raise ModelError("the model gave no reason for its answer")
     v = data["value"]
+    if expect.kind == "record":
+        if not isinstance(v, dict):
+            raise ModelError(f"expected a {expect.cls} record from the model, got {v!r}")
+        out = {}
+        for n, ex, opt in expect.fields:
+            raw = v.get(n)
+            if raw is None:
+                out[n] = None
+                continue
+            if ex.kind == "quantity":
+                if not isinstance(raw, dict):
+                    raise ModelError(f"field '{n}' should be a value with a unit, got {raw!r}")
+                item = {"value": raw.get("value"), "unit": raw.get("unit"), "reason": "field"}
+            else:
+                item = {"value": raw, "reason": "field"}
+            try:
+                out[n] = to_pulse_value(item, ex)[0]
+            except ModelError as err:
+                raise ModelError(f"field '{n}': {err}")
+        return out, reason.strip()
     if expect.kind in ("quantity", "number"):
         if isinstance(v, bool) or not isinstance(v, (int, float)):
             raise ModelError(f"expected a number from the model, got {v!r}")

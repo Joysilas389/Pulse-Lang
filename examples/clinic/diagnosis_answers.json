@@ -1,0 +1,6 @@
+[
+  {"value": {"fever_days": 3, "headache": true, "vomiting": true, "neck_stiffness": true, "rash": false, "altered_consciousness": false},
+   "reason": "Fever 3 days, severe headache, vomiting, neck stiffness on examination, no rash, alert."},
+  {"value": "1. Bacterial meningitis. 2. Severe malaria. 3. Viral meningitis. Do a malaria RDT and blood culture, and start IV ceftriaxone now.",
+   "reason": "Fever with headache, vomiting and neck stiffness suggests meningitis; in Ghana severe malaria must be excluded."}
+]

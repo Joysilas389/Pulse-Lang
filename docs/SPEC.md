@@ -1,6 +1,6 @@
 # The Pulse Language Specification
 
-**Version 0.7 (draft).** This document defines what a valid Pulse program is and what it
+**Version 0.8 (draft).** This document defines what a valid Pulse program is and what it
 means. When the implementation and this document disagree, that is a bug in one of them.
 
 Pulse runs a program in two phases:
@@ -157,6 +157,7 @@ Arguments may be positional or named, positional first: `dose_for(70 kg)`,
 | `load(Class, from: "file.csv")` | read objects from a CSV file (§8.5) |
 | `form(Class)`, `confirm(p, role: "Nurse")` | ask a person for an object, or for a decision (§8.6) |
 | `load_fhir(Class, from: "bundle.json")`, `export_fhir(to: "file.json")` | read FHIR records; save given doses as FHIR (§8.7) |
+| `redact(text, names: [...])`, `extract(text, as: Class)`, `mentions(text, "term")` | medical language tools (§8.9) |
 | `same_patient(a, b)` | whether two records belong to the same patient, without revealing who (§8.7) |
 
 | On | Members |
@@ -250,6 +251,12 @@ while it works out its answer, for example a formulary lookup or a daily-maximum
   example a `require` inside it, the model is told the error and the program continues.
 * In a `--mock` file, an entry `{"tool": "name", "input": {...}}` calls that tool; the next
   plain entry is the answer.
+
+**Records.** `expect:` may also name a class whose fields are units, `Number`, `Text` or
+`Bool` (no `confidential` fields: `PHILeak`). The model fills in every field; fields with a
+default may be left empty (null). Each value is checked like a typed-in value, including
+units and `limit`s, so `answer.value` is a real object of that class. This is how an agent
+reads a clinical note into structured data: `consult("Read: {note}", expect: Findings)`.
 
 ### 8.2 Multi-specialist review
 
@@ -399,6 +406,28 @@ let children = load_fhir(Child, from: "ward.json")
 `MedicationAdministration` in a Bundle: the medicine (from the agent action's name, without
 `propose_`), the patient reference, the time (the loaded Bundle's timestamp plus the
 program clock), who signed it off, the agent's reason, and the dose in UCUM.
+
+### 8.9 Medical language
+
+Clinical notes are free text. Three built-ins work on them, deterministically:
+
+* `redact(text, names: [p.name])` replaces names (those given, and "Mrs. Ama ...", "named
+  ...", ...), phone numbers, emails, dates and record numbers with `[NAME]`, `[PHONE]`,
+  `[EMAIL]`, `[DATE]`, `[ID]`. Like `deidentify()`, it is a **sanitizer**: its result is not
+  PHI, so it may be printed or sent to a model. The count of what was removed is audited.
+  The rules cover common ways of writing these details; they are not a guarantee.
+* `extract(text, as: Vitals)` reads measurements into an object: `age`, `temperature`
+  ("T 38.9C", "temp 101.2 F"), `heart_rate` ("HR 140", "pulse 120 bpm"), `resp_rate`,
+  `spo2` ("SpO2 91%", "sats 91"), `systolic`/`diastolic` ("BP 90/60"), `weight`, `height`,
+  `glucose`. Units are converted (°F, lb, mg/dL) and `limit`s apply. A value that is not in
+  the note uses the field's default, or stops with `DataError`. The class may not have
+  `confidential` fields. The result is PHI if the text was.
+* `mentions(text, "neck stiffness")` is `"present"`, `"absent"` (a negation such as "no",
+  "denies", "without", "negative for" up to five words before it, or "absent" after it, in the
+  same sentence) or `"not mentioned"`. The result is PHI if the text was.
+
+A typical pipeline: `let note = redact(record.note, names: [record.name])`, then `extract`
+and `mentions` on `note`, then an agent that consults with `note` in its prompt.
 
 ### 8.8 Money
 

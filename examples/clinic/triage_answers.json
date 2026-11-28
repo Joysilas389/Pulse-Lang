@@ -1,0 +1,5 @@
+[
+  {"value": "emergency", "reason": "Convulsions are an ETAT emergency sign, and the child has a high fever and fast heart rate."},
+  {"value": "queue", "reason": "Mild cough and fever with normal oxygen saturation and no danger signs; the child is playing normally."},
+  {"value": "priority", "reason": "Fast breathing with a fever; needs prompt assessment."}
+]
