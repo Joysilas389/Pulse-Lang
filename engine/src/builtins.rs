@@ -265,6 +265,20 @@ pub fn call(vm: &mut Vm, name: &str, args: Vec<Value>, kw: Vec<(String, Value)>,
         "hl7_field" => crate::extra::hl7_field(&text(&args[0]), &text(&args[1]), pos),
         "hl7_segments" => Ok(crate::extra::hl7_segments(&text(&args[0]), &text(&args[1]))),
         "ICD10" | "ICD11" | "LOINC" | "SNOMED" => crate::extra::make_code(name, &text(&args[0]), pos),
+        "now" => {
+            let h = vm.units().ids.get("hours").copied();
+            let c = *vm.clock();
+            Ok(Value::Num(c / 3600.0, h.map(|h| Rc::new(vec![(h, 1i8)]))))
+        }
+        "wait" => {
+            let (x, u) = match &args[0] { Value::Num(x, u) => (*x, u.clone()), _ => (0.0, None) };
+            let si = x * vm.units().scale_of(&u);
+            if si < 0.0 {
+                return mk_err("SafetyViolation", "wait() cannot go back in time".into(), pos);
+            }
+            *vm.clock() += si;
+            Ok(Value::None)
+        }
         "pseudonymize" => Ok(Value::text(&crate::extra::pseudonym(&vm.fmt(&args[0])))),
         other => mk_err("Unsupported", format!("built-in {other}()"), pos),
     }

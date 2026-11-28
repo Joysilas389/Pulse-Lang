@@ -9,6 +9,7 @@
 mod builtins;
 mod compile;
 mod extra;
+mod read;
 mod value;
 mod vm;
 
@@ -21,6 +22,9 @@ fn reachable(p: &compile::Program, roots: &[u32]) -> HashSet<u32> {
     for c in &p.classes {
         for f in &c.fields {
             if let Some(t) = f.limits {
+                todo.push(t);
+            }
+            if let Some(t) = f.default {
                 todo.push(t);
             }
         }
@@ -123,6 +127,7 @@ fn real_main() -> i32 {
         let tests: Vec<(String, u32)> = machine.p.tests.clone();
         let mut lines = vec![];
         for (name, f) in tests {
+            *machine.clock() = 0.0;
             let line = match machine.call(f, vec![]) {
                 Ok(_) => format!("{{\"name\":{},\"error\":null}}", json_str(&name)),
                 Err(e) => {

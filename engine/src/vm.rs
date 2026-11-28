@@ -85,13 +85,14 @@ pub struct Vm {
     rng: Rng,
     limits: HashMap<(u32, u32), (Value, Value)>,
     depth: usize,
+    clock: f64,
 }
 
 impl Vm {
     pub fn new(p: Program, out: Box<dyn Write>) -> Vm {
         let n = p.global_names.len();
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
-        Vm { p, globals: vec![Value::None; n], stack: Vec::with_capacity(1024), out, silent: false, rng: Rng::new(seed), limits: HashMap::new(), depth: 0 }
+        Vm { p, globals: vec![Value::None; n], stack: Vec::with_capacity(1024), out, silent: false, rng: Rng::new(seed), limits: HashMap::new(), depth: 0, clock: 0.0 }
     }
 
     pub fn init_globals(&mut self) -> R<()> {
@@ -922,16 +923,30 @@ impl Vm {
         let name = c.name.clone();
         let pos = c.pos;
         let mut unit_hint: Units = None;
+        let mut marker: Option<String> = None;
         let mut kw: Vec<(String, Value)> = vec![];
         let mut it = kwv.into_iter();
         for k in c.kw.clone() {
             if let Some(id) = k.strip_prefix("#units") {
                 unit_hint = self.p.unit_list[id.parse::<usize>().unwrap()].clone();
+            } else if k.starts_with('#') {
+                marker = Some(k.clone());
             } else if let Some(v) = it.next() {
                 kw.push((k, v));
             }
         }
+        if let Some(m) = marker {
+            return crate::read::call(self, &name, &m, args, pos);
+        }
         crate::builtins::call(self, &name, args, kw, unit_hint, pos)
+    }
+
+    pub fn clock(&mut self) -> &mut f64 {
+        &mut self.clock
+    }
+
+    pub fn limit_check(&mut self, cid: u32, fi: u32, v: &Value, pos: u32) -> R<()> {
+        self.check_limit(cid, fi, v, pos)
     }
 
     pub fn print(&mut self, s: &str) {

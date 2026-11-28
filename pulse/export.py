@@ -13,7 +13,7 @@ import json
 
 from . import ast as A
 from .checker import Checker, METHOD_ALIASES
-from .types import NumT
+from .types import AnyT, BoolT, CodeT, DateT, EnumT, InstT, ListT, MapT, NumT, TextT
 from .codes import NAMES
 from .units import UNITS
 
@@ -31,6 +31,35 @@ class Exporter:
         if isinstance(t, NumT):
             return {"units": [[n, e] for n, e in t.units.items()], "tag": t.tag}
         return None
+
+    def desc(self, t):
+        """A resolved type, for reading text and JSON at run time (load, from_json, read_json)."""
+        d = self._desc(t)
+        d["s"] = str(t)
+        return d
+
+    def _desc(self, t):
+        if isinstance(t, NumT):
+            return {"k": "num", "units": [[n, e] for n, e in t.units.items()], "tag": t.tag}
+        if isinstance(t, TextT):
+            return {"k": "text"}
+        if isinstance(t, BoolT):
+            return {"k": "bool"}
+        if isinstance(t, DateT):
+            return {"k": "date"}
+        if isinstance(t, EnumT):
+            return {"k": "enum", "name": t.name}
+        if isinstance(t, CodeT):
+            return {"k": "code", "system": t.system}
+        if isinstance(t, ListT):
+            return {"k": "list", "elem": self.desc(t.elem)}
+        if isinstance(t, MapT):
+            return {"k": "map", "key": self.desc(t.key), "value": self.desc(t.value)}
+        if isinstance(t, InstT):
+            return {"k": "inst", "cls": t.cls, "deid": t.deid}
+        if isinstance(t, AnyT):
+            return {"k": "any"}
+        return {"k": "other", "name": str(t)}
 
     def typeref(self, tr):
         try:
@@ -72,6 +101,11 @@ class Exporter:
                 out["unit_hint"] = [[u, e] for u, e in hint.items()]
             if isinstance(n.func, A.Member):
                 out["method"] = METHOD_ALIASES.get(n.func.name, n.func.name)
+            if isinstance(n.func, A.Name) and n.func.name in ("from_json", "read_json") and "as" in n.kwargs:
+                try:
+                    out["as_type"] = self.desc(self.resolver.type_arg(n.kwargs["as"], n.func.name))
+                except Exception:   # noqa: BLE001
+                    pass
         ev = getattr(n, "enum_value", None)
         if ev is not None:
             out["enum_value"] = list(ev)
@@ -95,6 +129,7 @@ class Exporter:
             classes[name] = {
                 "parent": ci.parent,
                 "fields": [{"name": fn, "confidential": fi.confidential, "num": self.num_type(fi.type),
+                            "type": self.desc(fi.type),
                             "default": self.node(fi.decl.default),
                             "lo": self.node(fi.decl.limit_lo), "hi": self.node(fi.decl.limit_hi)}
                            for fn, fi in ci.fields.items()],
