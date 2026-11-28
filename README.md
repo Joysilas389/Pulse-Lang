@@ -1,4 +1,4 @@
-# Pulse (v0.5 prototype)
+# Pulse (v0.6 prototype)
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
 
@@ -39,6 +39,8 @@ If a safety classifier declines a request, the API retries it on a fallback mode
 pulse new my_agent                     # start a project with a starter program
 pulse run my_agent/main.pulse          # verify, then execute
 pulse check examples/02_privacy.pulse  # verify only
+pulse app examples/fever/fever_app.pulse --mock examples/fever/app_answers.json
+                                       # run as a web page: open http://localhost:8000
 sh run_demo.sh                         # every example, passing and failing
 pulse explain PHILeak                  # what an error means and how to fix it
 python3 -m unittest discover -s tests  # test suite
@@ -69,7 +71,11 @@ safety stop, such as a physiological limit or an unsigned proposal, exits with c
 | Context-aware constraints | A constraint can see the agent's inputs, e.g. cap fluids at 30 mL/kg of *this* patient's weight |
 | Flagship example: sepsis early warning | `examples/sepsis/`: NEWS2 + qSOFA scoring, trend alerts, an AI fluid-bolus agent in the safety cage |
 | Multi-specialist review | `review` blocks, `object "reason"`, `panel(...)`: specialists check each other's proposals; any objection opens a Conflict only a named clinician can `resolve` (`examples/heart_failure/`) |
-| Beginner tutorial agent | `examples/fever/`: a child fever assistant written step by step (class, deidentify, action, agent, constraint, signoff, consult) |
+| Beginner tutorial agent | `examples/fever/fever.pulse`: a child fever assistant written step by step (class, deidentify, action, agent, constraint, signoff, consult) |
+| Dose schedules (v0.6) | `wait(6 hours)`, `now()`; constraints can use `doses_given(c, within: 4 hours)` and `total_given(c, within: 24 hours)`, so "every 4 hours, at most 4 a day" is enforced |
+| Data from files (v0.6) | `load(Child, from: "children.csv")`: every row gets the same unit, limit and PHI checks as code |
+| Agents that look things up (v0.6) | `consult(..., tools: [formulary, max_daily])`: Claude can call your deterministic actions; tools can never receive patient records |
+| App screen (v0.6) | `form(Child)` and `confirm(p, role: "Nurse")`, run in the terminal or as a phone web page with `pulse app file.pulse` (`examples/fever/fever_app.pulse`) |
 | Friendly errors | "did you mean" hints for names, fields, units and types; `pulse explain <ErrorKind>` |
 
 ## Language at a glance

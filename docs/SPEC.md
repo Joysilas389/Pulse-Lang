@@ -1,6 +1,6 @@
 # The Pulse Language Specification
 
-**Version 0.5 (draft).** This document defines what a valid Pulse program is and what it
+**Version 0.6 (draft).** This document defines what a valid Pulse program is and what it
 means. When the implementation and this document disagree, that is a bug in one of them.
 
 Pulse runs a program in two phases:
@@ -152,6 +152,10 @@ Arguments may be positional or named, positional first: `dose_for(70 kg)`,
 | `signoff(p, by: "name")` | a clinician approves a `Proposal` (§8) |
 | `administer(p)` | act on an approved `Proposal` |
 | `audit_log()`, `verify_audit()` | print or verify the hash-chained audit log |
+| `now()`, `wait(d)` | the program clock in hours, and moving it forward (§8.4) |
+| `doses_given(c, within: d)`, `total_given(c, within: d)` | dose history, inside constraints only (§8.4) |
+| `load(Class, from: "file.csv")` | read objects from a CSV file (§8.5) |
+| `form(Class)`, `confirm(p, role: "Nurse")` | ask a person for an object, or for a decision (§8.6) |
 
 | On | Members |
 | :--- | :--- |
@@ -232,6 +236,19 @@ return answer.value because answer.reason
   optional `PULSE_MODEL` and `PULSE_EFFORT`). `pulse run --mock answers.json` answers from a
   JSON list instead, for offline use and tests.
 
+**Tools.** `consult(prompt, expect: T, tools: [a, b])` lets the model call top-level actions
+while it works out its answer, for example a formulary lookup or a daily-maximum rule.
+
+* A tool must be a top-level `action` whose parameters and result are unit types, `Number`,
+  `Text` or `Bool`. A tool that takes an object is rejected (`PHILeak` for objects that hold
+  PHI, `TypeError` otherwise), so the model can never pull patient records through a tool.
+* Quantities are sent to the model as a value and a unit of the right dimension, and are
+  converted to the parameter's unit before the action runs.
+* Each call is recorded in the audit log (`tool`: name, inputs, result). If a tool fails, for
+  example a `require` inside it, the model is told the error and the program continues.
+* In a `--mock` file, an entry `{"tool": "name", "input": {...}}` calls that tool; the next
+  plain entry is the answer.
+
 ### 8.2 Multi-specialist review
 
 Other agents can review a proposal before anyone acts on it.
@@ -293,6 +310,53 @@ Runtime rules:
 3. `administer` on a proposal that is not `approved` stops with `SafetyCage`.
 4. Proposals, sign-offs and administrations are recorded in the audit log.
 
+### 8.4 Time and dose schedules
+
+Programs have a clock that starts at `0 hours`. `wait(6 hours)` moves it forward (it is a
+simulation clock: nothing actually sleeps) and `now()` reads it in hours. `wait` is not allowed
+inside agents.
+
+`administer(p)` records the dose in a history: the agent action that proposed it, the patient
+(the first object among the action's inputs, the same before and after `.deidentify()`), the
+value and the time. Inside a constraint:
+
+* `doses_given(c, within: 24 hours)` counts doses of *this action* given to patient `c` in the
+  last 24 hours (a rolling window: a dose exactly 24 hours ago no longer counts);
+* `total_given(c, within: 24 hours)` adds them up, in the unit of the constraint's value.
+
+```pulse
+constraint schedule(dose: mg, c: Deidentified<Child>) {
+    require doses_given(c, within: 4 hours) == 0 else "the last dose was less than 4 hours ago"
+    require doses_given(c, within: 24 hours) < 4 else "already 4 doses in 24 hours"
+    require total_given(c, within: 24 hours) + dose <= c.weight * 60 mg/kg else "over 60 mg/kg in 24 hours"
+}
+```
+
+A proposal can be administered only once (`SafetyCage`).
+
+### 8.5 Reading data from files
+
+`load(Child, from: "children.csv")` returns a `List<Child>`. The path is relative to the
+`.pulse` file. The first row names the fields; columns that are not fields are an error.
+Each cell is read as its field's type: `16 kg` or `12000 g` for a `kg` field (a bare `16`
+means the field's own unit), `yes`/`no` for `Bool`. Every row goes through the same checks as
+a literal object, including `limit`s, and errors name the file and row (`DataError`,
+`PhysiologicalLimit`). Loaded objects carry PHI exactly like objects written in the program.
+
+### 8.6 Asking a person: forms and confirmation
+
+`form(Child)` asks a person to type in a `Child`; values are read and checked as in §8.5.
+`confirm(p, role: "Nurse")` shows a pending proposal with its reason and asks the person to
+approve or reject it, with their name. Approve signs the proposal off (`by: "<name> (Nurse)"`)
+and returns `true`; reject sets the status to `rejected`, records the note and returns `false`.
+A proposal that is blocked or in conflict is not shown and `confirm` returns `false`. Neither
+built-in may be used inside an agent.
+
+Under `pulse run` the questions are asked in the terminal. `pulse app file.pulse` serves the
+program as a web page on this device (`http://localhost:8000`): forms and approve/reject
+buttons appear on the page, and the program reruns from the start after each answer, with
+model answers cached for the session.
+
 ## 9. Imports
 
 * `import "path/file.pulse"` includes the **declarations** of another file. The path is
@@ -348,6 +412,7 @@ Verification errors stop the program before it runs. Runtime errors stop it wher
 | `Explainability` | agent output without `because` |
 | `LimitError` | literal value outside a field's `limit` |
 | `ImportError` | missing file, or statements in an imported file |
+| runtime: `DataError` | a CSV file or form value could not be read into the class |
 | runtime: `ModelError` | a `consult()` call failed or returned an unusable answer |
 | runtime: `PhysiologicalLimit`, `SafetyViolation`, `SafetyCage`, `KeyError`, `IndexError`, `ArithmeticError`, `LoopLimit` | |
 

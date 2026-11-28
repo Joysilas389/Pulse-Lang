@@ -1,0 +1,10 @@
+[
+  {"tool": "formulary", "input": {"drug": "paracetamol"}},
+  {"tool": "max_daily_paracetamol", "input": {"weight": {"value": 16, "unit": "kg"}}},
+  {"value": 240, "unit": "mg", "reason": "Ward formulary: 15 mg/kg x 16 kg = 240 mg; daily maximum 960 mg."},
+  {"value": 180, "unit": "mg", "reason": "15 mg/kg x 12 kg = 180 mg."},
+  {"value": 240, "unit": "mg", "reason": "15 mg/kg x 16 kg = 240 mg."},
+  {"value": 180, "unit": "mg", "reason": "15 mg/kg x 12 kg = 180 mg."},
+  {"value": 240, "unit": "mg", "reason": "15 mg/kg x 16 kg = 240 mg."},
+  {"value": 250, "unit": "mg", "reason": "Rounded up to half of a 500 mg tablet."}
+]

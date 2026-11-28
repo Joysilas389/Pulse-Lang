@@ -1,4 +1,4 @@
-"""Command line: pulse {run,check,new,version} ..."""
+"""Command line: pulse {run,check,app,new,explain,version} ..."""
 from __future__ import annotations
 
 import argparse
@@ -45,10 +45,11 @@ def _read(path: str) -> str | None:
         return None
 
 
-def cmd_run(path: str, check_only: bool, mock: str | None = None) -> int:
+def _compile(path: str):
+    """Read and verify a file. Returns (prog, syms, src, sources) or None after printing errors."""
     src = _read(path)
     if src is None:
-        return 1
+        return None
     sources: dict = {}
     try:
         prog, syms, warnings = compile_source(src, path, sources)
@@ -59,9 +60,41 @@ def cmd_run(path: str, check_only: bool, mock: str | None = None) -> int:
         kinds = sorted({d.kind for d in errs})
         print(f"\nverification failed: {len(errs)} error(s); nothing was executed", file=sys.stderr)
         print(f"for more about an error, run: pulse explain {kinds[0]}", file=sys.stderr)
-        return 1
+        return None
     for w in warnings:
         print(w.render(src, path, sources), file=sys.stderr)
+    return prog, syms, src, sources
+
+
+def cmd_app(path: str, mock: str | None, port: int, host: str) -> int:
+    compiled = _compile(path)
+    if compiled is None:
+        return 1
+    prog, syms, src, sources = compiled
+    from .app import serve
+    from .model import AnthropicProvider, ModelError, ScriptedProvider
+    if mock:
+        try:
+            ScriptedProvider(mock)
+        except ModelError as e:
+            print(f"pulse: {e}", file=sys.stderr)
+            return 1
+        make_model = lambda: ScriptedProvider(mock)   # noqa: E731  (fresh answers on "Start over")
+    else:
+        make_model = AnthropicProvider
+    try:
+        serve(prog, syms, src, path, sources, make_model, host=host, port=port)
+    except OSError as e:
+        print(f"pulse: cannot start the app on port {port}: {e.strerror}. Try --port 8001", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_run(path: str, check_only: bool, mock: str | None = None) -> int:
+    compiled = _compile(path)
+    if compiled is None:
+        return 1
+    prog, syms, src, sources = compiled
     if check_only:
         print(f"{path}: verified OK (units, PHI flow, safety cage)")
         return 0
@@ -140,6 +173,11 @@ or the model's answer was unusable, e.g. a dose in mL when mg was expected.
 To practise without a key, run:  pulse run --mock answers.json file.pulse""",
     "ImportError": """An 'import "file.pulse"' failed: the file wasn't found, or it contains
 statements. Imported files may only hold declarations (class, agent, action, type).""",
+    "DataError": """Data from outside the program (a CSV file from load(), or a form) could not
+be turned into the class: a column or field is missing, a value is not a number, or the
+unit is the wrong kind. The message names the file and row, or the form field.
+  weight
+  16 stone                          <- unknown unit; write 16 kg""",
     "KeyError": """A map was read with a key it doesn't have. Check first with map.has(key),
 or use map.get(key, default).""",
     "LoopLimit": """A while loop ran over 10 million times and was stopped. Check that its
@@ -165,6 +203,12 @@ def main(argv=None) -> int:
     p_run.add_argument("file")
     p_run.add_argument("--mock", metavar="ANSWERS.json",
                        help="answer consult() calls from a JSON file instead of calling a real AI model")
+    p_app = sub.add_parser("app", help="run a .pulse file as a web page (for form() and confirm())")
+    p_app.add_argument("file")
+    p_app.add_argument("--mock", metavar="ANSWERS.json", help="answer consult() calls from a JSON file")
+    p_app.add_argument("--port", type=int, default=8000)
+    p_app.add_argument("--host", default="127.0.0.1",
+                       help="address to listen on (default: this device only)")
     p_check = sub.add_parser("check", help="verify a .pulse file without running it")
     p_check.add_argument("file")
     p_new = sub.add_parser("new", help="create a new project folder with a starter program")
@@ -175,6 +219,8 @@ def main(argv=None) -> int:
     ns = ap.parse_args(argv)
     if ns.command == "run":
         return cmd_run(ns.file, False, ns.mock)
+    if ns.command == "app":
+        return cmd_app(ns.file, ns.mock, ns.port, ns.host)
     if ns.command == "check":
         return cmd_run(ns.file, True)
     if ns.command == "new":

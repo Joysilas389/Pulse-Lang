@@ -1,0 +1,28 @@
+// Fever assistant as a phone app (Pulse v0.6): a nurse types the child into a form,
+// Claude proposes a dose, and the nurse approves or rejects it on the page.
+//
+// App:      pulse app examples/fever/fever_app.pulse      then open http://localhost:8000
+// Offline:  pulse app --mock examples/fever/app_answers.json examples/fever/fever_app.pulse
+// Terminal: pulse run examples/fever/fever_app.pulse      (asks the same questions here)
+//
+// Teaching example only: not validated for clinical use.
+
+import "lib_fever.pulse"
+
+let child = form(Child)
+let c = child.deidentify()
+
+if c.temperature < 38 degC {
+    print("No fever ({c.temperature}): no medicine needed.")
+} else {
+    let p = FeverAgent().propose_paracetamol(c)
+    print("Proposal: {p.value}")
+    print("Reason: {p.trace}")
+    if confirm(p, role: "Nurse") {
+        administer(p)
+    } else {
+        print("Not given.")
+    }
+}
+
+audit_log()

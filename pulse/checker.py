@@ -26,7 +26,8 @@ KNOWN_MODULES = {"security.privacy", "anatomy.oncology", "anatomy.cardiology",
 CONSTANTS = {"HIPAA_SAFE_HARBOR": TEXT, "GDPR": TEXT}
 
 BUILTINS = {"consult", "panel", "resolve", "print", "text", "pseudonymize", "signoff", "administer", "round", "min", "max",
-            "abs", "audit_log", "verify_audit"}
+            "abs", "audit_log", "verify_audit", "now", "wait", "doses_given", "total_given",
+            "load", "form", "confirm"}
 
 
 # ---- symbol tables (shared with the interpreter) ------------------------
@@ -104,6 +105,7 @@ class Ctx:
     pc_taint: bool = False         # inside a branch whose condition depends on PHI
     returned_taint: bool = False
     loop_depth: int = 0
+    dose_type: T | None = None     # inside a constraint: the type of the proposed value
 
 
 class Checker:
@@ -375,7 +377,7 @@ class Checker:
         for c in ag.constraints:
             saved_scopes, saved_ctx = self.scopes, self.ctx
             self.scopes = [{}]
-            self.ctx = Ctx(ret=None, fn_name=c.name, in_constraint=True)
+            self.ctx = Ctx(ret=None, fn_name=c.name, in_constraint=True, dose_type=c.type)
             self.ctx.ret = NONE
             self.declare(c.decl.param, c.param, c.type, False)
             for (pname, ptype), p in zip(c.context, c.decl.context):
@@ -768,6 +770,23 @@ class Checker:
             expect = ANY
         if isinstance(expect, NumT) and expect.dims and not expect.units:
             expect = ANY
+        seen = set()
+        for tn in e.tools:
+            mi = self.syms.functions.get(tn.name)
+            if mi is None:
+                self.err(tn, "NameError", f"tool '{tn.name}' is not a top-level action",
+                         did_you_mean(tn.name, self.syms.functions))
+                continue
+            if tn.name in seen:
+                self.err(tn, "TypeError", f"tool '{tn.name}' is listed twice")
+            seen.add(tn.name)
+            for pname, ptype in mi.params:
+                if not isinstance(ptype, (NumT, TextT, BoolT)) or (isinstance(ptype, NumT) and ptype.dims and not ptype.units):
+                    self.err(tn, "PHILeak" if self.phi_type(ptype) else "TypeError",
+                             f"tool '{tn.name}' takes '{pname}: {ptype}'; tools may only take units, Number, Text or Bool",
+                             "the model calls tools directly, so they must not receive patient records")
+            if not isinstance(mi.ret, (NumT, TextT, BoolT)):
+                self.err(tn, "TypeError", f"tool '{tn.name}' must return a unit, Number, Text or Bool, not {mi.ret}")
         return AnswerT(expect), False
 
     def e_Unary(self, e: A.Unary):
@@ -1218,6 +1237,63 @@ class Checker:
         if name == "audit_log":
             return NONE, False
         if name == "verify_audit":
+            return BOOL, False
+        if name == "now":
+            if args or kw:
+                self.err(e, "TypeError", "now() takes no arguments")
+            return NumT(dims_of({"hours": 1}), {"hours": 1}), False
+        if name == "wait":
+            time_dims = dims_of({"hours": 1})
+            if len(args) != 1 or kw or not (isinstance(args[0][0], AnyT) or
+                                            (isinstance(args[0][0], NumT) and args[0][0].dims == time_dims)):
+                self.err(e, "UnitError", "wait() needs one duration, e.g. wait(6 hours)")
+            if self.ctx.in_agent or self.ctx.in_constraint:
+                self.err(e, "SafetyCage", "wait() cannot be used inside an agent",
+                         "only the main program moves the clock")
+            return NONE, False
+        if name in ("doses_given", "total_given"):
+            if not self.ctx.in_constraint:
+                self.err(e, "SafetyCage", f"{name}() can only be used inside a constraint",
+                         "it counts earlier doses from the same agent action for the same patient")
+                return (NUMBER if name == "doses_given" else ANY), False
+            if len(args) != 1 or not isinstance(args[0][0], (InstT, AnyT)):
+                self.err(e, "TypeError", f"{name}() needs the patient first, e.g. {name}(c, within: 24 hours)")
+            if set(kw) != {"within"}:
+                self.err(e, "TypeError", f"{name}() needs 'within: <duration>', e.g. within: 24 hours")
+            elif not (isinstance(kw["within"][0], NumT) and kw["within"][0].dims == dims_of({"hours": 1})):
+                self.err(e.kwargs["within"], "UnitError", f"{name}() 'within' must be a duration, e.g. 24 hours")
+            if name == "doses_given":
+                return NUMBER, False
+            dt = self.ctx.dose_type
+            if not isinstance(dt, NumT):
+                self.err(e, "TypeError", "total_given() needs a constraint whose value is a quantity, e.g. (dose: mg, ...)")
+                return ANY, False
+            return NumT(dt.dims, dt.units), False
+        if name == "load":
+            if len(args) != 1 or not (isinstance(args[0][0], ClassRefT) and args[0][0].what == "class"):
+                self.err(e, "TypeError", 'load() needs a class first, e.g. load(Child, from: "children.csv")')
+                return ANY, False
+            if set(kw) != {"from"} or not isinstance(kw["from"][0], TextT):
+                self.err(e, "TypeError", 'load() needs \'from: "<file.csv>"\'')
+            return ListT(InstT(args[0][0].name)), False
+        if name == "form":
+            if len(args) != 1 or kw or not (isinstance(args[0][0], ClassRefT) and args[0][0].what == "class"):
+                self.err(e, "TypeError", "form() needs one class, e.g. form(Child)")
+                return ANY, False
+            if self.ctx.in_agent or self.ctx.in_constraint:
+                self.err(e, "SafetyCage", "form() cannot be used inside an agent")
+            return InstT(args[0][0].name), False
+        if name == "confirm":
+            if len(args) != 1 or not isinstance(args[0][0], (ProposalT, AnyT)):
+                self.err(e, "SafetyCage", "confirm() needs an agent Proposal")
+            for k, (t, _) in kw.items():
+                if k != "role":
+                    self.err(e.kwargs[k], "TypeError", f"confirm() has no parameter '{k}'")
+                elif not isinstance(t, TextT):
+                    self.err(e.kwargs[k], "TypeError", "confirm() 'role' must be Text")
+            if self.ctx.in_agent or self.ctx.in_constraint:
+                self.err(e, "SafetyCage", "confirm() cannot be used inside an agent",
+                         "a person must confirm, not the agent")
             return BOOL, False
         raise AssertionError(name)
 

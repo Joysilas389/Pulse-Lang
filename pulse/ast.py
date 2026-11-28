@@ -254,3 +254,4 @@ class FileImport(Node):
 class Consult(Node):
     prompt: Any
     expect: TypeRef
+    tools: list = field(default_factory=list)   # Name nodes of top-level actions the model may call

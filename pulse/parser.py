@@ -462,8 +462,27 @@ class Parser:
         self.next()
         self.sym(":")
         expect = self.type_ref()
+        tools = []
+        if self.at_sym(","):
+            self.next()
+            k = self.tok
+            if not (k.kind == "IDENT" and k.value == "tools"):
+                raise PulseError("SyntaxError", "after 'expect:' consult() only takes 'tools: [action, ...]'",
+                                 k.line, k.col)
+            self.next()
+            self.sym(":")
+            self.sym("[")
+            while not self.at_sym("]"):
+                n = self.tok
+                if n.kind != "IDENT":
+                    raise PulseError("SyntaxError", "tools must be names of top-level actions", n.line, n.col)
+                self.next()
+                tools.append(A.Name(n.line, n.col, n.value))
+                if not self.at_sym("]"):
+                    self.sym(",")
+            self.sym("]")
         self.sym(")")
-        return A.Consult(t.line, t.col, prompt, expect)
+        return A.Consult(t.line, t.col, prompt, expect, tools)
 
     def interpolation(self, t: Token) -> A.Interp:
         parts = []

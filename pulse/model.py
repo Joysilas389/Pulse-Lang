@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Callable
 
 from .units import UNITS, Quantity, dims_of, format_units
 
@@ -62,6 +63,36 @@ class Expect:
         props["reason"] = {"type": "string"}
         required.append("reason")
         return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
+
+
+@dataclass
+class ToolSpec:
+    """A top-level Pulse action that the model may call while answering a consult()."""
+    name: str
+    description: str
+    params: list                       # [(name, Expect)]
+    run: Callable                      # run(input: dict) -> (text, is_error)
+
+    def schema(self) -> dict:
+        props, required = {}, []
+        for pname, ex in self.params:
+            if ex.kind == "quantity":
+                props[pname] = {"type": "object",
+                                "properties": {"value": {"type": "number"},
+                                               "unit": {"type": "string", "enum": ex.allowed_units()}},
+                                "required": ["value", "unit"], "additionalProperties": False}
+            else:
+                props[pname] = {"number": {"type": "number"}, "text": {"type": "string"},
+                                "bool": {"type": "boolean"}}[ex.kind]
+            required.append(pname)
+        return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
+
+    def api_tool(self) -> dict:
+        return {"name": self.name, "description": self.description,
+                "input_schema": self.schema(), "strict": True}
+
+
+MAX_TOOL_ROUNDS = 10
 
 
 def to_pulse_value(data: dict, expect: Expect):
@@ -121,22 +152,62 @@ class AnthropicProvider:
                                  "Set ANTHROPIC_API_KEY, e.g.  export ANTHROPIC_API_KEY=sk-ant-...")
         return self._client
 
-    def ask(self, prompt: str, expect: Expect) -> dict:
+    def ask(self, prompt: str, expect: Expect, tools: list | None = None) -> dict:
+        tools = tools or []
+        question = f"{prompt}\n\nAnswer with {expect.describe()}."
+        if tools:
+            question += ("\n\nYou may call the provided tools; they are deterministic Pulse actions. "
+                         "Use them when they are relevant, then give your answer.")
+        messages = [{"role": "user", "content": question}]
+        by_name = {t.name: t for t in tools}
+        for _ in range(MAX_TOOL_ROUNDS):
+            response = self._create(messages, expect, tools)
+            if response.stop_reason == "refusal":
+                raise ModelError("the model declined to answer this question")
+            if response.stop_reason == "max_tokens":
+                raise ModelError("the model's answer was cut off")
+            if response.stop_reason != "tool_use":
+                break
+            messages.append({"role": "assistant", "content": response.content})
+            results = []
+            for block in response.content:
+                if block.type != "tool_use":
+                    continue
+                tool = by_name.get(block.name)
+                if tool is None:
+                    text, is_error = f"unknown tool {block.name}", True
+                else:
+                    text, is_error = tool.run(block.input)
+                results.append({"type": "tool_result", "tool_use_id": block.id,
+                                "content": text, "is_error": is_error})
+            messages.append({"role": "user", "content": results})
+        else:
+            raise ModelError(f"the model kept calling tools for more than {MAX_TOOL_ROUNDS} rounds")
+        text = next((b.text for b in response.content if b.type == "text"), None)
+        if text is None:
+            raise ModelError("the model returned no answer")
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            raise ModelError("the model's answer was not valid JSON")
+
+    def _create(self, messages: list, expect: Expect, tools: list):
         import anthropic
         client = self.client()
-        question = f"{prompt}\n\nAnswer with {expect.describe()}."
+        extra = {"tools": [t.api_tool() for t in tools]} if tools else {}
         try:
-            response = client.beta.messages.create(
+            return client.beta.messages.create(
                 model=self.model,
                 max_tokens=16000,
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",      # if a safety classifier declines, retry on a fallback model
                 system=SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": question}],
+                messages=messages,
                 output_config={
                     "effort": self.effort,
                     "format": {"type": "json_schema", "schema": expect.schema()},
                 },
+                **extra,
             )
         except anthropic.AuthenticationError:
             raise ModelError("the API key was rejected. Check ANTHROPIC_API_KEY")
@@ -152,17 +223,6 @@ class AnthropicProvider:
             raise ModelError(f"API error {e.status_code}: {e.message}")
         except anthropic.APIConnectionError:
             raise ModelError("could not reach the Anthropic API. Check your internet connection")
-        if response.stop_reason == "refusal":
-            raise ModelError("the model declined to answer this question")
-        if response.stop_reason == "max_tokens":
-            raise ModelError("the model's answer was cut off")
-        text = next((b.text for b in response.content if b.type == "text"), None)
-        if text is None:
-            raise ModelError("the model returned no answer")
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError:
-            raise ModelError("the model's answer was not valid JSON")
 
 
 class ScriptedProvider:
@@ -170,6 +230,8 @@ class ScriptedProvider:
 
     The file holds a list like
       [{"value": 1050, "unit": "mg", "reason": "15 mg/kg loading dose"}]
+    and may include tool calls before an answer:
+      {"tool": "max_daily_dose", "input": {"weight": {"value": 16, "unit": "kg"}}}
     """
 
     def __init__(self, path: str):
@@ -186,7 +248,17 @@ class ScriptedProvider:
     def name(self) -> str:
         return f"mock:{os.path.basename(self.path)}"
 
-    def ask(self, prompt: str, expect: Expect) -> dict:
-        if not self.answers:
-            raise ModelError(f"no more mock answers left in {self.path}")
-        return self.answers.pop(0)
+    def ask(self, prompt: str, expect: Expect, tools: list | None = None) -> dict:
+        """Entries like {"tool": "name", "input": {...}} call that tool first, then the next entry answers."""
+        by_name = {t.name: t for t in (tools or [])}
+        while True:
+            if not self.answers:
+                raise ModelError(f"no more mock answers left in {self.path}")
+            entry = self.answers.pop(0)
+            if isinstance(entry, dict) and "tool" in entry:
+                tool = by_name.get(entry["tool"])
+                if tool is None:
+                    raise ModelError(f"mock answer calls tool '{entry['tool']}', which this consult() does not offer")
+                tool.run(entry.get("input", {}))
+                continue
+            return entry
