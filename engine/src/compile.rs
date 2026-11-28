@@ -75,6 +75,7 @@ pub enum Handler {
     Expect { ip: u32, kind: String, pos: u32 },
 }
 
+#[allow(dead_code)] // name is kept for debugging and error reports
 pub struct Func {
     pub name: String,
     pub code: Vec<Op>,
