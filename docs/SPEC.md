@@ -1,6 +1,6 @@
 # The Pulse Language Specification
 
-**Version 1.6 (draft).** This document defines what a valid Pulse program is and what it
+**Version 1.7 (draft).** This document defines what a valid Pulse program is and what it
 means. When the implementation and this document disagree, that is a bug in one of them.
 
 Pulse runs a program in two phases:
@@ -772,6 +772,73 @@ encryption for real patient data.
 as a `view`).
 
 Imported files may now contain top-level `const` declarations.
+
+## 9h. Protocols, lambdas, collections, patterns and messages (v1.7)
+
+**Recursion.** Functions may call themselves or each other. PHI analysis of recursive
+functions reaches a fixed point: a recursive function is confidential only if some path
+really returns confidential data.
+
+**Protocols.** `protocol Name { function f(Params): Ret; ... }` declares functions without
+bodies (`interface` is accepted). A class or agent declares `follows A, B` (or `implements`;
+classes may also write `extends` for `inherits`). Each protocol function must be present
+with the same parameter and return types (`ProtocolError`). A protocol can be used as a
+type; calls dispatch on the actual object. When agents follow a protocol, calls through it
+return `Proposal`s as usual.
+
+**Private members.** `private` or `protected` before a field or function makes it usable
+only inside its class (and subclasses) (`PrivateAccess`).
+
+**Default parameters.** `function mg f(kg w, mg/kg rate = 15 mg/kg)`. Defaults are checked
+against the parameter type, may not be confidential, and are evaluated at each call.
+
+**Lambdas.** `c -> expr`, `(Child c) -> expr` or `fn($c) => expr`, only as the argument of
+the list methods `filter`, `map`, `any`, `all`, `count` and `sort_by`. The lambda's result
+taint flows into the method's result.
+
+**Sets and queues.** `set(list)` gives a `Set<T>` (`add`, `contains`, `remove`, `values`,
+`is_empty`, `.length`, `for` loops). `queue()` gives a `Queue<T>`: `push(x)` or
+`push(x, priority: p)` where `p` is an enum value or number (lower enum position or number
+first; ties in arrival order; items pushed without a priority come after those with one), `pop`, `peek`, `values`, `is_empty`.
+
+**Patterns.** `text.matches(p)` (whole text), `text.find_all(p)` (`List<Text>`),
+`text.replace_all(p, r)` (`$1` in `r` is group 1). Python regular-expression syntax. A
+literal pattern is checked at compile time (`RegexError`); a bad pattern built at run time
+is a `DataError`. In double-quoted text, `{6}` and `{2,4}` are repeat counts, not
+interpolation, and an unknown escape such as `\d` keeps its backslash.
+
+**Text.** `+` joins Text with a number, quantity, Bool, enum value, date, code, list, set or
+map (`"Temp: " + 38.5 degC`). Single-quoted text may span lines.
+`format(x, decimals: n)` formats a number or quantity with `n` decimals.
+
+**Random.** `random_seed(n)`, `random_int(lo, hi)` (inclusive), `shuffle(list)` (a new
+list). Each call is audited. Not allowed in agents, constraints or reviews (`SafetyCage`).
+
+**Log.** `log(text, level: "info")`; levels `debug`, `info`, `warning`, `error`. Printed to
+standard error as `[LEVEL] text` and audited. Confidential text, or a log inside a branch
+that depends on confidential data, is a `PHILeak`.
+
+**HTTP client.** `http_get(url, headers: map)` and `http_post(url, body: text, headers:
+map)` return the response body as Text. `http(s)` only, 15 second timeout; a non-2xx answer
+or network failure is a `DataError`. Confidential URL, body or headers are a `PHILeak`; not
+allowed in agents (`SafetyCage`). The audit log records the method and URL without its
+query string.
+
+**HL7 v2.** `hl7_field(msg, "SEG-n[.c[.s]]")` returns the first repetition of that field of
+the first such segment ("" if absent), with HL7 escapes decoded. `hl7_segments(msg, "SEG")`
+returns those segments as Text, each usable as a message. Separators come from MSH. Values
+from PID, PD1, NK1, GT1, IN1, IN2, MRG and PV1 (or from a field name that is not written
+literally) are confidential.
+
+**Doc comments and `pulse doc`.** `///` lines or a `/** ... */` block directly before a
+declaration document it. `pulse doc file.pulse [-o out.md]` writes a Markdown clinical
+safety summary: counts, confidential fields, records with limits, functions (api roles),
+agents with their constraint and review rules, protocols, enums, departments, events and
+tests.
+
+**Not included (on purpose).** Threads and async (handlers run one at a time, which keeps
+clinical logic predictable), a general `null` (missing values are explicit), reflection,
+and namespaces (use `import "file.pulse"`).
 
 ## 10. Privacy: PHI taint
 

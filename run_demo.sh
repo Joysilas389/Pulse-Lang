@@ -68,3 +68,9 @@ echo "\$ PULSE_DB_KEY=demo pulse run examples/ehr/clinic_ehr.pulse"
 PULSE_DB_KEY=demo PYTHONPATH=. python3 -m pulse run examples/ehr/clinic_ehr.pulse 2>&1
 echo "(exit code $?)"
 rm -f examples/ehr/clinic.db
+echo "================================================================"
+echo "\$ pulse run examples/v17/sepsis_unit.pulse  &&  pulse test ...  &&  pulse doc ..."
+PYTHONPATH=. python3 -m pulse run examples/v17/sepsis_unit.pulse 2>&1
+PYTHONPATH=. python3 -m pulse test examples/v17/sepsis_unit.pulse 2>&1
+PYTHONPATH=. python3 -m pulse doc examples/v17/sepsis_unit.pulse -o - 2>&1 | head -20
+echo "(exit code $?)"

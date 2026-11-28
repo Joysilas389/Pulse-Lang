@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from . import ast as A
 from .errors import Diagnostic, did_you_mean
-from .types import CodeT, DateT, EnumT, DATE
+from .types import CodeT, DateT, EnumT, DATE, ProtoT, SetT, QueueT
 from .types import (AnswerT, ANY, BOOL, NONE, NUMBER, TEXT, AgentT, AnyT, BoolT, ClassRefT, FuncT,
                     InstT, ListT, MapT, NoneT, NumT, ProposalT, T, TextT)
 from .units import UNITS, Quantity, combine, dims_of, dim_name, format_units
@@ -40,23 +40,38 @@ BUILTINS = {"consult", "panel", "resolve", "print", "text", "pseudonymize", "sig
             # departments (v1.4)
             "refer", "handover", "inbox", "accept", "decline", "complete", "responsible", "find_by_id",
             # alerts (v1.5)
-            "alert", "clear_alert", "alerts", "versions_of"}
+            "alert", "clear_alert", "alerts", "versions_of", "set", "queue",
+            # v1.7: formatting, randomisation, clinical log, web services, HL7 v2
+            "format", "random_int", "shuffle", "random_seed", "log", "http_get", "http_post",
+            "hl7_field", "hl7_segments"}
 ALERT_FUNCS = {"alert", "clear_alert", "alerts"}
 ALERT_LEVELS = ("info", "warning", "urgent", "critical")
 DEPT_FUNCS = {"refer", "handover", "inbox", "accept", "decline", "complete", "responsible"}
 FILE_WRITERS = {"write_text", "append_text", "write_json"}
 STD_METHODS = {
-    "TextT": ["lower", "upper", "trim", "starts_with", "ends_with", "index_of", "replace", "split", "substring", "is_empty"],
-    "ListT": ["is_empty", "first", "last", "index_of", "remove_at", "insert", "sort", "reverse", "clear", "slice", "join"],
+    "TextT": ["lower", "upper", "trim", "starts_with", "ends_with", "index_of", "replace", "split", "substring", "is_empty",
+              "matches", "find_all", "replace_all"],
+    "ListT": ["is_empty", "first", "last", "index_of", "remove_at", "insert", "sort", "reverse", "clear", "slice", "join",
+              "filter", "map", "any", "all", "count", "sort_by"],
+    "SetT": ["add", "contains", "remove", "values", "is_empty"],
+    "QueueT": ["push", "pop", "peek", "values", "is_empty"],
     "MapT": ["is_empty", "put"],
 }
 # Java / PHP spellings of the same methods
 METHOD_ALIASES = {"startsWith": "starts_with", "endsWith": "ends_with", "indexOf": "index_of",
                   "isEmpty": "is_empty", "removeAt": "remove_at", "toLowerCase": "lower",
-                  "toUpperCase": "upper", "toUpper": "upper", "toLower": "lower"}
+                  "toUpperCase": "upper", "toUpper": "upper", "toLower": "lower",
+                  "replaceAll": "replace_all", "findAll": "find_all"}
 STDLIB_FUNCS = {"number", "is_number", "range", "sum", "sqrt", "pow", "read_text", "write_text",
                 "append_text", "file_exists", "to_json", "from_json", "read_json", "write_json",
-                "date", "today", "age_years", "age_months", "age_days"}
+                "date", "today", "age_years", "age_months", "age_days",
+                "format", "random_int", "shuffle", "random_seed", "log", "http_get", "http_post",
+                "hl7_field", "hl7_segments"}
+LOG_LEVELS = ("debug", "info", "warning", "error")
+RANDOM_FUNCS = {"random_int", "shuffle", "random_seed"}
+HTTP_FUNCS = {"http_get", "http_post"}
+# HL7 v2 segments that identify a person: values read from them are confidential.
+HL7_PHI_SEGMENTS = {"PID", "PD1", "NK1", "GT1", "IN1", "IN2", "MRG", "PV1"}
 
 
 # ---- symbol tables (shared with the interpreter) ------------------------
@@ -118,6 +133,7 @@ class Symbols:
     enums: dict = field(default_factory=dict)      # name -> EnumT
     departments: dict = field(default_factory=dict)  # name -> DepartmentDecl
     handlers: dict = field(default_factory=dict)   # event -> [OnDecl]
+    protocols: dict = field(default_factory=dict)  # name -> ProtocolDecl
     tests: list = field(default_factory=list)      # TestDecl
 
 
@@ -151,6 +167,8 @@ class Checker:
         self.summaries: dict = {}
         self.summary_stack: set = set()
         self.in_progress: set = set()
+        self.analysis_stack: list = []     # methods being analysed, outermost first
+        self.dependents: dict = {}         # id(method) -> methods that used its provisional result
 
     # ---- diagnostics ----------------------------------------------------
     def err(self, node, kind: str, msg: str, hint: str | None = None) -> None:
@@ -195,8 +213,9 @@ class Checker:
         for hs in self.syms.handlers.values():
             for h in hs:
                 self.check_handler(h, hs[0])
+        self.check_protocols()
         for item in prog.items:
-            if not isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl)) and not (isinstance(item, A.Let) and item.const):
+            if not isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl, A.ProtocolDecl)) and not (isinstance(item, A.Let) and item.const):
                 self.stmt(item)
         for t in self.syms.tests:
             saved = self.scopes
@@ -214,6 +233,11 @@ class Checker:
                     self.warn(item, "Import", f"module '{item.path}' is not available in this prototype; ignored")
             elif isinstance(item, A.TestDecl):
                 self.syms.tests.append(item)
+            elif isinstance(item, A.ProtocolDecl):
+                if item.name in self.syms.protocols or item.name in decls:
+                    self.err(item, "NameError", f"'{item.name}' is already defined")
+                    continue
+                self.syms.protocols[item.name] = item
             elif isinstance(item, A.OnDecl):
                 self.syms.handlers.setdefault(item.event, []).append(item)
             elif isinstance(item, A.DepartmentDecl):
@@ -308,6 +332,10 @@ class Checker:
                 if not isinstance(k, (TextT, NumT, AnyT)):
                     self.err(tr.args[0], "TypeError", f"map keys must be Text or a Number, got {k}")
                 return MapT(k, self.resolve(tr.args[1]))
+            if tr.name == "Set" and len(tr.args) == 1:
+                return SetT(self.resolve(tr.args[0]))
+            if tr.name == "Queue" and len(tr.args) == 1:
+                return QueueT(self.resolve(tr.args[0]))
             if tr.name == "Proposal" and len(tr.args) == 1:
                 return ProposalT(self.resolve(tr.args[0]))
             if tr.name == "Deidentified" and len(tr.args) == 1:
@@ -323,6 +351,8 @@ class Checker:
             return simple[tr.name]
         if tr.name in self.syms.enums:
             return self.syms.enums[tr.name]
+        if tr.name in self.syms.protocols:
+            return ProtoT(tr.name)
         if tr.name in ("ICD10", "LOINC", "SNOMED"):
             return CodeT(tr.name)
         if tr.name in self.syms.nominals:
@@ -337,6 +367,55 @@ class Checker:
         return ANY
 
     # ---- type relations ---------------------------------------------------
+    def class_follows(self, cls: str, proto: str) -> bool:
+        while cls:
+            ci = self.syms.classes.get(cls)
+            if ci is None:
+                return False
+            if proto in [f.value for f in ci.decl.follows]:
+                return True
+            cls = ci.parent
+        return False
+
+    def proto_implementers(self, proto: str):
+        classes = [c for c in self.syms.classes if self.class_follows(c, proto)]
+        agents = [a for a, ag in self.syms.agents.items() if proto in [f.value for f in ag.decl.follows]]
+        return classes, agents
+
+    def check_protocols(self) -> None:
+        for pname, pd in self.syms.protocols.items():
+            seen = set()
+            for m in pd.methods:
+                if m.name in seen:
+                    self.err(m, "NameError", f"protocol {pname} lists '{m.name}' twice")
+                seen.add(m.name)
+            classes, agents = self.proto_implementers(pname)
+            if classes and agents:
+                self.err(pd, "TypeError", f"protocol {pname} is followed by both classes and agents; use one kind")
+        owners = [(ci.decl, ci.methods, "class") for ci in self.syms.classes.values()] + \
+                 [(ag.decl, ag.methods, "agent") for ag in self.syms.agents.values()]
+        for decl, methods, kind in owners:
+            for f in decl.follows:
+                pd = self.syms.protocols.get(f.value)
+                if pd is None:
+                    self.err(f, "NameError", f"unknown protocol '{f.value}'", did_you_mean(f.value, self.syms.protocols))
+                    continue
+                for sig in pd.methods:
+                    mi = methods.get(sig.name)
+                    if mi is None:
+                        self.err(f, "ProtocolError", f"{decl.name} follows {pd.name} but has no '{sig.name}'",
+                                 f"add: function {sig.name}(...) as declared in protocol {pd.name}")
+                        continue
+                    want_params = [self.resolve(p.type) for p in sig.params]
+                    want_ret = self.resolve(sig.ret) if sig.ret is not None else NONE
+                    got = [t for _, t in mi.params]
+                    same = len(got) == len(want_params) and all(
+                        self.assignable(a, b) and self.assignable(b, a) for a, b in zip(got, want_params))
+                    if not same or not (self.assignable(want_ret, mi.ret) and self.assignable(mi.ret, want_ret)):
+                        self.err(mi.decl, "ProtocolError",
+                                 f"{decl.name}.{sig.name} does not match protocol {pd.name}",
+                                 f"expected ({', '.join(str(t) for t in want_params)}) -> {want_ret}")
+
     def is_subclass(self, sub: str, sup: str) -> bool:
         while sub:
             if sub == sup:
@@ -364,6 +443,16 @@ class Checker:
             return target.name == src.name
         if isinstance(target, EnumT) and isinstance(src, EnumT):
             return target.name == src.name
+        if isinstance(target, ProtoT):
+            if isinstance(src, ProtoT):
+                return src.name == target.name
+            if isinstance(src, InstT) and not src.deid:
+                return self.class_follows(src.cls, target.name)
+            if isinstance(src, AgentT):
+                return target.name in [f.value for f in self.syms.agents[src.name].decl.follows]
+            return False
+        if isinstance(target, (SetT, QueueT)) and type(src) is type(target):
+            return self.assignable(target.elem, src.elem)
         if isinstance(target, CodeT) and isinstance(src, CodeT):
             return target.system == src.system
         return type(target) is type(src) and not isinstance(target, (ClassRefT, FuncT))
@@ -419,8 +508,21 @@ class Checker:
     def check_method(self, mi: MethodInfo, self_type: T | None, in_agent: bool = False) -> None:
         if (mi.returns_taint is not None or id(mi) in self.in_progress) and not in_agent:
             return
-        self.in_progress.add(id(mi))   # recursive calls are treated conservatively
-        mi.returns_taint = self.analyze(mi, self_type, [False] * len(mi.params), in_agent)
+        # Recursion: assume the result is clean, analyse, and analyse again if that assumption
+        # turned out wrong (taint only grows, so two passes reach the answer).
+        self.in_progress.add(id(mi))
+        self.analysis_stack.append(mi)
+        mi.returns_taint = False
+        mark = len(self.diags)
+        result = self.analyze(mi, self_type, [False] * len(mi.params), in_agent)
+        if result:
+            del self.diags[mark:]
+            for dep in self.dependents.pop(id(mi), []):   # they assumed this was clean
+                dep.returns_taint = None
+            mi.returns_taint = True
+            result = self.analyze(mi, self_type, [False] * len(mi.params), in_agent)
+        mi.returns_taint = result
+        self.analysis_stack.pop()
         self.in_progress.discard(id(mi))
 
     def analyze(self, mi: MethodInfo, self_type: T | None, taints: list, in_agent: bool = False) -> bool:
@@ -428,6 +530,13 @@ class Checker:
         saved_scopes, saved_ctx = self.scopes, self.ctx
         self.scopes = [{}]
         self.ctx = Ctx(ret=mi.ret, fn_name=mi.name, self_type=self_type, in_agent=in_agent)
+        for (pname, ptype), p in zip(mi.params, mi.decl.params):
+            if p.default is not None:
+                dt, dtaint = self.expr(p.default)
+                if not self.assignable(ptype, dt):
+                    self.mismatch(p.default, ptype, dt, f"default of '{pname}'")
+                if dtaint:
+                    self.err(p.default, "PHILeak", "a default value cannot contain confidential data")
         for (pname, ptype), p, t in zip(mi.params, mi.decl.params, taints):
             if in_agent and self.phi_type(ptype):
                 self.err(p.type, "PHILeak",
@@ -702,6 +811,10 @@ class Checker:
             self.err(s.target, "TypeError", f"cannot assign to a member of {obj_t}")
             return
         fi = self.syms.classes[obj_t.cls].fields.get(s.target.name)
+        if fi is not None and fi.decl.private and not self.inside_class(obj_t.cls):
+            self.err(s.target, "PrivateAccess", f"'{s.target.name}' is private to {obj_t.cls}",
+                     "change it through one of the class's functions")
+            return
         if fi is None:
             self.err(s.target, "NameError", f"{obj_t.cls} has no field '{s.target.name}'",
                      did_you_mean(s.target.name, self.syms.classes[obj_t.cls].fields))
@@ -784,6 +897,8 @@ class Checker:
             elem = it.elem
         elif isinstance(it, MapT):
             elem = it.key
+        elif isinstance(it, (SetT, QueueT)):
+            elem = it.elem
         elif not isinstance(it, AnyT):
             self.err(s.iter, "TypeError", f"can only loop over a List or Map, got {it}")
         value_t: T | None = None
@@ -1161,6 +1276,11 @@ class Checker:
         op = e.op
         if isinstance(lt, AnyT) or isinstance(rt, AnyT):
             return (BOOL if op in ("==", "!=", "<", "<=", ">", ">=", "and", "or") else ANY), taint
+        if op == "+" and (isinstance(lt, TextT) or isinstance(rt, TextT)):
+            # Java-style joining: "Temperature: " + t  ("Temperature: 38.5 degC")
+            other = rt if isinstance(lt, TextT) else lt
+            if isinstance(other, (TextT, NumT, BoolT, EnumT, DateT, CodeT, ListT, SetT, MapT)):
+                return TEXT, taint
         special = self.special_binary(e, op, lt, rt)
         if special is not None:
             return special, taint
@@ -1234,8 +1354,8 @@ class Checker:
         name = METHOD_ALIASES.get(f.name, f.name)
         if name not in STD_METHODS.get(type(ot).__name__, ()):
             return None
-        args = [self.expr(a) for a in e.args]
-        if e.kwargs:
+        args = [self.expr(a) if not isinstance(a, A.Lambda) else (ANY, False) for a in e.args]
+        if e.kwargs and not (isinstance(ot, QueueT) and name == "push"):
             self.err(e, "TypeError", f"{f.name}() takes no named arguments")
         taint = otaint or any(t for _, t in args)
 
@@ -1285,6 +1405,14 @@ class Checker:
             if name == "is_empty":
                 want([], f"{f.name}() takes no arguments")
                 return BOOL, taint
+            if name in ("matches", "find_all", "replace_all"):
+                shape = ["text", "text"] if name == "replace_all" else ["text"]
+                example = {"matches": 'mrn.matches("KBTH-[0-9]{6}")',
+                           "find_all": 'note.find_all("[0-9]+ mg")',
+                           "replace_all": 'note.replace_all("[0-9]{10}", "[phone]")'}[name]
+                if want(shape, f"{name}() takes {'a pattern and a replacement' if name == 'replace_all' else 'one pattern'}, e.g. {example}"):
+                    self.check_pattern(e.args[0])
+                return {"matches": BOOL, "find_all": ListT(TEXT), "replace_all": TEXT}[name], taint
         if isinstance(ot, ListT):
             el = ot.elem
             if name == "is_empty":
@@ -1320,6 +1448,54 @@ class Checker:
                 if not isinstance(el, (TextT, AnyT)):
                     self.err(e, "TypeError", f"join() needs a List<Text>, got {ot}", "map values to text first")
                 return TEXT, taint
+        if isinstance(ot, ListT) and name in ("filter", "map", "any", "all", "count", "sort_by"):
+            if len(e.args) != 1 or not isinstance(e.args[0], A.Lambda):
+                self.err(e, "TypeError", f"{name}() takes a lambda, e.g. ward.{name}(c -> c.temperature >= 38 degC)")
+                return ANY, otaint
+            bt, btaint = self.check_lambda(e.args[0], ot.elem, otaint or self.phi_type(ot.elem))
+            if name in ("filter", "any", "all", "count") and not isinstance(bt, (BoolT, AnyT)):
+                self.err(e.args[0], "TypeError", f"the lambda given to {name}() must give a Bool, got {bt}")
+            if name == "filter":
+                return ot, otaint or btaint
+            if name == "map":
+                return ListT(bt), btaint
+            if name in ("any", "all"):
+                return BOOL, btaint
+            if name == "count":
+                return NUMBER, btaint
+            if not isinstance(bt, (NumT, TextT, DateT, AnyT)):
+                self.err(e.args[0], "TypeError", f"sort_by() needs a number, quantity, Text or Date to sort on, got {bt}")
+            return NONE, False
+        if isinstance(ot, SetT):
+            if name in ("add", "contains", "remove"):
+                want([ot.elem], f"{name}() takes one value")
+                if name == "add":
+                    taint_var()
+                return (BOOL, taint) if name == "contains" else (NONE, False)
+            if name == "values":
+                return ListT(ot.elem), otaint
+            if name == "is_empty":
+                return BOOL, False
+        if isinstance(ot, QueueT):
+            if name == "push":
+                if len(args) != 1 or set(e.kwargs) - {"priority"}:
+                    self.err(e, "TypeError", "push() takes a value and optionally priority:, e.g. q.push(c, priority: c.triage)")
+                elif not self.assignable(ot.elem, args[0][0]):
+                    self.mismatch(e.args[0], ot.elem, args[0][0], "push()")
+                if "priority" in e.kwargs:
+                    pt, _ = self.expr(e.kwargs["priority"])
+                    if not (isinstance(pt, (EnumT, AnyT)) or (isinstance(pt, NumT) and not pt.dims)):
+                        self.err(e.kwargs["priority"], "TypeError",
+                                 f"priority must be an enum value (earlier values first) or a Number (lower first), got {pt}")
+                taint_var()
+                return NONE, False
+            if name in ("pop", "peek"):
+                want([], f"{name}() takes no arguments")
+                return ot.elem, otaint or self.phi_type(ot.elem)
+            if name == "values":
+                return ListT(ot.elem), otaint
+            if name == "is_empty":
+                return BOOL, False
         if isinstance(ot, MapT):
             if name == "is_empty":
                 want([], f"{f.name}() takes no arguments")
@@ -1390,6 +1566,25 @@ class Checker:
             return TEXT, False
         raise AssertionError(name)
 
+    def check_lambda(self, lam, elem, taint):
+        if len(lam.params) != 1:
+            self.err(lam, "TypeError", "this lambda takes one value: the list item, e.g. c -> c.age")
+            return ANY, False
+        pname, ptr = lam.params[0]
+        if ptr is not None:
+            pt = self.resolve(ptr)
+            if not self.assignable(pt, elem):
+                self.mismatch(lam, pt, elem, f"lambda parameter '{pname}'")
+        self.push()
+        self.declare(lam, pname, elem, taint)
+        t = self.expr(lam.body)
+        self.pop()
+        return t
+
+    def e_Lambda(self, e):
+        self.err(e, "TypeError", "a lambda can only be given to filter, map, any, all, count or sort_by")
+        return ANY, False
+
     def e_TypeExpr(self, e):
         return ANY, False
 
@@ -1406,7 +1601,110 @@ class Checker:
                  f"{what} needs 'as: <type>', e.g. as: Child or as: List<Child>")
         return ANY
 
+    def check_pattern(self, node) -> None:
+        """A literal regular expression is checked when the program is compiled."""
+        if isinstance(node, A.Str):
+            import re as _re
+            try:
+                _re.compile(node.value)
+            except _re.error as err:
+                self.err(node, "RegexError", f"'{node.value}' is not a valid pattern: {err.msg}",
+                         "escape special characters with a backslash, e.g. \\. for a dot")
+
+    def v17_call(self, e: A.Call, name: str, args, kw, taint):
+        """format, random, log, http and HL7 (v1.7). Returns (type, taint)."""
+        caged = self.ctx.in_agent or self.ctx.in_constraint
+
+        def is_text(t):
+            return isinstance(t, (TextT, AnyT))
+
+        if name == "format":
+            if len(args) != 1 or set(kw) - {"decimals"}:
+                self.err(e, "TypeError", "format() takes one number and decimals:, e.g. format(dose, decimals: 1)")
+                return TEXT, taint
+            if not isinstance(args[0][0], (NumT, AnyT)):
+                self.err(e.args[0], "TypeError", f"format() needs a number or quantity, got {args[0][0]}")
+            d = kw.get("decimals")
+            if d and not (isinstance(d[0], AnyT) or (isinstance(d[0], NumT) and not d[0].dims)):
+                self.err(e.kwargs["decimals"], "TypeError", "decimals: must be a plain Number")
+            return TEXT, taint
+        if name in RANDOM_FUNCS:
+            if caged:
+                self.err(e, "SafetyCage", f"{name}() cannot be used inside an agent",
+                         "agent proposals must be reproducible; randomise in the main program")
+            if kw:
+                self.err(e, "TypeError", f"{name}() takes no named arguments")
+            if name == "random_int":
+                if len(args) != 2 or not all(isinstance(t, AnyT) or (isinstance(t, NumT) and not t.dims) for t, _ in args):
+                    self.err(e, "TypeError", "random_int() takes two Numbers, e.g. random_int(1, 6)")
+                return NUMBER, taint
+            if name == "random_seed":
+                if len(args) != 1 or not (isinstance(args[0][0], AnyT) or (isinstance(args[0][0], NumT) and not args[0][0].dims)):
+                    self.err(e, "TypeError", "random_seed() takes one Number, e.g. random_seed(42)")
+                return NONE, False
+            if len(args) != 1 or not isinstance(args[0][0], (ListT, AnyT)):
+                self.err(e, "TypeError", "shuffle() takes one list, e.g. shuffle(participants)")
+                return ANY, taint
+            return args[0][0], taint or self.phi_type(args[0][0])
+        if name == "log":
+            if len(args) != 1 or set(kw) - {"level"} or not is_text(args[0][0]):
+                self.err(e, "TypeError", 'log() takes one Text and an optional level:, e.g. log("ward round done", level: "info")')
+                return NONE, False
+            lv = e.kwargs.get("level")
+            if lv is not None:
+                if not isinstance(lv, A.Str):
+                    self.err(lv, "TypeError", "level: must be written as Text, e.g. level: \"warning\"")
+                elif lv.value not in LOG_LEVELS:
+                    self.err(lv, "TypeError", f"unknown log level '{lv.value}'", "levels: " + ", ".join(LOG_LEVELS))
+            if args[0][1]:
+                self.err(e.args[0], "PHILeak", "confidential data reaches log()",
+                         "logs are read by IT staff; log ids or counts, not patient details")
+            elif self.ctx.pc_taint:
+                self.err(e, "PHILeak", "log() inside a branch that depends on confidential data")
+            return NONE, False
+        if name in HTTP_FUNCS:
+            if caged:
+                self.err(e, "SafetyCage", f"{name}() cannot be used inside an agent",
+                         "agents propose; the main program talks to other systems")
+            allowed = {"headers"} | ({"body"} if name == "http_post" else set())
+            if len(args) != 1 or set(kw) - allowed or not is_text(args[0][0]) \
+                    or (name == "http_post" and "body" not in kw):
+                ex = 'http_get("https://lab.example/api/results")' if name == "http_get" else \
+                     'http_post("https://lab.example/api/orders", body: to_json(order))'
+                self.err(e, "TypeError", f"{name}() takes a URL{' and body:' if name == 'http_post' else ''}, e.g. {ex}")
+                return TEXT, False
+            if "body" in kw and not is_text(kw["body"][0]):
+                self.err(e.kwargs["body"], "TypeError", "body: must be Text; use to_json(x) for objects")
+            if "headers" in kw and not isinstance(kw["headers"][0], (MapT, AnyT)):
+                self.err(e.kwargs["headers"], "TypeError", 'headers: must be a map, e.g. {"Accept": "application/json"}')
+            leaked = args[0][1] or any(t for _, t in kw.values())
+            if leaked:
+                self.err(e, "PHILeak", f"confidential data reaches {name}()",
+                         "sending patient data to another system needs de-identification first (pseudonymize/redact)")
+            elif self.ctx.pc_taint:
+                self.err(e, "PHILeak", f"{name}() inside a branch that depends on confidential data")
+            return TEXT, False
+        if name in ("hl7_field", "hl7_segments"):
+            if len(args) != 2 or kw or not is_text(args[0][0]) or not is_text(args[1][0]):
+                ex = 'hl7_field(msg, "PID-5.1")' if name == "hl7_field" else 'hl7_segments(msg, "OBX")'
+                self.err(e, "TypeError", f"{name}() takes a message and a {'field' if name == 'hl7_field' else 'segment name'}, e.g. {ex}")
+                return (TEXT if name == "hl7_field" else ListT(TEXT)), taint
+            spec = e.args[1]
+            phi = True
+            if isinstance(spec, A.Str):
+                import re as _re
+                pat = r"[A-Z][A-Z0-9]{2}-[0-9]+(\.[0-9]+){0,2}" if name == "hl7_field" else r"[A-Z][A-Z0-9]{2}"
+                if not _re.fullmatch(pat, spec.value):
+                    self.err(spec, "TypeError", f"'{spec.value}' is not an HL7 {'field like PID-5.1' if name == 'hl7_field' else 'segment name like OBX'}")
+                    phi = False
+                else:
+                    phi = spec.value[:3] in HL7_PHI_SEGMENTS
+            return (TEXT if name == "hl7_field" else ListT(TEXT)), taint or phi
+        raise AssertionError(name)
+
     def stdlib_call(self, e: A.Call, name: str, args, kw, taint):
+        if name in ("format", "log", "http_get", "http_post", "hl7_field", "hl7_segments") or name in RANDOM_FUNCS:
+            return self.v17_call(e, name, args, kw, taint)
         def need(n, msg):
             if len(args) != n:
                 self.err(e, "TypeError", msg)
@@ -1539,6 +1837,10 @@ class Checker:
             ci = self.syms.classes[t.cls]
             fi = ci.fields.get(e.name)
             if fi is not None:
+                if fi.decl.private and not self.inside_class(t.cls):
+                    self.err(e, "PrivateAccess", f"'{e.name}' is private to {t.cls}",
+                             "read it through one of the class's functions")
+                    return ANY, False
                 if t.deid and fi.confidential:
                     self.err(e, "PHILeak", f"'{e.name}' is confidential and was removed by deidentify()")
                     return ANY, False
@@ -1559,6 +1861,8 @@ class Checker:
                       "violations": ListT(TEXT), "conflicts": ListT(TEXT), "reviews": ListT(TEXT)}
             if e.name in fields:
                 return fields[e.name], taint
+        if isinstance(t, (SetT, QueueT)) and e.name == "length":
+            return NUMBER, taint and not self.phi_type(t.elem)
         if isinstance(t, (ListT, TextT, MapT)) and e.name == "length":
             # the size of a list of patients is not PHI; the length of a confidential string is
             structural_only = isinstance(t, ListT) and self.phi_type(t.elem) and not self.ctx.pc_taint
@@ -1567,7 +1871,15 @@ class Checker:
         return ANY, taint
 
     # ---- calls ------------------------------------------------------------
-    def check_args(self, call: A.Call, params: list, what: str, agent_boundary: bool = False) -> list:
+    def defaults(self, mi) -> set:
+        return {p.name for p in mi.decl.params if p.default is not None}
+
+    def inside_class(self, owner: str) -> bool:
+        st = self.ctx.self_type
+        return isinstance(st, InstT) and (self.is_subclass(st.cls, owner) or self.is_subclass(owner, st.cls))
+
+    def check_args(self, call: A.Call, params: list, what: str, agent_boundary: bool = False,
+                   defaults: set | None = None) -> list:
         """Bind positional and named arguments to params; returns the taint of each argument."""
         taints = []
         bound: dict[str, tuple] = {}
@@ -1586,6 +1898,9 @@ class Checker:
         for pname, ptype in params:
             a = bound.get(pname)
             if a is None:
+                if defaults and pname in defaults:
+                    taints.append(False)
+                    continue
                 self.err(call, "TypeError", f"{what}: missing argument '{pname}'")
                 continue
             at, ataint = self.expr(a)
@@ -1609,6 +1924,9 @@ class Checker:
             self.check_method(mi, InstT(mi.owner))
         elif mi.returns_taint is None and mi.owner == "":
             self.check_method(mi, None)
+        if id(mi) in self.in_progress:      # a recursive call: record who relied on the guess
+            for m in self.analysis_stack[self.analysis_stack.index(mi) + 1:] if mi in self.analysis_stack else []:
+                self.dependents.setdefault(id(mi), []).append(m)
         base = bool(mi.returns_taint) if mi.returns_taint is not None else True
         if not any(taints):
             return base
@@ -1657,8 +1975,29 @@ class Checker:
                     return ANY, otaint
                 if ot.deid and self.method_reads_phi(ci, mi):
                     self.err(f, "PHILeak", f"action '{f.name}' reads confidential fields removed by deidentify()")
-                taints = self.check_args(e, mi.params, f"{ot.cls}.{f.name}()")
+                if mi.decl.private and not self.inside_class(mi.owner):
+                    self.err(f, "PrivateAccess", f"'{f.name}' is private to {mi.owner}")
+                taints = self.check_args(e, mi.params, f"{ot.cls}.{f.name}()", defaults=self.defaults(mi))
                 return mi.ret, self.call_taint(e, mi, ot, taints, f"{ot.cls}.{f.name}()")
+            if isinstance(ot, ProtoT):
+                pd = self.syms.protocols[ot.name]
+                sig = next((m for m in pd.methods if m.name == f.name), None)
+                if sig is None:
+                    self.err(f, "NameError", f"protocol {ot.name} has no '{f.name}'",
+                             did_you_mean(f.name, [m.name for m in pd.methods]))
+                    return ANY, otaint
+                classes, agents = self.proto_implementers(ot.name)
+                params = [(p.name, self.resolve(p.type)) for p in sig.params]
+                ret = self.resolve(sig.ret) if sig.ret is not None else NONE
+                taints = self.check_args(e, params, f"{ot.name}.{f.name}()", agent_boundary=bool(agents))
+                if agents:
+                    return ProposalT(ret, self.syms.agents[agents[0]].methods.get(f.name)), False
+                taint = otaint or self.phi_type(ret)
+                for c in classes:
+                    mi = self.syms.classes[c].methods.get(f.name)
+                    if mi is not None:
+                        taint = self.call_taint(e, mi, InstT(c), taints, f"{c}.{f.name}()") or taint
+                return ret, taint
             if isinstance(ot, AgentT):
                 ag = self.syms.agents[ot.name]
                 mi = ag.methods.get(f.name)
@@ -1666,7 +2005,7 @@ class Checker:
                     self.err(f, "NameError", f"agent {ot.name} has no action '{f.name}'",
                              did_you_mean(f.name, ag.methods))
                     return ANY, False
-                self.check_args(e, mi.params, f"{ot.name}.{f.name}()", agent_boundary=True)
+                self.check_args(e, mi.params, f"{ot.name}.{f.name}()", agent_boundary=True, defaults=self.defaults(mi))
                 return ProposalT(mi.ret, mi), False
             if isinstance(ot, ListT):
                 if f.name == "contains" and len(e.args) == 1 and not e.kwargs:
@@ -1758,7 +2097,7 @@ class Checker:
         if isinstance(ft, FuncT):
             if ft.name in self.syms.functions:
                 mi = self.syms.functions[ft.name]
-                taints = self.check_args(e, mi.params, f"{ft.name}()")
+                taints = self.check_args(e, mi.params, f"{ft.name}()", defaults=self.defaults(mi))
                 return mi.ret, self.call_taint(e, mi, None, taints, f"{ft.name}()")
             return self.builtin(e, ft.name)
         self.err(e, "TypeError", f"{ft} is not callable")
@@ -2023,6 +2362,19 @@ class Checker:
                     ("encrypted" in kw and not isinstance(kw["encrypted"][0], (BoolT, AnyT))):
                 self.err(e, "TypeError", 'records() needs a file name, e.g. records("ward.db") or records("ward.db", encrypted: true)')
             return NONE, False
+        if name in ("set", "queue"):
+            if kw or len(args) > (1 if name == "set" else 0):
+                self.err(e, "TypeError", "set() takes an optional list; queue() takes nothing")
+                return ANY, taint
+            if name == "queue":
+                return QueueT(ANY), False
+            if not args:
+                return SetT(ANY), False
+            lt = args[0][0]
+            if not isinstance(lt, (ListT, AnyT)):
+                self.err(e.args[0], "TypeError", f"set() takes a list, got {lt}")
+                return ANY, taint
+            return SetT(lt.elem if isinstance(lt, ListT) else ANY), taint
         if name == "versions_of":
             if len(args) != 1 or kw or not isinstance(args[0][0], (InstT, AnyT)):
                 self.err(e, "TypeError", "versions_of() takes a saved record")

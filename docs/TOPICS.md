@@ -63,7 +63,21 @@ echo note.trim().lower();
 echo "Dose: {dose} for {weight}";     // "{...}" puts values into text
 echo note.contains("fever");
 List<Text> parts = "T 38.9, HR 140".split(", ");
+echo "Temperature: " + temperature;   // joining with + works as in Java
+echo format(dose, decimals: 1);       // "246.0 mg"
+String msg = 'MSH|^~\&|LAB|...
+OBX|1|NM|...';                        // single-quoted text may span lines (PHP style)
 ```
+
+**Patterns (regular expressions):**
+
+```pulse
+bool ok = bed.matches("[A-D][0-9]{1,2}");              // the whole text must match
+List<Text> doses = note.find_all("[0-9]+ mg");         // every match
+String safe = note.replace_all("0[0-9]{9}", "[phone]"); // $1, $2 refer to groups
+```
+
+A pattern written in the program is checked before it runs (`RegexError`).
 
 **What Pulse adds:** `mentions(note, "cough")` knows "no cough" means absent,
 `extract(note, as: Vitals)` reads "T 38.9C, HR 140" into checked fields, and `redact(note)`
@@ -104,8 +118,21 @@ function mg maxDaily(Child c) {                    // or: function maxDaily(Chil
 }
 ```
 
+Default values and short functions (lambdas):
+
+```pulse
+function mg paracetamol(Child c, mg/kg rate = 15 mg/kg) { return c.weight * rate; }
+paracetamol(c);  paracetamol(c, 10 mg/kg);  paracetamol(c, rate: 10 mg/kg);
+List<Child> febrile = ward.filter(c -> c.temperature >= 38 degC);   // or fn($c) => ...
+echo ward.map(c -> paracetamol(c));
+ward.sort_by(c -> c.age);   ward.any(...)   ward.all(...)   ward.count(...)
+```
+
+Recursion works as usual (`function int fact(int n) { ... fact(n - 1) ... }`).
+
 **What Pulse adds:** the return type includes the unit, so a function that returns grams
-where milligrams are expected is converted, and one that returns mL is refused.
+where milligrams are expected is converted, and one that returns mL is refused. A lambda
+that pulls out a confidential field is still caught (`PHILeak`).
 
 ## 9. Classes and objects
 
@@ -117,6 +144,18 @@ class Patient {
 }
 class Child inherits Patient { ICD10 diagnosis = ICD10("R50.9"); }
 var c = new Child(name: "Ama", weight: 16 kg, age: 4);
+```
+
+Interfaces are called **protocols** (a clinical protocol is a promised way of doing
+something); `interface` and `implements` also work. `private` and `protected` hide members:
+
+```pulse
+/** Every unit screens for sepsis the same way, so screens can be swapped. */
+protocol SepsisScreen { function screen(Deidentified<Child> c): Text; }
+agent PaedsScreen follows SepsisScreen { ... }
+agent NeonatalScreen implements SepsisScreen { ... }
+SepsisScreen s = new PaedsScreen();
+class Child { private int reviews = 0; ... }
 ```
 
 **What Pulse adds:** `confidential` fields can never reach `print`, a file, a log or an AI
@@ -145,6 +184,10 @@ can never be caught and hidden.
 List<mg> doses = [240 mg, 250 mg];
 doses.append(240 mg);  doses.sort();  echo sum(doses);      // 730 mg
 Map<Text, Number> beds = {};  beds.put("A", 12);  echo beds.get("B", 0);
+Set<Text> inUse = set(["A1", "A2"]);  inUse.add("A1");    // no duplicates
+Queue<Child> line = queue();
+line.push(child, priority: child.triage);                  // a triage queue
+Child next = line.pop();                                   // emergency first, then in arrival order
 ```
 
 ## 12. Files and JSON
@@ -157,6 +200,17 @@ write_json("handover.json", report);
 
 **What Pulse adds:** `"16 kg"`, `16000 g` or `{"value": 16, "unit": "kg"}` in JSON all become
 16 kg. Writing confidential data to a file does not compile.
+
+**HL7 v2 messages** (what most hospital systems still send, the hospital equivalent of XML):
+
+```pulse
+echo hl7_field(msg, "MSH-9.1");                       // ORU
+for (obx in hl7_segments(msg, "OBX")) {
+    echo hl7_field(obx, "OBX-3.2") + ": " + hl7_field(obx, "OBX-5");
+}
+```
+
+**What Pulse adds:** values from patient segments (PID, NK1, PV1, ...) are confidential.
 
 ## 13. Dates and time
 
@@ -186,6 +240,19 @@ test "impossible weights are refused" {
 
 Run them with `pulse test file.pulse`.
 
+**Documentation:** write `///` or `/** ... */` above a class, field, function, agent or
+protocol. `pulse doc file.pulse` writes a clinical safety summary (Markdown): confidential
+fields, physiological limits, agents and their rules, network functions and who may call
+them.
+
+**Logging:** `log("ward round done", level: "info")` (levels debug, info, warning, error)
+goes to the screen's error stream and the audit log. Logging confidential data does not
+compile.
+
+**Random numbers** (for trial allocation): `random_seed(2026); random_int(1, 2);
+shuffle(list);` Every call is recorded in the audit log, and agents cannot use them, so an
+agent's advice is always repeatable.
+
 ## 16. Databases
 
 ```pulse
@@ -208,6 +275,16 @@ api function chart(String id): Child for "Doctor", "Nurse" { ... }
 
 `pulse serve` answers JSON over HTTP for PHP, Java or JavaScript. **What Pulse adds:**
 confidential results only go to signed-in staff with the right role.
+
+Calling other systems:
+
+```pulse
+String results = http_get("https://lab.example/api/results/LAB778");
+http_post("https://pharmacy.example/api/orders", body: to_json(order), headers: {"X-Ward": "PICU"});
+```
+
+Failures are a `DataError` you can catch. Sending confidential data does not compile, and
+agents cannot call the web.
 
 ## 18. User interface
 

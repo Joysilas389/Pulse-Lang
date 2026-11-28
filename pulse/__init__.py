@@ -9,9 +9,9 @@ from .errors import CompileErrors, Diagnostic, PulseError
 from .interpreter import Interpreter
 from .parser import parse
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
-_DECLS = (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl)
+_DECLS = (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl, A.ProtocolDecl)
 
 
 STD_MODULES = {"ehr"}       # import ehr;  -> pulse/lib/ehr.pulse
@@ -72,6 +72,9 @@ def _resolve_imports(prog: A.Program, base_dir: str, main_path: str | None, sour
                                         "(class, agent, action, type, import)",
                                         s.line, s.col, "move this statement into the main program", file=shown))
                 break
+        if isinstance(item, A.Import):
+            for s in sub.items:
+                s.stdlib = item.path
         items.extend(_resolve_imports(sub, os.path.dirname(target), main_path, sources, seen, diags))
     return items
 
@@ -105,6 +108,13 @@ class Alert {
 """
 
 
+def _builtin(src: str) -> list:
+    items = parse(src).items
+    for i in items:
+        i.builtin = True
+    return items
+
+
 def compile_source(src: str, path: str | None = None, sources: dict | None = None):
     """Parse and verify. Returns (program, symbols, warnings); raises CompileErrors on failure.
 
@@ -126,10 +136,10 @@ def compile_source(src: str, path: str | None = None, sources: dict | None = Non
     if diags:
         raise CompileErrors(diags)
     if not any(isinstance(i, A.ClassDecl) and i.name == "Alert" for i in prog.items):
-        prog.items = parse(ALERT_CLASS).items + prog.items
+        prog.items = _builtin(ALERT_CLASS) + prog.items
     if any(isinstance(i, A.DepartmentDecl) for i in prog.items) and \
             not any(isinstance(i, A.ClassDecl) and i.name == "Referral" for i in prog.items):
-        prog.items = parse(REFERRAL_CLASS).items + prog.items
+        prog.items = _builtin(REFERRAL_CLASS) + prog.items
     diags, syms = check(prog)
     errors = [d for d in diags if d.severity == "error"]
     warnings = [d for d in diags if d.severity == "warning"]

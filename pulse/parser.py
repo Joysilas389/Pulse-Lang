@@ -66,10 +66,26 @@ class Parser:
         while self.at_sym(";"):
             self.next()
 
-    def skip_public(self) -> None:
-        """'public' is accepted for Java/PHP habits and changes nothing: every member is public."""
-        while self.tok.kind == "IDENT" and self.tok.value == "public" and self.peek().kind in ("IDENT", "KEYWORD"):
+    def skip_public(self) -> bool:
+        """Member modifiers. 'public' changes nothing (members are public unless marked);
+        'private' and 'protected' hide a member from code outside the class (and, for
+        protected, its subclasses). Returns True if the member is private or protected."""
+        hidden = False
+        while self.tok.kind == "IDENT" and self.tok.value in ("public", "private", "protected") \
+                and self.peek().kind in ("IDENT", "KEYWORD"):
+            hidden = hidden or self.next().value != "public"
+        return hidden
+
+    def follows_list(self) -> list:
+        out = []
+        if self.tok.kind == "IDENT" and self.tok.value in ("follows", "implements"):
             self.next()
+            while True:
+                out.append(self.ident("protocol name"))
+                if not self.at_sym(","):
+                    break
+                self.next()
+        return out
 
     def typed_name(self):
         """Java style 'Type name' at the cursor: returns (TypeRef, name token) and moves past both,
@@ -121,6 +137,9 @@ class Parser:
         t = self.tok
         if self.at_kw("function"):
             return self.function_decl()
+        if t.kind == "IDENT" and t.value in ("protocol", "interface") and self.peek().kind == "IDENT" and \
+                self.peek(2).kind == "SYMBOL" and self.peek(2).value == "{":
+            return self.protocol_decl()
         if t.kind == "IDENT" and t.value == "enum" and self.peek().kind == "IDENT" and \
                 self.peek(2).kind == "SYMBOL" and self.peek(2).value == "{":
             self.next()
@@ -189,7 +208,9 @@ class Parser:
             return A.TestDecl(t.line, t.col, name, self.block())
         if t.kind == "IDENT" and t.value == "api" and self.peek().kind == "KEYWORD" and self.peek().value == "function":
             self.next()
-            return self.function_decl(api=True)
+            decl = self.function_decl(api=True)
+            decl.doc = decl.doc or t.doc
+            return decl
         if self.at_kw("import"):
             self.next()
             if self.at("STRING"):
@@ -214,25 +235,59 @@ class Parser:
 
     def class_decl(self) -> A.ClassDecl:
         t = self.kw("class")
+        doc = t.doc
         name = self.ident("class name").value
         parent = None
-        if self.at_kw("inherits"):
+        if self.at_kw("inherits") or (self.tok.kind == "IDENT" and self.tok.value == "extends"):
             self.next()
             parent = self.ident("parent class name").value
+        follows = self.follows_list()
         self.sym("{")
         fields, methods = [], []
         while not self.at_sym("}"):
-            self.skip_public()
+            mdoc = self.tok.doc
+            hidden = self.skip_public()
             if self.at_kw("action"):
-                methods.append(self.action_decl())
+                member = self.action_decl()
             elif self.at_kw("function"):
-                methods.append(self.function_decl())
+                member = self.function_decl()
             else:
                 member = self.field_decl()
-                (methods if isinstance(member, A.ActionDecl) else fields).append(member)
+            member.private, member.doc = hidden, mdoc
+            (methods if isinstance(member, A.ActionDecl) else fields).append(member)
             self.skip_semis()
         self.sym("}")
-        return A.ClassDecl(t.line, t.col, name, parent, fields, methods)
+        return A.ClassDecl(t.line, t.col, name, parent, fields, methods, follows, doc)
+
+    def protocol_decl(self) -> A.ProtocolDecl:
+        t = self.next()
+        name = self.ident("protocol name").value
+        self.sym("{")
+        sigs = []
+        while not self.at_sym("}"):
+            self.skip_public()
+            f = self.tok
+            if not (f.kind == "KEYWORD" and f.value in ("function", "action")):
+                raise PulseError("SyntaxError", "a protocol lists functions without bodies",
+                                 f.line, f.col, "e.g. function screen(Deidentified<Child> c): Text;")
+            self.next()
+            if self.tok.kind == "IDENT" and not (self.peek().kind == "SYMBOL" and self.peek().value == "("):
+                got = self.typed_name()
+                if got is None:
+                    raise PulseError("SyntaxError", "expected a function name", self.tok.line, self.tok.col)
+                ret, mname = got[0], got[1].value
+            else:
+                ret, mname = None, self.ident("function name").value
+            params = self.params()
+            if ret is None and (self.at_sym(":") or self.at_sym("->")):
+                self.next()
+                ret = self.type_ref()
+            if ret is not None and ret.kind == "name" and ret.name == "void":
+                ret = None
+            sigs.append(A.ActionDecl(f.line, f.col, mname, params, ret, None))
+            self.skip_semis()
+        self.sym("}")
+        return A.ProtocolDecl(t.line, t.col, name, sigs, t.doc)
 
     def field_decl(self):
         t = self.tok
@@ -284,6 +339,9 @@ class Parser:
                 p = self.next()
                 self.next()
                 out.append(A.Param(p.line, p.col, p.value, self.type_ref()))
+                if self.at_sym("="):
+                    self.next()
+                    out[-1].default = self.additive()
             else:                               # Java / PHP style: Type name
                 got = self.typed_name()
                 if got is None:
@@ -292,6 +350,9 @@ class Parser:
                                      "write 'name: Type' or 'Type name', e.g. 'Child c'")
                 ty, p = got
                 out.append(A.Param(p.line, p.col, p.value, ty))
+                if self.at_sym("="):
+                    self.next()
+                    out[-1].default = self.additive()
             if not self.at_sym(")"):
                 self.sym(",")
         self.sym(")")
@@ -310,6 +371,7 @@ class Parser:
     def function_decl(self, api: bool = False) -> A.ActionDecl:
         """PHP / Java style: function name(params) [: Type] { }  or  function Type name(params) { }"""
         t = self.kw("function")
+        self._doc = t.doc
         if self.tok.kind == "IDENT" and not (self.peek().kind == "SYMBOL" and self.peek().value == "("):
             got = self.typed_name()
             if got is None:
@@ -343,11 +405,14 @@ class Parser:
                 if not self.at_sym(","):
                     break
                 self.next()
-        return A.ActionDecl(t.line, t.col, name, params, ret, self.block(), api, roles)
+        decl = A.ActionDecl(t.line, t.col, name, params, ret, self.block(), api, roles)
+        decl.doc = t.doc
+        return decl
 
     def agent_decl(self) -> A.AgentDecl:
         t = self.kw("agent")
         name = self.ident("agent name").value
+        follows = self.follows_list()
         self.sym("{")
         methods, constraints, reviews, roles = [], [], [], []
         while not self.at_sym("}"):
@@ -400,7 +465,7 @@ class Parser:
                                  f"expected 'action', 'function', 'constraint', 'review' or 'signoff by' in agent, found {t2.value!r}",
                                  t2.line, t2.col)
         self.sym("}")
-        return A.AgentDecl(t.line, t.col, name, methods, constraints, reviews, roles)
+        return A.AgentDecl(t.line, t.col, name, methods, constraints, reviews, roles, follows, t.doc)
 
     # ---- types ---------------------------------------------------------
     def unit_expr(self) -> dict:
@@ -833,7 +898,8 @@ class Parser:
                         if kwargs:
                             raise PulseError("SyntaxError", "positional argument after named argument",
                                              self.tok.line, self.tok.col)
-                        args.append(self.expression())
+                        lam = self.try_lambda()
+                        args.append(lam if lam is not None else self.expression())
                     if not self.at_sym(")"):
                         self.sym(",")
                 self.sym(")")
@@ -910,6 +976,41 @@ class Parser:
         got = "end of file" if t.kind == "EOF" else repr(t.value)
         raise PulseError("SyntaxError", f"expected an expression, found {got}", t.line, t.col)
 
+
+    def try_lambda(self):
+        """c -> expr,  (Child c) -> expr,  (a, b) -> expr,  fn($c) => expr   (only as call arguments)"""
+        t = self.tok
+        if t.kind == "IDENT" and self.peek().kind == "SYMBOL" and self.peek().value == "->":
+            self.next()
+            self.next()
+            return A.Lambda(t.line, t.col, [(t.value, None)], self.expression())
+        php = t.kind == "IDENT" and t.value == "fn" and self.peek().kind == "SYMBOL" and self.peek().value == "("
+        if not (self.at_sym("(") or php):
+            return None
+        save = self.i
+        if php:
+            self.next()
+        self.next()
+        params = []
+        try:
+            while not self.at_sym(")"):
+                got = self.typed_name()
+                if got is not None:
+                    params.append((got[1].value, got[0]))
+                else:
+                    params.append((self.ident("parameter").value, None))
+                if not self.at_sym(")"):
+                    self.sym(",")
+            self.next()
+        except PulseError:
+            self.i = save
+            return None
+        arrow = "=>" if php else "->"
+        if not self.at_sym(arrow):
+            self.i = save
+            return None
+        self.next()
+        return A.Lambda(t.line, t.col, params, self.expression())
 
     def type_arg(self):
         """'as: Child' stays a name (a class); 'as: List<Child>', 'as: mg', 'as: Number' become a TypeExpr."""

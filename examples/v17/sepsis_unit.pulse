@@ -1,0 +1,137 @@
+// Pulse v1.7: a paediatric sepsis unit.
+// Shows protocols (interfaces), private fields, default parameters, lambdas,
+// sets, triage queues, patterns (regex), format(), randomised trial allocation,
+// the clinical log, HL7 v2 lab messages and doc comments (try: pulse doc sepsis_unit.pulse).
+
+enum Triage { emergency, priority, queue }
+
+/** One child on the unit. Weight and temperature are checked against physiological limits. */
+class Child {
+    /// Patient-identifiable: never printed, logged or sent anywhere.
+    confidential String name;
+    /// Hospital number, format KBTH-123456.
+    confidential String mrn;
+    kg weight limit 0.5 kg .. 150 kg;
+    degC temperature limit 25 degC .. 45 degC;
+    bpm heart_rate;
+    Triage triage = Triage.queue;
+    private int reviews = 0;
+
+    /// Fever, by default 38 degC or more.
+    function bool febrile(degC threshold = 38 degC) { return this.temperature >= threshold; }
+
+    function void reviewed() { this.reviews++; }
+    function int review_count() { return this.reviews; }
+}
+
+/** Every unit screens for sepsis the same way, so screens can be swapped. */
+protocol SepsisScreen {
+    function screen(Deidentified<Child> c): Text;
+}
+
+/** Paediatric screen: heart rate and temperature. */
+agent PaedsScreen follows SepsisScreen {
+    function screen(Deidentified<Child> c): Text {
+        if (c.heart_rate > 160 bpm && c.temperature >= 38 degC) {
+            return "red flag" because "fever with heart rate over 160";
+        }
+        return "routine" because "no red flags";
+    }
+    constraint known(Text t) { require t == "red flag" || t == "routine" else "unknown screen result"; }
+}
+
+/** Neonatal screen: any fever is a red flag. */
+agent NeonatalScreen implements SepsisScreen {
+    function screen(Deidentified<Child> c): Text {
+        return c.temperature >= 38 degC ? "red flag" : "routine" because "any fever in a neonate";
+    }
+    constraint known(Text t) { require t == "red flag" || t == "routine" else "unknown screen result"; }
+}
+
+/// Run whichever screen the unit uses.
+function Text run_screen(SepsisScreen s, Child c) {
+    return s.screen(c.deidentify()).value;
+}
+
+/// Paracetamol 15 mg/kg per dose, shown to one decimal place.
+function Text paracetamol(Child c, mg/kg rate = 15 mg/kg) {
+    return format(c.weight * rate, decimals: 1);
+}
+
+List<Child> ward = [
+    new Child(name: "Ama Owusu",   mrn: "KBTH-001234", weight: 16.4 kg, temperature: 39.1 degC, heart_rate: 172 bpm, triage: Triage.emergency),
+    new Child(name: "Kofi Mensah", mrn: "KBTH-001240", weight: 9 kg,    temperature: 37.0 degC, heart_rate: 120 bpm),
+    new Child(name: "Esi Boateng", mrn: "KBTH-01250",  weight: 23 kg,   temperature: 38.4 degC, heart_rate: 140 bpm, triage: Triage.priority)
+];
+
+// ---- lambdas: filter, map, count, sort_by ----------------------------------
+List<Child> febrile = ward.filter(c -> c.febrile());
+echo "Febrile children: " + febrile.length;
+echo "Paracetamol doses: " + ward.map(c -> paracetamol(c));
+echo "Over 37.5 degC: " + ward.count(fn($c) => $c.febrile(37.5 degC));
+
+// ---- patterns: check bed codes from the bed board --------------------------
+// (hospital numbers are confidential, so the compiler would not let us log
+//  anything derived from them; bed codes are not patient data)
+List<Text> board = ["A1", "A2", "B12", "bed 7"];
+List<Text> badBeds = board.filter(b -> !b.matches("[A-D][0-9]{1,2}"));
+if (!badBeds.is_empty()) {
+    log("bed codes in the wrong format: " + badBeds, level: "warning");
+}
+
+// ---- protocols: the same call, two different screens ----------------------
+SepsisScreen screen = new PaedsScreen();
+for (Child c : ward) {
+    echo "Paeds screen, " + c.weight + ": " + run_screen(screen, c);
+}
+echo "Neonatal screen on the first child: " + run_screen(new NeonatalScreen(), ward[0]);
+
+// ---- triage queue: emergency first ----------------------------------------
+Queue<Child> line = queue();
+for (Child c : ward) { line.push(c, priority: c.triage); }
+while (!line.is_empty()) {
+    var next = line.pop();
+    next.reviewed();
+    echo "Seen: " + next.triage + " (" + next.weight + ")";
+}
+
+// ---- sets: which beds are in use -------------------------------------------
+Set<Text> beds = set(["A1", "A2"]);
+beds.add("A1");
+beds.add("B4");
+echo "Beds in use: " + beds.length;
+
+// ---- randomised trial allocation (seeded so the run can be repeated) ------
+random_seed(2026);
+List<Text> arms = shuffle(["fluids", "fluids", "standard", "standard"]);
+echo "Trial arms allocated: " + arms.length + ", every allocation is in the audit log";
+
+// ---- HL7 v2: read a lab result message -------------------------------------
+String msg = 'MSH|^~\&|LAB|KBTH|EHR|KBTH|20261128083000||ORU^R01|MSG0001|P|2.5
+PID|1||KBTH-001234^^^KBTH^MR||Owusu^Ama||20220314|F
+OBR|1||LAB778|57021-8^CBC panel^LN
+OBX|1|NM|6690-2^Leukocytes^LN||18.2|10*3/uL|4.5-13.5|H
+OBX|2|NM|1988-5^C reactive protein^LN||96|mg/L|0-5|H';
+echo "Message type: " + hl7_field(msg, "MSH-9.1") + "^" + hl7_field(msg, "MSH-9.2");
+for (obx in hl7_segments(msg, "OBX")) {
+    String flag = hl7_field(obx, "OBX-8") == "H" ? " HIGH" : "";
+    echo "  " + hl7_field(obx, "OBX-3.2") + ": " + hl7_field(obx, "OBX-5") + " " + hl7_field(obx, "OBX-6") + flag;
+}
+
+// ---- tidy a free-text note before it leaves the unit ----------------------
+String note = "Mum called from 0244123456 at 08:10, child had 240 mg paracetamol.";
+echo note.replace_all("0[0-9]{9}", "[phone]");
+echo "Doses mentioned: " + note.find_all("[0-9]+ mg");
+
+log("sepsis round complete", level: "info");
+
+test "paracetamol uses the default rate" {
+    var c = new Child(name: "T", mrn: "KBTH-000001", weight: 10 kg, temperature: 37 degC, heart_rate: 100 bpm);
+    assert paracetamol(c) == "150.0 mg";
+    assert paracetamol(c, 10 mg/kg) == "100.0 mg";
+}
+
+test "hospital number pattern" {
+    assert "KBTH-123456".matches("KBTH-[0-9]{6}");
+    assert !"KBTH-12345".matches("KBTH-[0-9]{6}");
+}

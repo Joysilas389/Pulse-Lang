@@ -236,6 +236,25 @@ def cmd_test(path: str, mock) -> int:
     return 0 if failed == 0 else 2
 
 
+def cmd_doc(path: str, out: str | None) -> int:
+    """Write a Markdown clinical safety summary of a program."""
+    compiled = _compile(path)
+    if compiled is None:
+        return 1
+    prog, syms, src, sources = compiled
+    from .docgen import generate
+    title = os.path.splitext(os.path.basename(path))[0]
+    text = generate(prog, syms, title)
+    if out == "-":
+        print(text, end="")
+        return 0
+    out = out or os.path.splitext(path)[0] + "_safety.md"
+    with open(out, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    print(f"wrote {out}")
+    return 0
+
+
 def cmd_new(name: str) -> int:
     if os.path.exists(name):
         print(f"pulse: '{name}' already exists", file=sys.stderr)
@@ -325,6 +344,13 @@ SNOMED CT code fails its check digit (usually a typing mistake). Examples:
 did not get that error. Run 'pulse test file.pulse' to see every failing test.""",
     "LoopLimit": """A while loop ran over 10 million times and was stopped. Check that its
 condition eventually becomes false.""",
+    "RegexError": """A pattern given to matches(), find_all() or replace_all() is not a valid
+regular expression, e.g. an unclosed [ or (. Escape special characters with a
+backslash: "\\." for a dot, "\\(" for a bracket.""",
+    "ProtocolError": """A class or agent says it 'follows' (implements) a protocol but is missing
+one of its functions, or has one with different parameter or return types.""",
+    "PrivateAccess": """A private or protected field or function was used from outside its class.
+Call a public function of the class instead.""",
 }
 
 
@@ -374,6 +400,9 @@ def main(argv=None) -> int:
     p_test = sub.add_parser("test", help="run the test \"...\" { } blocks in a .pulse file")
     p_test.add_argument("file")
     p_test.add_argument("--mock", metavar="ANSWERS.json")
+    p_doc = sub.add_parser("doc", help="write a Markdown clinical safety summary of a .pulse file")
+    p_doc.add_argument("file")
+    p_doc.add_argument("-o", "--out", metavar="FILE.md", help="where to write it (default: <file>_safety.md; - for screen)")
     p_check = sub.add_parser("check", help="verify a .pulse file without running it")
     p_check.add_argument("file")
     p_new = sub.add_parser("new", help="create a new project folder with a starter program")
@@ -394,6 +423,8 @@ def main(argv=None) -> int:
         return cmd_test(ns.file, ns.mock)
     if ns.command == "check":
         return cmd_run(ns.file, True)
+    if ns.command == "doc":
+        return cmd_doc(ns.file, ns.out)
     if ns.command == "new":
         return cmd_new(ns.name)
     if ns.command == "explain":

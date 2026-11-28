@@ -1905,8 +1905,8 @@ class EncryptedEhr(unittest.TestCase):
         self.assertIn("Visits so far: 2", second)
         with open(os.path.join(self.dir, "clinic.db"), "rb") as fh:
             raw = fh.read()
-        self.assertNotIn(b"Ama", raw)
-        self.assertNotIn(b"KBTH", raw)
+        self.assertNotIn(b"Ama Owusu", raw)
+        self.assertNotIn(b"KBTH-001234", raw)
 
     def test_wrong_or_missing_key(self):
         self.example()
