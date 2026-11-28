@@ -86,13 +86,14 @@ pub struct Vm {
     limits: HashMap<(u32, u32), (Value, Value)>,
     depth: usize,
     clock: f64,
+    pub audit: crate::audit::Audit,
 }
 
 impl Vm {
     pub fn new(p: Program, out: Box<dyn Write>) -> Vm {
         let n = p.global_names.len();
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
-        Vm { p, globals: vec![Value::None; n], stack: Vec::with_capacity(1024), out, silent: false, rng: Rng::new(seed), limits: HashMap::new(), depth: 0, clock: 0.0 }
+        Vm { p, globals: vec![Value::None; n], stack: Vec::with_capacity(1024), out, silent: false, rng: Rng::new(seed), limits: HashMap::new(), depth: 0, clock: 0.0, audit: Default::default() }
     }
 
     pub fn init_globals(&mut self) -> R<()> {
@@ -699,6 +700,8 @@ impl Vm {
                                 continue;
                             }
                             self.stack.truncate(depth);
+                            let line = self.line_of(e.pos);
+                            self.audit.record("error_caught", vec![("kind", crate::audit::Py::s(&e.kind)), ("line", crate::audit::Py::Int(line))]);
                             if let Some(v) = var {
                                 locals[*v as usize] = Value::Text(Rc::from(e.msg.as_str()));
                             }
@@ -730,6 +733,8 @@ impl Vm {
                                 continue;
                             }
                             self.stack.truncate(depth);
+                            let line = self.line_of(*pos);
+                            self.audit.record("expected_error", vec![("kind", crate::audit::Py::s(&e.kind)), ("line", crate::audit::Py::Int(line))]);
                             ip = *hip as usize;
                             break;
                         }
@@ -839,7 +844,16 @@ impl Vm {
         if has_limits {
             self.check_limit(o.class, i as u32, &v, pos)?;
         }
+        let conf = self.p.classes[o.class as usize].fields[i].confidential;
+        let red = "<redacted>".to_string();
+        let old = o.fields.borrow()[i].clone();
+        let olds = if conf { red.clone() } else { old.map(|x| self.fmt(&x)).unwrap_or_else(|| "none".into()) };
+        let news = if conf { red } else { self.fmt(&v) };
+        let cname = self.p.classes[o.class as usize].name.clone();
         o.fields.borrow_mut()[i] = Some(v);
+        use crate::audit::Py;
+        self.record("field_update", vec![("object", Py::Str(cname)), ("field", Py::Str(n.clone())),
+            ("old", Py::Str(olds)), ("new", Py::Str(news))], pos);
         Ok(())
     }
 
@@ -875,6 +889,10 @@ impl Vm {
         let pos = self.p.callsites[cs as usize].pos;
         if let Value::Obj(o) = &obj {
             if &*name == "deidentify" {
+                let ki = self.p.callsites[cs as usize].kw.iter().position(|k| k == "standard");
+                let std = ki.and_then(|i| kwv.get(i)).map(|v| self.fmt(v)).unwrap_or_else(|| "HIPAA_SAFE_HARBOR".into());
+                let cname = self.p.classes[o.class as usize].name.clone();
+                self.record("deidentify", vec![("object", crate::audit::Py::Str(cname)), ("standard", crate::audit::Py::Str(std))], pos);
                 let ci = &self.p.classes[o.class as usize];
                 let fields: Vec<Option<Value>> = o.fields.borrow().iter().enumerate()
                     .map(|(i, v)| if ci.fields[i].confidential { None } else { v.clone() }).collect();
@@ -904,6 +922,15 @@ impl Vm {
             Value::Enum(_, i) => Some(*i as f64),
             _ => None,
         }
+    }
+
+    pub fn line_of(&self, pos: u32) -> i64 {
+        self.p.positions.get(pos as usize).map(|p| p.0 as i64).unwrap_or(0)
+    }
+
+    pub fn record(&mut self, event: &str, mut detail: Vec<(&str, crate::audit::Py)>, pos: u32) {
+        detail.push(("line", crate::audit::Py::Int(self.line_of(pos))));
+        self.audit.record(event, detail);
     }
 
     pub fn file_of(&self, pos: u32) -> String {

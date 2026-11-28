@@ -454,7 +454,14 @@ pub fn call(vm: &mut Vm, name: &str, marker: &str, args: Vec<Value>, pos: u32) -
     let text_arg = |v: &Value| match v { Value::Text(t) => t.to_string(), _ => String::new() };
     if let Some(cid) = marker.strip_prefix("#class") {
         let cid: usize = cid.parse().unwrap_or(0);
-        return load_csv(vm, cid, &text_arg(&args[0]), pos);
+        let path = text_arg(&args[0]);
+        let r = load_csv(vm, cid, &path, pos)?;
+        let rows = match &r { Value::List(l) => l.borrow().len() as i64, _ => 0 };
+        let base = std::path::Path::new(&path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+        let cname = vm.p.classes[cid].name.clone();
+        use crate::audit::Py;
+        vm.record("load", vec![("class", Py::Str(cname)), ("file", Py::Str(base)), ("rows", Py::Int(rows))], pos);
+        return Ok(r);
     }
     let tid: usize = marker.strip_prefix("#type").and_then(|x| x.parse().ok()).unwrap_or(0);
     let t = vm.p.types[tid].clone();
@@ -477,7 +484,11 @@ pub fn call(vm: &mut Vm, name: &str, marker: &str, args: Vec<Value>, pos: u32) -
         Err(e) => return mk_err("DataError", format!("not valid JSON: {e}"), pos),
     };
     match from_plain(vm, &data, &t, "value")? {
-        Ok(v) => Ok(v),
+        Ok(v) => {
+            let ts = t["s"].as_str().unwrap_or("").to_string();
+            vm.record("read_json", vec![("type", crate::audit::Py::Str(ts))], pos);
+            Ok(v)
+        }
         Err(m) => mk_err("DataError", format!("JSON does not match {}: {}", t["s"].as_str().unwrap_or(""), m), pos),
     }
 }

@@ -6,6 +6,7 @@
 //! error (JSON on standard error), 3 the program uses something this engine does not run yet
 //! (nothing was executed, so the Python engine can run it instead).
 
+mod audit;
 mod builtins;
 mod compile;
 mod extra;

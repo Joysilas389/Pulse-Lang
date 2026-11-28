@@ -163,7 +163,7 @@ pub const BUILTINS: &[&str] = &[
     "age_months", "age_days", "random_seed", "random_int", "shuffle", "declassify", "log",
     "to_json", "write_json", "read_text", "write_text", "append_text", "file_exists", "set", "queue",
     "hl7_field", "hl7_segments", "pseudonymize", "ICD10", "ICD11", "LOINC", "SNOMED",
-    "load", "from_json", "read_json", "now", "wait",
+    "load", "from_json", "read_json", "now", "wait", "audit_log", "verify_audit",
 ];
 
 struct Loop {

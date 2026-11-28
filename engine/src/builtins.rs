@@ -1,5 +1,6 @@
 //! Built-in functions and the methods of lists, maps and text.
 
+use crate::audit::Py;
 use crate::value::*;
 use crate::vm::{mk_err, mk_err_hint, PErr, Vm, MAX_LOOP};
 use sha2::{Digest, Sha256};
@@ -39,7 +40,18 @@ pub fn call(vm: &mut Vm, name: &str, args: Vec<Value>, kw: Vec<(String, Value)>,
             Ok(Value::None)
         }
         "text" => Ok(Value::Text(Rc::from(vm.fmt(&args[0])))),
-        "declassify" => Ok(args.into_iter().next().unwrap_or(Value::None)),
+        "declassify" => {
+            let reason = kwarg(&kw, "reason").map(|v| vm.fmt(v)).unwrap_or_default();
+            vm.record("declassify", vec![("reason", Py::Str(reason))], pos);
+            Ok(args.into_iter().next().unwrap_or(Value::None))
+        }
+        "audit_log" => {
+            for l in vm.audit.lines() {
+                vm.print(&l);
+            }
+            Ok(Value::None)
+        }
+        "verify_audit" => Ok(Value::Bool(vm.audit.verify())),
         "round" => match &args[0] {
             Value::Num(x, u) => {
                 let d = args.get(1).map(num).unwrap_or(0.0) as i32;
@@ -221,6 +233,7 @@ pub fn call(vm: &mut Vm, name: &str, args: Vec<Value>, kw: Vec<(String, Value)>,
         "random_seed" => {
             let s = num(&args[0]);
             vm.rng().seed(s as i64 as u64);
+            vm.record("random_seed", vec![("seed", Py::Float(s))], pos);
             Ok(Value::None)
         }
         "random_int" => {
@@ -229,6 +242,7 @@ pub fn call(vm: &mut Vm, name: &str, args: Vec<Value>, kw: Vec<(String, Value)>,
                 return mk_err("DataError", format!("random_int() needs whole numbers with low <= high, got {}, {}", vm.fmt(&args[0]), vm.fmt(&args[1])), pos);
             }
             let v = lo as i64 + vm.below((hi as i64 - lo as i64 + 1) as u64) as i64;
+            vm.record("random", vec![("call", Py::s("random_int")), ("result", Py::Int(v))], pos);
             Ok(Value::num(v as f64))
         }
         "shuffle" => {
@@ -238,12 +252,15 @@ pub fn call(vm: &mut Vm, name: &str, args: Vec<Value>, kw: Vec<(String, Value)>,
                 let j = vm.below((i + 1) as u64) as usize;
                 items.swap(i, j);
             }
+            vm.record("random", vec![("call", Py::s("shuffle")), ("size", Py::Int(n as i64))], pos);
             Ok(Value::list(items))
         }
         "log" => {
             let level = kwarg(&kw, "level").map(|v| vm.fmt(v)).unwrap_or_else(|| "info".into());
+            let msg = vm.fmt(&args[0]);
+            vm.record("log", vec![("level", Py::Str(level.clone())), ("message", Py::Str(msg.clone()))], pos);
             let _ = vm.out.flush();
-            eprintln!("[{}] {}", level.to_uppercase(), vm.fmt(&args[0]));
+            eprintln!("[{}] {}", level.to_uppercase(), msg);
             Ok(Value::None)
         }
         "to_json" => {
@@ -255,10 +272,16 @@ pub fn call(vm: &mut Vm, name: &str, args: Vec<Value>, kw: Vec<(String, Value)>,
             let mut out = String::new();
             crate::extra::to_json(vm, &args[1], Some(2), 0, &mut out);
             out.push('\n');
-            crate::extra::write_text(vm, pos, &text(&args[0]), &out, false)
+            let r = crate::extra::write_text(vm, pos, &text(&args[0]), &out, false)?;
+            vm.record("file_write", vec![("file", Py::Str(text(&args[0]).to_string()))], pos);
+            Ok(r)
         }
         "read_text" => crate::extra::read_text(vm, pos, &text(&args[0])),
-        "write_text" | "append_text" => crate::extra::write_text(vm, pos, &text(&args[0]), &text(&args[1]), name == "append_text"),
+        "write_text" | "append_text" => {
+            let r = crate::extra::write_text(vm, pos, &text(&args[0]), &text(&args[1]), name == "append_text")?;
+            vm.record("file_write", vec![("file", Py::Str(text(&args[0]).to_string()))], pos);
+            Ok(r)
+        }
         "file_exists" => Ok(crate::extra::file_exists(vm, pos, &text(&args[0]))),
         "set" => Ok(crate::extra::new_set(vm, args.first())),
         "queue" => Ok(Value::Queue(Rc::new(std::cell::RefCell::new(vec![])))),
@@ -276,7 +299,14 @@ pub fn call(vm: &mut Vm, name: &str, args: Vec<Value>, kw: Vec<(String, Value)>,
             if si < 0.0 {
                 return mk_err("SafetyViolation", "wait() cannot go back in time".into(), pos);
             }
+            if si == 0.0 {
+                return Ok(Value::None);
+            }
             *vm.clock() += si;
+            let h = vm.units().ids.get("hours").copied();
+            let now = Value::Num(py_round(*vm.clock() / 3600.0, 4), h.map(|h| Rc::new(vec![(h, 1i8)])));
+            let (w, n) = (vm.fmt(&args[0]), vm.fmt(&now));
+            vm.record("clock", vec![("waited", Py::Str(w)), ("now", Py::Str(n))], pos);
             Ok(Value::None)
         }
         "pseudonymize" => Ok(Value::text(&crate::extra::pseudonym(&vm.fmt(&args[0])))),
