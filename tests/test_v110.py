@@ -116,7 +116,11 @@ echo ps.length;
             r = subprocess.run([sys.executable, "-m", "pulse", "run", path], capture_output=True, text=True,
                                cwd=d, env=dict(os.environ, PYTHONPATH=ROOT))
             self.assertEqual(r.stdout.split(), ["a2", "b"], r.stderr)
-            self.assertTrue(sqlite3.connect(os.path.join(d, "w.db")).execute("select count(*) from records").fetchone())
+            db = sqlite3.connect(os.path.join(d, "w.db"))
+            try:
+                self.assertTrue(db.execute("select count(*) from records").fetchone())
+            finally:
+                db.close()      # Windows cannot delete an open file
 
     def test_warnings_on_error_lines_are_hidden(self):
         with tempfile.TemporaryDirectory() as d:

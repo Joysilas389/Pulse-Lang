@@ -71,7 +71,10 @@ def _resolve_imports(prog: A.Program, base_dir: str, main_path: str | None, sour
             diags.append(Diagnostic("ImportError", f"cannot find '{item.path}'", item.line, item.col,
                                     f"looked for {target}", file=file))
             continue
-        shown = os.path.relpath(target)
+        try:
+            shown = os.path.relpath(target)
+        except ValueError:              # Windows: the file is on another drive than the folder
+            shown = os.path.abspath(target)
         sources[shown] = src
         try:
             sub = parse(src)
