@@ -1,0 +1,14 @@
+{
+ "name": "genomics",
+ "version": "1.0.0",
+ "description": "Genomics: genome builds, chromosome names and order, regions and overlaps, genes, HGVS parsing (c., g., p.), depth and breadth of coverage, FASTQ reads, Phred qualities and 3-prime trimming (uses sequence)",
+ "main": "genomics.pulse",
+ "files": [
+  "genomics.pulse",
+  "genomics_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {
+  "sequence": "1.0.0"
+ }
+}

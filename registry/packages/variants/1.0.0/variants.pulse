@@ -1,0 +1,203 @@
+/// Genetic variants: VCF records and files, variant types, genotypes and zygosity,
+/// transitions and transversions (Ti/Tv), allele frequency, Hardy-Weinberg equilibrium and the
+/// ACMG/AMP 2015 rules for combining evidence into a classification.
+/// Uses genomics (imported) for chromosome names and regions.
+/// Keep the person a genotype belongs to (name, record number) in confidential fields.
+
+import genomics;
+
+/// One VCF record, with the first sample's genotype.
+class Variant {
+    chrom: Text;
+    pos: int;
+    id: Text;
+    ref: Text;
+    alt: Text;
+    qual: Text;
+    filter: Text;
+    info: Map<Text, Text>;
+    genotype: Text = "";
+
+    action key() -> Text { return "{self.chrom}-{self.pos}-{self.ref}-{self.alt}"; }
+    action passed() -> bool { return self.filter == "PASS" || self.filter == "."; }
+}
+
+// ---- VCF ------------------------------------------------------------------------------------
+
+/// The INFO column as a map ("DP=40;AF=0.5;DB" gives DP: 40, AF: 0.5, DB: "true").
+function Map<Text, Text> parse_info(Text info) {
+    Map<Text, Text> out = {};
+    if (info == "." || info.is_empty()) { return out; }
+    for (Text part : info.split(";")) {
+        int eq = part.index_of("=");
+        if (eq < 0) { out[part] = "true"; } else { out[part.substring(0, eq)] = part.substring(eq + 1, part.length); }
+    }
+    return out;
+}
+
+/// One VCF data line (tab-separated: CHROM POS ID REF ALT QUAL FILTER INFO [FORMAT SAMPLE ...]).
+function Variant parse_vcf_line(Text line) {
+    List<Text> c = line.trim().split("\t");
+    if (c.length < 8) { throw "a VCF line has at least 8 tab-separated columns"; }
+    if (!c[1].matches("[0-9]+")) { throw "POS must be a whole number: " + c[1]; }
+    Text gt = "";
+    if (c.length >= 10) {
+        List<Text> keys = c[8].split(":");
+        List<Text> vals = c[9].split(":");
+        int at = keys.index_of("GT");
+        if (at >= 0 && at < vals.length) { gt = vals[at]; }
+    }
+    return Variant(chrom: normalize_chrom(c[0]), pos: number(c[1]), id: c[2], ref: c[3].upper(), alt: c[4].upper(),
+                   qual: c[5], filter: c[6], info: parse_info(c[7]), genotype: gt);
+}
+
+/// Every data line of a VCF file (header lines starting with # are skipped).
+/// A line with several ALT alleles (A,T) is split into one variant per allele.
+function List<Variant> parse_vcf(Text text) {
+    List<Variant> out = [];
+    for (Text line : text.split("\n")) {
+        if (line.trim().is_empty() || line.starts_with("#")) { continue; }
+        Variant v = parse_vcf_line(line);
+        for (Text a : v.alt.split(",")) {
+            out.append(Variant(chrom: v.chrom, pos: v.pos, id: v.id, ref: v.ref, alt: a, qual: v.qual,
+                               filter: v.filter, info: v.info, genotype: v.genotype));
+        }
+    }
+    return out;
+}
+
+/// Variants that passed the caller's filters.
+function List<Variant> passing(List<Variant> vs) { return vs.filter(v -> v.passed()); }
+
+/// Variants inside a region.
+function List<Variant> variants_in(List<Variant> vs, Region r) {
+    return vs.filter(v -> contains_position(r, v.chrom, v.pos));
+}
+
+// ---- types --------------------------------------------------------------------------------
+
+/// "SNV", "insertion", "deletion", "MNV" (same-length change of several bases) or "complex".
+function Text variant_type(Text ref, Text alt) {
+    if (ref.length == 1 && alt.length == 1) { return "SNV"; }
+    if (ref.length == alt.length) { return "MNV"; }
+    if (ref.length == 1 && alt.length > 1 && alt.starts_with(ref)) { return "insertion"; }
+    if (alt.length == 1 && ref.length > 1 && ref.starts_with(alt)) { return "deletion"; }
+    return "complex";
+}
+
+/// A transition swaps purine for purine (A<->G) or pyrimidine for pyrimidine (C<->T).
+function bool is_transition(Text ref, Text alt) {
+    Text pair = ref.upper() + alt.upper();
+    return pair == "AG" || pair == "GA" || pair == "CT" || pair == "TC";
+}
+
+/// Transition/transversion ratio of the SNVs (about 2.0-2.1 genome-wide, 2.8-3.0 in exomes).
+function Number ti_tv(List<Variant> vs) {
+    List<Variant> snvs = vs.filter(v -> variant_type(v.ref, v.alt) == "SNV");
+    int ti = snvs.count(v -> is_transition(v.ref, v.alt));
+    int tv = snvs.length - ti;
+    if (tv == 0) { throw "no transversions"; }
+    return ti / tv;
+}
+
+/// Would this change alter the reading frame? (indels whose length change isn't a multiple of 3)
+function bool frameshift(Text ref, Text alt) {
+    return abs(alt.length - ref.length) % 3 != 0;
+}
+
+// ---- genotypes --------------------------------------------------------------------------------
+
+/// Zygosity from a GT field: "homozygous reference", "heterozygous", "homozygous alternate",
+/// "hemizygous", or "missing".
+function Text zygosity(Text gt) {
+    List<Text> a = gt.replace("|", "/").split("/");
+    if (a.contains(".")) { return "missing"; }
+    if (a.length == 1) { return a[0] == "0" ? "hemizygous reference" : "hemizygous"; }
+    if (a[0] == a[1]) { return a[0] == "0" ? "homozygous reference" : "homozygous alternate"; }
+    return "heterozygous";
+}
+
+/// Whether a GT field is phased (written with |).
+function bool phased(Text gt) { return gt.contains("|"); }
+
+/// Number of alternate alleles carried (0, 1 or 2).
+function int alt_allele_count(Text gt) {
+    List<Text> a = gt.replace("|", "/").split("/");
+    return a.count(x -> x != "0" && x != ".");
+}
+
+/// Allele frequency from allele counts.
+function Number allele_frequency(int alt_alleles, int total_alleles) {
+    if (total_alleles <= 0) { throw "no alleles counted"; }
+    return alt_alleles / total_alleles;
+}
+
+/// The allele frequency from a variant's INFO AF field, or -1 when there is none.
+function Number info_af(Variant v) {
+    return is_number(v.info.get("AF", "")) ? number(v.info["AF"]) : -1;
+}
+
+// ---- population genetics -------------------------------------------------------------------
+
+/// Hardy-Weinberg chi-square (1 degree of freedom) from genotype counts.
+function Number hwe_chi_square(int hom_ref, int het, int hom_alt) {
+    int n = hom_ref + het + hom_alt;
+    if (n == 0) { throw "no genotypes"; }
+    Number p = (2 * hom_ref + het) / (2 * n);
+    Number q = 1 - p;
+    List<Number> expected = [p * p * n, 2 * p * q * n, q * q * n];
+    List<int> observed = [hom_ref, het, hom_alt];
+    Number chi = 0;
+    for (int i = 0; i < 3; i++) {
+        if (expected[i] > 0) { chi = chi + pow(observed[i] - expected[i], 2) / expected[i]; }
+    }
+    return chi;
+}
+
+/// In Hardy-Weinberg equilibrium at p > 0.05 (chi-square below 3.841).
+function bool in_hwe(int hom_ref, int het, int hom_alt) {
+    return hwe_chi_square(hom_ref, het, hom_alt) < 3.841;
+}
+
+/// Carrier frequency (2pq) for a recessive condition with prevalence 1 in `one_in`,
+/// such as sickle cell disease.
+function Number carrier_frequency(Number one_in) {
+    Number q = sqrt(1 / one_in);
+    return 2 * (1 - q) * q;
+}
+
+// ---- ACMG/AMP 2015 --------------------------------------------------------------------------
+
+/// Combine ACMG/AMP evidence codes (PVS1, PS1-4, PM1-6, PP1-5, BA1, BS1-4, BP1-7) into
+/// "Pathogenic", "Likely pathogenic", "Uncertain significance", "Likely benign" or "Benign"
+/// (Richards et al. 2015, Table 5). Conflicting pathogenic and benign evidence gives
+/// "Uncertain significance". Applying each code is an expert judgement.
+function Text acmg_classify(List<Text> codes) {
+    int pvs = codes.count(c -> c.starts_with("PVS"));
+    int ps = codes.count(c -> c.starts_with("PS"));
+    int pm = codes.count(c -> c.starts_with("PM"));
+    int pp = codes.count(c -> c.starts_with("PP"));
+    int ba = codes.count(c -> c.starts_with("BA"));
+    int bs = codes.count(c -> c.starts_with("BS"));
+    int bp = codes.count(c -> c.starts_with("BP"));
+    for (Text c : codes) {
+        if (!c.matches("(PVS1|PS[1-4]|PM[1-6]|PP[1-5]|BA1|BS[1-4]|BP[1-7])")) { throw "unknown ACMG code: " + c; }
+    }
+    bool pathogenic = (pvs >= 1 && (ps >= 1 || pm >= 2 || (pm == 1 && pp == 1) || pp >= 2)) || ps >= 2 ||
+                      (ps == 1 && (pm >= 3 || (pm == 2 && pp >= 2) || (pm == 1 && pp >= 4)));
+    bool likely_path = (pvs >= 1 && pm == 1) || (ps == 1 && (pm == 1 || pm == 2)) || (ps == 1 && pp >= 2) ||
+                       pm >= 3 || (pm == 2 && pp >= 2) || (pm == 1 && pp >= 4);
+    bool benign = ba >= 1 || bs >= 2;
+    bool likely_benign = (bs == 1 && bp >= 1) || bp >= 2;
+    bool any_path = pathogenic || likely_path;
+    bool any_benign = benign || likely_benign;
+    if (any_path && any_benign) { return "Uncertain significance"; }
+    if (pathogenic) { return "Pathogenic"; }
+    if (likely_path) { return "Likely pathogenic"; }
+    if (benign) { return "Benign"; }
+    if (likely_benign) { return "Likely benign"; }
+    return "Uncertain significance";
+}
+
+/// BA1: an allele frequency above 5 percent in a large population database is stand-alone benign evidence.
+function bool ba1(Number population_af) { return population_af > 0.05; }

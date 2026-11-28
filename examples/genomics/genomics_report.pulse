@@ -1,0 +1,53 @@
+// A genomics report for one patient: sequence, variant and pharmacogenomic results.
+//
+//   pulse install
+//   pulse run genomics_report.pulse
+//
+// 1. compare normal and sickle beta-globin sequences and translate them (sequence)
+// 2. read the patient's VCF, keep the good calls, and describe the HBB variant (variants, genomics)
+// 3. turn the pharmacogenomic panel into prescribing advice for an HIV clinic (pharmacogenomics)
+//
+// The patient's name is confidential and never leaves this program; the genotypes are
+// clinical results used for the advice, like a lab value.
+// Teaching example only: not validated for clinical use.
+
+import variants;
+import pharmacogenomics;
+
+class Patient {
+    confidential String name;
+    String record;
+    String cyp2b6;
+    String cyp2d6;
+}
+
+Patient kofi = new Patient(name: "Kofi Mensah", record: "rec-311", cyp2b6: "*6/*6", cyp2d6: "*1/*17");
+
+// 1. sequences
+List<FastaRecord> hbb = parse_fasta(read_text("hbb.fasta"));
+Text normal = translate(hbb[0].sequence, 0, true);
+Text sickle = translate(hbb[1].sequence, 0, true);
+echo "normal protein starts {normal.substring(0, 8)}, sickle starts {sickle.substring(0, 8)}";
+echo "bases that differ: {hamming_distance(hbb[0].sequence, hbb[1].sequence)}; GC {round(gc_content(hbb[0].sequence), 1)}";
+foreach (find_motif(hbb[0].sequence, "GAG") as $at) { echo "GAG codon at base {at}"; }
+
+// 2. variants
+List<Variant> calls = parse_vcf(read_text("patient.vcf"));
+echo "{calls.length} calls, {passing(calls).length} passed the filters";
+foreach (passing(calls) as $v) {
+    Text gene = v.info["GENE"];
+    Text hgvs = v.info["HGVS"];
+    Hgvs h = parse_hgvs(hgvs);
+    echo "{gene} {hgvs} ({h.variant_type}, {variant_type(v.ref, v.alt)}): {zygosity(v.genotype)}";
+    if (v.id == "rs334" && zygosity(v.genotype) == "heterozygous") {
+        echo "    one HbS allele: sickle cell trait (HbAS); offer counselling and partner testing";
+    }
+}
+echo "ACMG for rs334 with PS3, PM5, PP3, PP4: " + acmg_classify(["PS3", "PM5", "PP3", "PP4"]);
+
+// 3. pharmacogenomics
+List<PgxResult> panel = [cyp2b6(kofi.cyp2b6), cyp2d6(kofi.cyp2d6)];
+foreach (["efavirenz", "codeine"] as $drug) {
+    PgxAdvice a = advice_for(drug, panel);
+    echo (a.action_needed ? "ACTION " : "") + "{a.drug}: {a.advice}";
+}

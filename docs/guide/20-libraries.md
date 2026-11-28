@@ -95,6 +95,10 @@ The libraries available today:
 | `safety` | adverse events, CTCAE grades, seriousness, causality, SUSAR deadlines, MedDRA codes |
 | `cdisc` | SDTM DM/AE/VS/LB/CM, ADaM ADSL, controlled terms, Dataset-JSON |
 | `standardize` | data standardization agents: messy source values to CDISC terms |
+| `sequence` | DNA, RNA and protein: complements, GC content, translation, ORFs, motifs, FASTA |
+| `genomics` | genome builds, regions, HGVS, coverage, FASTQ and Phred quality |
+| `variants` | VCF files, variant types, zygosity, Ti/Tv, Hardy-Weinberg, ACMG classification |
+| `pharmacogenomics` | CYP2D6, CYP2C19, CYP2B6, TPMT, DPYD phenotypes and CPIC-style advice |
 
 Libraries build on each other instead of repeating each other: `scores` uses `gcs`,
 `maternal` uses `vitals`, and `oncology` uses `renal`, `dosing` and `labs`. Installing a
@@ -103,6 +107,9 @@ libraries declare the same name, so one program can import them all.
 
 `examples/clinical-tools/` has small working tools built on these libraries: a nutrition
 clinic, an antenatal visit, discharge medicines and a pre-chemotherapy check.
+`examples/genomics/` reads a FASTA file and a VCF file and turns a pharmacogenomic panel
+into prescribing advice, using `variants` and `pharmacogenomics` (which bring in
+`genomics` and `sequence`).
 
 Libraries for bioinformatics and health data standards (FHIR, HL7, OMOP, openEHR) are being
 built next. `examples/clinical-trial/` runs a whole trial pipeline, from an eCRF to SDTM

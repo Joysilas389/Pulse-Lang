@@ -1,0 +1,12 @@
+{
+ "name": "pharmacogenomics",
+ "version": "1.0.0",
+ "description": "Pharmacogenomics: star-allele diplotypes to activity scores and phenotypes (CYP2D6 incl. *17/*29, CYP2C19, CYP2B6 incl. *6/*18, TPMT, DPYD) and CPIC-style advice for codeine, clopidogrel, efavirenz, thiopurines and fluoropyrimidines",
+ "main": "pharmacogenomics.pulse",
+ "files": [
+  "pharmacogenomics.pulse",
+  "pharmacogenomics_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {}
+}

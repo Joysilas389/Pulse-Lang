@@ -1,0 +1,8 @@
+{
+  "name": "genomics",
+  "version": "0.1.0",
+  "dependencies": {
+    "variants": "1.0.0",
+    "pharmacogenomics": "1.0.0"
+  }
+}
