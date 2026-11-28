@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 
 from . import ast as A
 from .errors import Diagnostic, did_you_mean
+from .types import CodeT, DateT, EnumT, DATE
 from .types import (AnswerT, ANY, BOOL, NONE, NUMBER, TEXT, AgentT, AnyT, BoolT, ClassRefT, FuncT,
                     InstT, ListT, MapT, NoneT, NumT, ProposalT, T, TextT)
 from .units import UNITS, Quantity, combine, dims_of, dim_name, format_units
@@ -33,7 +34,9 @@ BUILTINS = {"consult", "panel", "resolve", "print", "text", "pseudonymize", "sig
             # everyday tools (v1.1)
             "number", "is_number", "range", "sum", "sqrt", "pow",
             "read_text", "write_text", "append_text", "file_exists",
-            "to_json", "from_json", "read_json", "write_json"}
+            "to_json", "from_json", "read_json", "write_json",
+            # dates and codes (v1.3)
+            "date", "today", "age_years", "age_months", "age_days"}
 FILE_WRITERS = {"write_text", "append_text", "write_json"}
 STD_METHODS = {
     "TextT": ["lower", "upper", "trim", "starts_with", "ends_with", "index_of", "replace", "split", "substring", "is_empty"],
@@ -45,7 +48,8 @@ METHOD_ALIASES = {"startsWith": "starts_with", "endsWith": "ends_with", "indexOf
                   "isEmpty": "is_empty", "removeAt": "remove_at", "toLowerCase": "lower",
                   "toUpperCase": "upper", "toUpper": "upper", "toLower": "lower"}
 STDLIB_FUNCS = {"number", "is_number", "range", "sum", "sqrt", "pow", "read_text", "write_text",
-                "append_text", "file_exists", "to_json", "from_json", "read_json", "write_json"}
+                "append_text", "file_exists", "to_json", "from_json", "read_json", "write_json",
+                "date", "today", "age_years", "age_months", "age_days"}
 
 
 # ---- symbol tables (shared with the interpreter) ------------------------
@@ -104,12 +108,15 @@ class Symbols:
     agents: dict = field(default_factory=dict)
     nominals: dict = field(default_factory=dict)   # name -> NumT
     functions: dict = field(default_factory=dict)  # top-level actions
+    enums: dict = field(default_factory=dict)      # name -> EnumT
+    tests: list = field(default_factory=list)      # TestDecl
 
 
 @dataclass
 class Var:
     type: T
     taint: bool
+    const: bool = False
 
 
 @dataclass
@@ -154,6 +161,12 @@ class Checker:
     def check(self, prog: A.Program) -> tuple[list[Diagnostic], Symbols]:
         self.collect(prog)
         self.scopes = [{}]
+        self.global_consts = {}
+        for item in prog.items:                 # top-level constants are visible everywhere
+            if isinstance(item, A.Let) and item.const:
+                self.s_Let(item)
+                self.global_consts[item.name] = self.scopes[0].pop(item.name)
+        self.scopes = [{}]
         # class methods first so their taint summaries exist before use
         for ci in self.syms.classes.values():
             for m in ci.decl.methods:
@@ -166,8 +179,13 @@ class Checker:
             self.check_agent(ag)
             self.check_reviews(ag)
         for item in prog.items:
-            if not isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport)):
+            if not isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl)) and not (isinstance(item, A.Let) and item.const):
                 self.stmt(item)
+        for t in self.syms.tests:
+            saved = self.scopes
+            self.scopes = [{}]
+            self.block(t.body)
+            self.scopes = saved
         return self.diags, self.syms
 
     # ---- pass 1: declarations -------------------------------------------
@@ -177,11 +195,16 @@ class Checker:
             if isinstance(item, A.Import):
                 if item.path not in KNOWN_MODULES:
                     self.warn(item, "Import", f"module '{item.path}' is not available in this prototype; ignored")
-            elif isinstance(item, (A.ClassDecl, A.AgentDecl, A.TypeDecl, A.ActionDecl)):
+            elif isinstance(item, A.TestDecl):
+                self.syms.tests.append(item)
+            elif isinstance(item, (A.ClassDecl, A.AgentDecl, A.TypeDecl, A.ActionDecl, A.EnumDecl)):
                 if item.name in decls or item.name in BUILTINS or item.name in CONSTANTS:
                     self.err(item, "NameError", f"'{item.name}' is already defined")
                     continue
                 decls[item.name] = item
+        for d in decls.values():
+            if isinstance(d, A.EnumDecl):
+                self.syms.enums[d.name] = EnumT(d.name, list(d.values))
         # nominal types first (others may refer to them)
         for d in decls.values():
             if isinstance(d, A.TypeDecl):
@@ -267,9 +290,13 @@ class Checker:
                 return ANY
             self.err(tr, "TypeError", f"unknown generic type '{tr}'")
             return ANY
-        simple = {"Number": NUMBER, "Text": TEXT, "Bool": BOOL, "None": NONE}
+        simple = {"Number": NUMBER, "Text": TEXT, "Bool": BOOL, "None": NONE, "Date": DATE}
         if tr.name in simple:
             return simple[tr.name]
+        if tr.name in self.syms.enums:
+            return self.syms.enums[tr.name]
+        if tr.name in ("ICD10", "LOINC", "SNOMED"):
+            return CodeT(tr.name)
         if tr.name in self.syms.nominals:
             return self.syms.nominals[tr.name]
         if tr.name in self.syms.classes:
@@ -307,6 +334,10 @@ class Checker:
             return self.assignable(target.inner, src.inner)
         if isinstance(target, AgentT) and isinstance(src, AgentT):
             return target.name == src.name
+        if isinstance(target, EnumT) and isinstance(src, EnumT):
+            return target.name == src.name
+        if isinstance(target, CodeT) and isinstance(src, CodeT):
+            return target.system == src.system
         return type(target) is type(src) and not isinstance(target, (ClassRefT, FuncT))
 
     def mismatch(self, node, target: T, src: T, what: str) -> None:
@@ -354,7 +385,7 @@ class Checker:
         for s in reversed(self.scopes):
             if name in s:
                 return s[name]
-        return None
+        return getattr(self, "global_consts", {}).get(name)
 
     # ---- bodies -------------------------------------------------------------
     def check_method(self, mi: MethodInfo, self_type: T | None, in_agent: bool = False) -> None:
@@ -533,6 +564,10 @@ class Checker:
                     return True
             if isinstance(s, A.Throw):
                 return True
+            if isinstance(s, A.Switch) and (s.default is not None or getattr(s, "exhaustive", False)):
+                bodies = [b for _, b in s.cases] + ([s.default] if s.default is not None else [])
+                if all(self.always_returns(b) for b in bodies):
+                    return True
         return False
 
     def block(self, stmts: list) -> None:
@@ -548,6 +583,13 @@ class Checker:
         m(s)
 
     def s_Let(self, s: A.Let) -> None:
+        self._let(s)
+        if s.const:
+            v = self.lookup(s.name)
+            if v is not None:
+                v.const = True
+
+    def _let(self, s: A.Let) -> None:
         t, taint = self.expr(s.expr)
         if isinstance(t, NoneT):
             self.err(s.expr, "TypeError", "cannot bind a value of type None")
@@ -574,6 +616,9 @@ class Checker:
             if v is None:
                 self.err(s.target, "NameError", f"'{s.target.name}' is not declared; use 'let'",
                          did_you_mean(s.target.name, self.visible_names()))
+                return
+            if v.const:
+                self.err(s.target, "ConstError", f"'{s.target.name}' is a constant and cannot be changed")
                 return
             if not self.assignable(v.type, t):
                 self.mismatch(s.expr, v.type, t, f"assignment to '{s.target.name}'")
@@ -828,6 +873,10 @@ class Checker:
             return ClassRefT(e.name, "agent"), False
         if e.name in self.syms.nominals:
             return ClassRefT(e.name, "nominal"), False
+        if e.name in self.syms.enums:
+            return ClassRefT(e.name, "enum"), False
+        if e.name in ("ICD10", "LOINC", "SNOMED"):
+            return ClassRefT(e.name, "code"), False
         if e.name in self.syms.functions:
             return FuncT(e.name), False
         if e.name in CONSTANTS:
@@ -936,6 +985,90 @@ class Checker:
             return ANY, taint
         return t, taint
 
+    def special_binary(self, e, op, lt, rt):
+        """Dates, enums and codes in expressions; None for everything else."""
+        time = dims_of({"days": 1})
+        if isinstance(lt, DateT) or isinstance(rt, DateT):
+            if isinstance(lt, DateT) and isinstance(rt, DateT):
+                if op == "-":
+                    return NumT(time, {"days": 1})
+                if op in ("==", "!=", "<", "<=", ">", ">="):
+                    return BOOL
+            if op in ("+", "-") and isinstance(lt, DateT) and isinstance(rt, NumT) and rt.dims == time:
+                return DATE
+            if op == "+" and isinstance(rt, DateT) and isinstance(lt, NumT) and lt.dims == time:
+                return DATE
+            self.err(e, "TypeError", f"unsupported operands for '{op}': {lt} and {rt}",
+                     "dates take + or - a time (date + 7 days), and date - date gives days")
+            return ANY
+        for t in (lt, rt):
+            if isinstance(t, (EnumT, CodeT)):
+                if op in ("==", "!=") and self.assignable(lt, rt):
+                    return BOOL
+                self.err(e, "TypeError", f"unsupported operands for '{op}': {lt} and {rt}",
+                         f"{t} values can only be compared with == and != against the same type")
+                return ANY
+        return None
+
+    def s_Switch(self, s) -> None:
+        st, staint = self.expr(s.subject)
+        seen = set()
+        for labels, body in s.cases:
+            for lab in labels:
+                if isinstance(st, EnumT) and isinstance(lab, A.Name) and lab.name in st.values \
+                        and self.lookup(lab.name) is None:
+                    lab.enum_value = (st.name, lab.name)       # case emergency -> ...
+                    key = lab.name
+                else:
+                    lt, _ = self.expr(lab)
+                    if isinstance(lt, ClassRefT) or not (self.assignable(st, lt) or self.assignable(lt, st)):
+                        self.err(lab, "TypeError", f"case {lt} cannot match a switch on {st}")
+                        continue
+                    key = lab.name if isinstance(lab, A.Member) and isinstance(st, EnumT) else \
+                        (lab.value if isinstance(lab, (A.Str, A.Num)) else None)
+                if key is not None:
+                    if key in seen:
+                        self.err(lab, "SyntaxError", f"case {key} appears twice")
+                    seen.add(key)
+            saved = self.ctx.pc_taint
+            self.ctx.pc_taint = saved or staint
+            self.push()
+            self.block(body)
+            self.pop()
+            self.ctx.pc_taint = saved
+        if s.default is not None:
+            saved = self.ctx.pc_taint
+            self.ctx.pc_taint = saved or staint
+            self.push()
+            self.block(s.default)
+            self.pop()
+            self.ctx.pc_taint = saved
+        elif isinstance(st, EnumT):
+            missing = [v for v in st.values if v not in seen]
+            s.exhaustive = not missing
+            if missing:
+                self.err(s, "MissingCase", f"switch on {st.name} does not handle {', '.join(missing)}",
+                         "handle every value, or add 'default -> ...': a forgotten case is a silent clinical gap")
+
+    def s_Assert(self, s) -> None:
+        ct, _ = self.expr(s.cond)
+        if not isinstance(ct, (BoolT, AnyT)):
+            self.err(s.cond, "TypeError", f"assert needs a Bool, got {ct}")
+        if s.message is not None:
+            mt, mtaint = self.expr(s.message)
+            if not isinstance(mt, (TextT, AnyT)):
+                self.err(s.message, "TypeError", f"assert message must be Text, got {mt}")
+            if mtaint:
+                self.err(s.message, "PHILeak", "assert message contains confidential data")
+
+    def s_AssertThrows(self, s) -> None:
+        self.push()
+        self.block(s.body)
+        self.pop()
+
+    def s_EnumDecl(self, s) -> None:
+        self.err(s, "SyntaxError", "enums are declared at the top level")
+
     def e_Ternary(self, e: A.Ternary):
         ct, ctaint = self.expr(e.cond)
         if not isinstance(ct, (BoolT, AnyT)):
@@ -957,6 +1090,9 @@ class Checker:
         op = e.op
         if isinstance(lt, AnyT) or isinstance(rt, AnyT):
             return (BOOL if op in ("==", "!=", "<", "<=", ">", ">=", "and", "or") else ANY), taint
+        special = self.special_binary(e, op, lt, rt)
+        if special is not None:
+            return special, taint
         if op in ("and", "or"):
             for side, t in ((e.left, lt), (e.right, rt)):
                 if not isinstance(t, BoolT):
@@ -1216,6 +1352,24 @@ class Checker:
             if need(1, 'read_text() takes a file name, e.g. read_text("note.txt")') and not is_text(0):
                 self.err(e.args[0], "TypeError", "read_text() needs a file name as Text")
             return TEXT, taint
+        if name == "date":
+            if need(1, 'date() takes Text like "2024-03-14"') and not is_text(0):
+                self.err(e.args[0], "TypeError", "date() needs Text like \"2024-03-14\"")
+            elif isinstance(e.args[0], A.Str):
+                import datetime as _dt
+                try:
+                    _dt.date.fromisoformat(e.args[0].value.strip())
+                except ValueError:
+                    self.err(e.args[0], "TypeError", f"'{e.args[0].value}' is not a date: write YYYY-MM-DD, e.g. 2024-03-14")
+            return DATE, taint
+        if name == "today":
+            need(0, "today() takes no arguments")
+            return DATE, False
+        if name in ("age_years", "age_months", "age_days"):
+            if not 1 <= len(args) <= 2 or set(kw) - {"on"} or not all(isinstance(t, (DateT, AnyT)) for t, _ in args) \
+                    or not all(isinstance(t, (DateT, AnyT)) for t, _ in kw.values()):
+                self.err(e, "TypeError", f"{name}() takes a date of birth, and optionally on: a date, e.g. {name}(child.born)")
+            return NUMBER, taint
         if name == "to_json":
             if need(1, "to_json() takes one value") and isinstance(args[0][0], NoneT):
                 self.err(e.args[0], "TypeError", "cannot turn None into JSON")
@@ -1232,6 +1386,23 @@ class Checker:
     def e_Member(self, e: A.Member):
         t, taint = self.expr(e.obj)
         if isinstance(t, AnyT):
+            return ANY, taint
+        if isinstance(t, ClassRefT) and t.what == "enum":
+            et = self.syms.enums[t.name]
+            if e.name not in et.values:
+                self.err(e, "NameError", f"enum {t.name} has no value '{e.name}'",
+                         did_you_mean(e.name, et.values) or "values: " + ", ".join(et.values))
+                return ANY, False
+            return et, False
+        if isinstance(t, DateT):
+            if e.name in ("year", "month", "day"):
+                return NUMBER, taint
+            self.err(e, "NameError", f"Date has no member '{e.name}'", "use .year, .month or .day")
+            return ANY, taint
+        if isinstance(t, CodeT):
+            if e.name in ("code", "system", "display"):
+                return TEXT, taint
+            self.err(e, "NameError", f"{t} has no member '{e.name}'", "use .code, .system or .display")
             return ANY, taint
         if isinstance(t, InstT):
             ci = self.syms.classes[t.cls]
@@ -1428,6 +1599,23 @@ class Checker:
                 if e.args or e.kwargs:
                     self.err(e, "TypeError", f"agent {ft.name}() takes no arguments")
                 return AgentT(ft.name), False
+            if ft.what == "enum":
+                self.err(e, "TypeError", f"write an enum value as {ft.name}.{self.syms.enums[ft.name].values[0]}")
+                return ANY, False
+            if ft.what == "code":
+                if len(e.args) != 1 or e.kwargs:
+                    self.err(e, "TypeError", f'{ft.name}(...) takes the code as Text, e.g. {ft.name}("...")')
+                    return CodeT(ft.name), False
+                at, taint = self.expr(e.args[0])
+                if not isinstance(at, (TextT, AnyT)):
+                    self.err(e.args[0], "TypeError", f"{ft.name}(...) needs Text, got {at}")
+                elif isinstance(e.args[0], A.Str):
+                    from . import codes
+                    why = codes.problem(ft.name, e.args[0].value.strip().upper() if ft.name == "ICD10"
+                                        else e.args[0].value.strip())
+                    if why:
+                        self.err(e.args[0], "CodeError", why)
+                return CodeT(ft.name), taint
             nt = self.syms.nominals[ft.name]
             if len(e.args) != 1 or e.kwargs:
                 self.err(e, "TypeError", f"{ft.name}(...) takes exactly one value")

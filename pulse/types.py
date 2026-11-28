@@ -127,3 +127,29 @@ class AnswerT(T):
 
     def __str__(self) -> str:
         return f"ModelAnswer<{self.inner}>"
+
+
+@dataclass(eq=False)
+class EnumT(T):
+    """enum Triage { emergency, priority, queue }"""
+    name: str
+    values: list = field(default_factory=list)
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class DateT(_Simple):
+    name = "Date"
+
+
+@dataclass(eq=False)
+class CodeT(T):
+    """A clinical code: ICD10, LOINC or SNOMED."""
+    system: str
+
+    def __str__(self) -> str:
+        return self.system
+
+
+DATE = DateT()

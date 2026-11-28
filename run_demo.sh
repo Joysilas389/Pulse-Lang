@@ -50,3 +50,8 @@ echo "\$ pulse call examples/api/fever_api.pulse fever_check '{...}'"
 PYTHONPATH=. python3 -m pulse call examples/api/fever_api.pulse fever_check '{"child": {"age": 4, "weight": 16, "temperature": 39.2}}' 2>&1
 echo "(exit code $?)"
 rm -f examples/api/fever_api.db
+echo "================================================================"
+echo "\$ pulse run examples/topics/triage_ward.pulse  &&  pulse test examples/topics/triage_ward.pulse"
+PYTHONPATH=. python3 -m pulse run examples/topics/triage_ward.pulse 2>&1
+PYTHONPATH=. python3 -m pulse test examples/topics/triage_ward.pulse 2>&1
+echo "(exit code $?)"

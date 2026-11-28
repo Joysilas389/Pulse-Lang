@@ -1,0 +1,80 @@
+// Constants, enums, switch, dates, clinical codes and tests (Pulse v1.3).
+//
+//   pulse run  examples/topics/triage_ward.pulse      the program
+//   pulse test examples/topics/triage_ward.pulse      its tests
+//
+// Teaching example only: not validated for clinical use.
+
+enum Triage { emergency, priority, queue }
+
+const MAX_DAILY = 60 mg/kg;          // paracetamol, children
+const int INFANT_MONTHS = 12;
+
+class Child {
+    confidential String name;
+    Date born;
+    kg weight limit 2 kg .. 80 kg;
+    Triage triage = Triage.queue;
+    ICD10 diagnosis = ICD10("R50.9");
+}
+
+// A switch over an enum must handle every value: Pulse refuses to compile one that forgets.
+function String nextStep(Triage t) {
+    switch (t) {
+        case emergency -> return "treat now, call the doctor";
+        case priority -> return "see within 15 minutes";
+        case queue -> return "routine queue";
+    }
+}
+
+function String ageText(Date born, Date on) {
+    int months = age_months(born, on: on);
+    return months < INFANT_MONTHS ? "{months} months" : "{age_years(born, on: on)} years";
+}
+
+function mg maxDaily(Child c) {
+    return c.weight * MAX_DAILY;
+}
+
+Date clinicDay = date("2026-11-28");
+List<Child> ward = [
+    new Child(name: "Ama Owusu", born: date("2022-03-14"), weight: 16 kg,
+              triage: Triage.priority, diagnosis: ICD10("B50.9")),
+    new Child(name: "Kojo Asare", born: date("2026-04-02"), weight: 7.5 kg,
+              triage: Triage.emergency, diagnosis: ICD10("J18.9")),
+    new Child(name: "Esi Boateng", born: date("2019-08-30"), weight: 21 kg),
+];
+
+foreach ($ward as $c) {
+    echo "{ageText(c.born, clinicDay)}, {c.triage}: {nextStep(c.triage)}";
+    echo "    {c.diagnosis} {c.diagnosis.display}; at most {maxDaily(c)} paracetamol a day";
+}
+
+Date followUp = clinicDay + 2 weeks;
+echo "Review clinic on {followUp} ({followUp - clinicDay} from today).";
+
+test "maximum daily dose is 60 mg/kg" {
+    var c = new Child(name: "Test", born: date("2020-01-01"), weight: 16 kg);
+    assert maxDaily(c) == 960 mg else "16 kg should allow 960 mg a day";
+}
+
+test "infants are described in months" {
+    assert ageText(date("2026-04-02"), date("2026-11-28")) == "7 months";
+    assert ageText(date("2019-08-30"), date("2026-11-28")) == "7 years";
+}
+
+test "every triage level has a next step" {
+    foreach ([Triage.emergency, Triage.priority, Triage.queue] as $t) {
+        assert !nextStep(t).isEmpty();
+    }
+}
+
+test "impossible weights are refused" {
+    var c = new Child(name: "Test", born: date("2020-01-01"), weight: 16 kg);
+    assert throws "PhysiologicalLimit" { c.weight = 160 kg; }
+}
+
+test "mistyped codes are refused" {
+    String typed = "8310-4";
+    assert throws "DataError" { var code = LOINC(typed); }
+}

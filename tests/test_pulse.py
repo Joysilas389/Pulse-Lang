@@ -1645,6 +1645,125 @@ echo p.status;
         self.assertIn("signed in as Records clerk", cm.exception.diag.message)
 
 
+TOPICS = r"""enum Triage { emergency, priority, queue }
+const MAX_DAILY = 60 mg/kg;
+const int ADULT_AGE = 18;
+
+class Child {
+    confidential String name;
+    Date born;
+    kg weight limit 2 kg .. 80 kg;
+    Triage triage = Triage.queue;
+    ICD10 diagnosis = ICD10("R50.9");
+}
+
+function String plan(Triage t) {
+    switch (t) {
+        case emergency -> { return "resuscitate now"; }
+        case priority -> return "see within 15 minutes";
+        case queue -> return "routine queue";
+    }
+}
+
+var c = new Child(name: "Ama", born: date("2022-03-14"), weight: 16 kg, triage: Triage.priority);
+echo plan(c.triage);
+echo c.triage == Triage.priority;
+echo age_years(c.born, on: date("2026-11-28"));
+echo age_months(c.born, on: date("2026-11-28"));
+echo age_days(date("2026-11-01"), on: date("2026-11-28"));
+echo date("2026-11-28") - date("2026-11-01");
+echo date("2026-11-28") + 2 weeks;
+echo date("2026-01-31") > date("2025-12-31");
+echo c.diagnosis.code + ": " + c.diagnosis.display;
+LOINC temp = LOINC("8310-5");
+echo temp.display;
+echo to_json(c.deidentify());
+var back = from_json('{"born": "2020-01-01", "weight": 20, "triage": "emergency", "diagnosis": "j18.9"}', as: Deidentified<Child>);
+echo back.triage; echo back.diagnosis;
+switch (c.diagnosis.code) {
+    case "R50.9":
+        echo "fever";
+        break;
+    default:
+        echo "other";
+}
+int n = 0;
+for (int i = 0; i < 3; i++) { switch (i) { case 1 -> continue; default -> n++; } }
+echo n;
+String typed = "JJ8"; try { var bad = ICD10(typed); } catch (e) { echo e; }
+
+"""
+TOPICS_OUT = ['see within 15 minutes', 'true', '4', '56', '27', '27 days', '2026-12-12', 'true', 'R50.9: Fever, unspecified', 'Body temperature', '{"born": "2022-03-14", "weight": {"value": 16, "unit": "kg"}, "triage": "priority", "diagnosis": "R50.9"}', 'emergency', 'J18.9', 'fever', '2', "'JJ8' is not an ICD-10 code (a letter, two characters, then an optional '.' part, e.g. J18.9)"]
+TOPICS_BAD = r"""enum Triage { emergency, priority, queue }
+const MAX = 4 g;
+MAX = 5 g;
+function f(Triage t): Text {
+    switch (t) { case emergency -> return "a"; case priority -> return "b"; }
+}
+var d = date("2024-02-30");
+var x = LOINC("8310-4");
+echo Triage.urgent;
+echo date("2024-01-01") + 5 mg;
+echo Triage.queue < Triage.priority;
+"""
+
+
+class LanguageTopics(unittest.TestCase):
+    def test_sample(self):
+        self.assertEqual(run(TOPICS), TOPICS_OUT)
+
+    def test_errors(self):
+        kinds = [k for k, _ in errors(TOPICS_BAD)]
+        for k in ("ConstError", "MissingCase", "CodeError", "NameError"):
+            self.assertIn(k, kinds)
+        self.assertEqual(kinds.count("TypeError"), 4)
+
+    def test_example_and_its_tests(self):
+        from pulse import compile_source
+        from pulse.interpreter import Interpreter
+        src = read("topics", "triage_ward.pulse")
+        out = run(src)
+        self.assertEqual(out[-1], "Review clinic on 2026-12-12 (14 days from today).")
+        prog, syms, _ = compile_source(src)
+        results = Interpreter(syms, out=lambda s: None).run_tests(prog)
+        self.assertEqual([err for _, err in results], [None] * 5)
+
+    def test_failing_test_is_reported(self):
+        from pulse import compile_source
+        from pulse.interpreter import Interpreter
+        prog, syms, _ = compile_source('test "t" { assert 1 == 2 else "no"; }\nassert throws "KeyError" { echo 1; }\n'
+                                       .replace('assert throws "KeyError" { echo 1; }\n', ""))
+        (name, err), = Interpreter(syms, out=lambda s: None).run_tests(prog)
+        self.assertEqual((name, err.diag.kind, err.diag.message), ("t", "AssertionFailed", "no"))
+
+    def test_constants_visible_in_functions(self):
+        self.assertEqual(run("const LIMIT = 4 g;\nfunction f(): mg { return LIMIT; }\necho f();"), ["4000 mg"])
+
+    def test_reserved_word_message(self):
+        try:
+            compile_source("Date review = today();")
+        except CompileErrors as e:
+            self.assertIn("reserved word", e.diags[0].message)
+        else:
+            self.fail("no error")
+
+    def test_codes_check_digits(self):
+        from pulse import codes
+        for code in codes.LOINC_NAMES:
+            self.assertIsNone(codes.problem("LOINC", code))
+        for code in codes.SNOMED_NAMES:
+            self.assertIsNone(codes.problem("SNOMED", code))
+        self.assertIsNotNone(codes.problem("LOINC", "8310-4"))
+        self.assertIsNotNone(codes.problem("SNOMED", "38341004"))
+
+    def test_enum_and_date_from_csv_style_text(self):
+        from types import SimpleNamespace
+        from pulse.interpreter import parse_field_text
+        from pulse.types import EnumT, DATE
+        self.assertEqual(str(parse_field_text("Priority", SimpleNamespace(type=EnumT("T", ["priority"])))), "priority")
+        self.assertEqual(str(parse_field_text("2024-02-29", SimpleNamespace(type=DATE))), "2024-02-29")
+
+
 class Syntax(unittest.TestCase):
     def test_syntax_error_has_position(self):
         errs = errors("let x = (1 + \n")

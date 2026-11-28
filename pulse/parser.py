@@ -121,6 +121,27 @@ class Parser:
         t = self.tok
         if self.at_kw("function"):
             return self.function_decl()
+        if t.kind == "IDENT" and t.value == "enum" and self.peek().kind == "IDENT" and \
+                self.peek(2).kind == "SYMBOL" and self.peek(2).value == "{":
+            self.next()
+            name = self.ident("enum name").value
+            self.sym("{")
+            values = []
+            while not self.at_sym("}"):
+                v = self.ident("enum value")
+                if v.value in values:
+                    raise PulseError("SyntaxError", f"'{v.value}' appears twice in enum {name}", v.line, v.col)
+                values.append(v.value)
+                if not self.at_sym("}"):
+                    self.sym(",")
+            self.sym("}")
+            if not values:
+                raise PulseError("SyntaxError", f"enum {name} needs at least one value", t.line, t.col)
+            return A.EnumDecl(t.line, t.col, name, values)
+        if t.kind == "IDENT" and t.value == "test" and self.peek().kind == "STRING":
+            self.next()
+            name = self.next().value
+            return A.TestDecl(t.line, t.col, name, self.block())
         if t.kind == "IDENT" and t.value == "api" and self.peek().kind == "KEYWORD" and self.peek().value == "function":
             self.next()
             return self.function_decl(api=True)
@@ -248,6 +269,10 @@ class Parser:
             got = self.typed_name()
             if got is None:
                 b = self.tok
+                if self.peek().kind == "KEYWORD":
+                    k = self.peek()
+                    raise PulseError("SyntaxError", f"'{k.value}' is a reserved word in Pulse; choose another name",
+                                     k.line, k.col)
                 raise PulseError("SyntaxError", f"expected a function name, found {b.value!r}", b.line, b.col)
             ty, name_tok = got
             return self.method_rest(t, name_tok.value, ty, api)
@@ -406,6 +431,37 @@ class Parser:
             return A.Throw(t.line, t.col, self.expression())
         if self.at_kw("function"):
             return self.function_decl()
+        if t.kind == "IDENT" and t.value == "const" and self.peek().kind == "IDENT":
+            self.next()
+            if self.peek().kind == "SYMBOL" and self.peek().value in ("=", ":"):
+                st = self.let_stmt_named(t)
+            else:
+                got = self.typed_name()
+                if got is None:
+                    b = self.tok
+                    raise PulseError("SyntaxError", "write: const NAME = value;", b.line, b.col)
+                self.sym("=")
+                st = A.Let(t.line, t.col, got[1].value, got[0], self.expression())
+            st.const = True
+            return st
+        if t.kind == "IDENT" and t.value == "switch" and self.peek().kind == "SYMBOL" and self.peek().value == "(":
+            return self.switch_stmt()
+        if t.kind == "IDENT" and t.value == "assert" and self.peek().line == t.line and \
+                not (self.peek().kind == "SYMBOL" and self.peek().value in ("=", ".", "[")):
+            self.next()
+            if self.tok.kind == "IDENT" and self.tok.value == "throws":
+                self.next()
+                k = self.tok
+                if k.kind != "STRING":
+                    raise PulseError("SyntaxError", 'write: assert throws "PhysiologicalLimit" { ... }', k.line, k.col)
+                self.next()
+                return A.AssertThrows(t.line, t.col, k.value, self.block())
+            cond = self.expression()
+            msg = None
+            if self.at_kw("else"):
+                self.next()
+                msg = self.expression()
+            return A.Assert(t.line, t.col, cond, msg)
         if (t.kind == "IDENT" and t.value == "echo" and self.peek().line == t.line
                 and not (self.peek().kind == "SYMBOL" and self.peek().value in ("=", ".", "[", ";"))):
             self.next()
@@ -441,7 +497,9 @@ class Parser:
         return self.simple_statement()
 
     def let_stmt(self) -> A.Let:
-        t = self.next()                          # let / var
+        return self.let_stmt_named(self.next())  # let / var
+
+    def let_stmt_named(self, t) -> A.Let:
         name = self.ident("variable name").value
         ty = None
         if self.at_sym(":"):
@@ -458,6 +516,10 @@ class Parser:
             target = self.postfix()
             return self.step(t, target, op)
         got = self.typed_name()
+        if got is None and t.kind == "IDENT" and self.peek().kind == "KEYWORD" and self.peek().line == t.line \
+                and self.peek(2).kind == "SYMBOL" and self.peek(2).value in ("=", ";"):
+            k = self.peek()
+            raise PulseError("SyntaxError", f"'{k.value}' is a reserved word in Pulse; choose another name", k.line, k.col)
         if got is not None:
             ty, name_tok = got
             if self.at_sym("("):                 # Java style function: Type name(params) { ... }
@@ -523,6 +585,58 @@ class Parser:
         update = None if self.at_sym(")") else self.simple_statement()
         self.sym(")")
         return A.ForC(t.line, t.col, init, cond, update, self.block())
+
+    def at_case(self) -> bool:
+        t, n = self.tok, self.peek()
+        if t.kind != "IDENT":
+            return False
+        if t.value == "case":
+            return not (n.kind == "SYMBOL" and n.value in ("=", ".", "(", "["))
+        return t.value == "default" and n.kind == "SYMBOL" and n.value in (":", "->")
+
+    def switch_stmt(self) -> A.Switch:
+        """switch (x) { case a, b -> stmt_or_block  case c: stmts...  default -> ... }  (no fall-through)"""
+        t = self.next()
+        self.sym("(")
+        subject = self.expression()
+        self.sym(")")
+        self.sym("{")
+        cases, default = [], None
+        while not self.at_sym("}"):
+            c = self.tok
+            if not self.at_case():
+                raise PulseError("SyntaxError", f"expected 'case' or 'default' in switch, found {c.value!r}", c.line, c.col)
+            is_default = c.value == "default"
+            if False:
+                raise PulseError("SyntaxError", f"expected 'case' or 'default' in switch, found {c.value!r}", c.line, c.col)
+            self.next()
+            labels = []
+            if not is_default:
+                labels.append(self.or_expr())
+                while self.at_sym(","):
+                    self.next()
+                    labels.append(self.or_expr())
+            if self.at_sym("->"):
+                self.next()
+                body = self.block() if self.at_sym("{") else [self.statement()]
+                self.skip_semis()
+            else:
+                self.sym(":")
+                body = []
+                self.skip_semis()
+                while not self.at_sym("}") and not self.at_case():
+                    body.append(self.statement())
+                    self.skip_semis()
+                if body and isinstance(body[-1], A.Break):     # Java habit: 'break;' ends a case
+                    body.pop()
+            if is_default:
+                if default is not None:
+                    raise PulseError("SyntaxError", "switch has two 'default' cases", c.line, c.col)
+                default = body
+            else:
+                cases.append((labels, body))
+        self.sym("}")
+        return A.Switch(t.line, t.col, subject, cases, default)
 
     def foreach_stmt(self) -> A.For:
         """PHP style: foreach (list as x) { }  or  foreach (map as key => value) { }"""
