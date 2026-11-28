@@ -1,0 +1,212 @@
+/// Epidemiology: 2x2 tables (risk ratio, odds ratio, risk difference, number needed to treat),
+/// diagnostic accuracy (sensitivity, specificity, predictive values, likelihood ratios), rates
+/// with exact intervals (incidence rate, proportions such as prevalence or case fatality, SMR),
+/// vaccine effectiveness, direct standardisation, and calendar weeks: ISO 8601 weeks and
+/// CDC/MMWR epidemiological weeks.
+///
+/// Zero cells: a ratio with a zero cell is undefined. Functions with a `correction` flag add 0.5
+/// to every cell (Haldane-Anscombe) when one is zero; without it they throw instead of returning
+/// infinity. Statistics come from the stats library, which this library imports.
+
+import stats;
+
+/// A 2x2 table: a = exposed with the outcome, b = exposed without, c = unexposed with,
+/// d = unexposed without.
+class Table2x2 {
+    a: int;
+    b: int;
+    c: int;
+    d: int;
+
+    action total() -> int { return self.a + self.b + self.c + self.d; }
+    action has_zero() -> bool { return self.a == 0 || self.b == 0 || self.c == 0 || self.d == 0; }
+}
+
+/// A diagnostic test against a reference standard: true and false positives and negatives.
+class Diagnostic {
+    tp: int;
+    fp: int;
+    fn_: int;
+    tn: int;
+}
+
+function Table2x2 table(int a, int b, int c, int d) {
+    if (a < 0 || b < 0 || c < 0 || d < 0) { throw "counts can't be negative"; }
+    return Table2x2(a: a, b: b, c: c, d: d);
+}
+
+/// The four cells as decimals, with 0.5 added to each when correction is on and a cell is 0.
+function List<Number> cells(Table2x2 t, bool correction) {
+    if (t.has_zero()) {
+        if (!correction) { throw "a cell is 0: the ratio is undefined; use correction (Haldane-Anscombe) or an exact method"; }
+        return [t.a + 0.5, t.b + 0.5, t.c + 0.5, t.d + 0.5];
+    }
+    return [t.a, t.b, t.c, t.d];
+}
+
+// ---- measures of association ------------------------------------------------------------------
+
+/// Risk ratio with a log (Katz) confidence interval.
+function Interval risk_ratio(Table2x2 t, bool correction, Number level) {
+    List<Number> x = cells(t, correction);
+    Number rr = (x[0] / (x[0] + x[1])) / (x[2] / (x[2] + x[3]));
+    Number se = sqrt(1 / x[0] - 1 / (x[0] + x[1]) + 1 / x[2] - 1 / (x[2] + x[3]));
+    Number z = normal_quantile(1 - (1 - level) / 2);
+    return Interval(estimate: rr, lower: exp(ln(rr) - z * se), upper: exp(ln(rr) + z * se),
+                    method: t.has_zero() ? "Katz log, Haldane-Anscombe corrected" : "Katz log");
+}
+
+/// Odds ratio with a Woolf (log) confidence interval.
+function Interval odds_ratio(Table2x2 t, bool correction, Number level) {
+    List<Number> x = cells(t, correction);
+    Number odds = (x[0] * x[3]) / (x[1] * x[2]);
+    Number se = sqrt(1 / x[0] + 1 / x[1] + 1 / x[2] + 1 / x[3]);
+    Number z = normal_quantile(1 - (1 - level) / 2);
+    return Interval(estimate: odds, lower: exp(ln(odds) - z * se), upper: exp(ln(odds) + z * se),
+                    method: t.has_zero() ? "Woolf, Haldane-Anscombe corrected" : "Woolf");
+}
+
+/// Risk difference (exposed minus unexposed) with a Wald interval.
+function Interval risk_difference(Table2x2 t, Number level) {
+    if (t.a + t.b == 0 || t.c + t.d == 0) { throw "a group is empty"; }
+    Number p1 = t.a / (t.a + t.b);
+    Number p0 = t.c / (t.c + t.d);
+    Number se = sqrt(p1 * (1 - p1) / (t.a + t.b) + p0 * (1 - p0) / (t.c + t.d));
+    Number z = normal_quantile(1 - (1 - level) / 2);
+    return Interval(estimate: p1 - p0, lower: p1 - p0 - z * se, upper: p1 - p0 + z * se, method: "Wald");
+}
+
+/// Number needed to treat (or harm) from a risk difference, rounded up. Throws when the
+/// difference is 0.
+function int nnt(Number risk_difference) {
+    if (risk_difference == 0) { throw "no difference in risk: NNT is infinite"; }
+    return ceil(1 / abs(risk_difference));
+}
+
+/// The p-value for a 2x2 table: Fisher's exact test when any expected count is below 5,
+/// otherwise the chi-square test.
+function Number association_p(Table2x2 t) {
+    if (min_expected_2x2(t.a, t.b, t.c, t.d) < 5) { return fisher_exact(t.a, t.b, t.c, t.d); }
+    return chi_square_2x2(t.a, t.b, t.c, t.d);
+}
+
+// ---- diagnostic accuracy -----------------------------------------------------------------------
+
+function Diagnostic diagnostic(int tp, int fp, int fn_, int tn) {
+    if (tp < 0 || fp < 0 || fn_ < 0 || tn < 0) { throw "counts can't be negative"; }
+    return Diagnostic(tp: tp, fp: fp, fn_: fn_, tn: tn);
+}
+
+/// Sensitivity with a Wilson interval.
+function Interval sensitivity(Diagnostic d, Number level) { return wilson_ci(d.tp, d.tp + d.fn_, level); }
+
+/// Specificity with a Wilson interval.
+function Interval specificity(Diagnostic d, Number level) { return wilson_ci(d.tn, d.tn + d.fp, level); }
+
+/// Positive predictive value in the study sample.
+function Number ppv(Diagnostic d) {
+    if (d.tp + d.fp == 0) { throw "no positive results"; }
+    return d.tp / (d.tp + d.fp);
+}
+
+/// Negative predictive value in the study sample.
+function Number npv(Diagnostic d) {
+    if (d.tn + d.fn_ == 0) { throw "no negative results"; }
+    return d.tn / (d.tn + d.fn_);
+}
+
+/// Positive likelihood ratio: sensitivity / (1 - specificity).
+function Number lr_positive(Diagnostic d) {
+    Number spec = d.tn / (d.tn + d.fp);
+    if (spec == 1) { throw "specificity is 100 percent: LR+ is infinite"; }
+    return (d.tp / (d.tp + d.fn_)) / (1 - spec);
+}
+
+/// Negative likelihood ratio: (1 - sensitivity) / specificity.
+function Number lr_negative(Diagnostic d) {
+    return (1 - d.tp / (d.tp + d.fn_)) / (d.tn / (d.tn + d.fp));
+}
+
+/// The PPV in a population with a different prevalence (Bayes): the study sample's PPV only
+/// holds at the study's prevalence.
+function Number ppv_at_prevalence(Number sens, Number spec, Number prevalence) {
+    if (prevalence < 0 || prevalence > 1) { throw "prevalence is a proportion from 0 to 1"; }
+    return sens * prevalence / (sens * prevalence + (1 - spec) * (1 - prevalence));
+}
+
+// ---- rates ---------------------------------------------------------------------------------------
+
+/// Incidence rate per `per` person-time units (for example per 1000 person-years), with an
+/// exact Poisson interval.
+function Interval incidence_rate(int events, Number person_time, Number per, Number level) {
+    if (person_time <= 0) { throw "person-time must be above 0"; }
+    Interval c = exact_poisson_ci(events, level);
+    return Interval(estimate: events / person_time * per, lower: c.lower / person_time * per,
+                    upper: c.upper / person_time * per, method: "exact Poisson");
+}
+
+/// A proportion of a population (cumulative incidence, attack rate, prevalence, case fatality)
+/// with an exact interval. Name what it measures where you show it.
+function Interval proportion(int cases, int population, Number level) {
+    return exact_binomial_ci(cases, population, level);
+}
+
+/// Standardised mortality (or morbidity) ratio, observed / expected, with an exact interval.
+function Interval smr(int observed, Number expected, Number level) {
+    if (expected <= 0) { throw "expected count must be above 0"; }
+    Interval c = exact_poisson_ci(observed, level);
+    return Interval(estimate: observed / expected, lower: c.lower / expected, upper: c.upper / expected, method: "exact Poisson");
+}
+
+/// Vaccine effectiveness from attack rates in the unvaccinated and vaccinated: 1 - RR.
+function Number vaccine_effectiveness(Number attack_unvaccinated, Number attack_vaccinated) {
+    if (attack_unvaccinated <= 0) { throw "attack rate in the unvaccinated must be above 0"; }
+    return 1 - attack_vaccinated / attack_unvaccinated;
+}
+
+/// Directly standardised rate: group-specific rates weighted by a standard population.
+function Number direct_standardized_rate(List<Number> rates, List<Number> standard_population) {
+    if (rates.length != standard_population.length || rates.is_empty()) { throw "one rate per standard population group"; }
+    Number total = 0;
+    Number weighted = 0;
+    for (int i = 0; i < rates.length; i++) {
+        weighted = weighted + rates[i] * standard_population[i];
+        total = total + standard_population[i];
+    }
+    return weighted / total;
+}
+
+// ---- weeks ---------------------------------------------------------------------------------------
+
+/// Day of the week, ISO numbering: 1 Monday ... 7 Sunday.
+function int iso_weekday(Date d) {
+    int days = (d - date("1970-01-01")) / 1 days;
+    return ((days % 7) + 7 + 3) % 7 + 1;
+}
+
+/// ISO 8601 week: weeks start on Monday, and week 1 holds the year's first Thursday.
+/// Returns [year, week]: 2027-01-01 is [2026, 53].
+function List<int> iso_week(Date d) {
+    Date thursday = d + (4 - iso_weekday(d)) * 1 days;
+    int y = thursday.year;
+    int week = floor(((thursday - date("{y}-01-01")) / 1 days) / 7) + 1;
+    return [y, week];
+}
+
+/// CDC/MMWR epidemiological week: weeks start on Sunday, and week 1 is the first week with at
+/// least four days in the year. Returns [year, week].
+function List<int> epi_week(Date d) {
+    int from_sunday = iso_weekday(d) % 7;
+    Date wednesday = d + (3 - from_sunday) * 1 days;
+    int y = wednesday.year;
+    int week = floor(((wednesday - date("{y}-01-01")) / 1 days) / 7) + 1;
+    return [y, week];
+}
+
+/// The first day (a Sunday) of an MMWR epidemiological week.
+function Date epi_week_start(int year, int week) {
+    if (week < 1 || week > 53) { throw "epi weeks are 1 to 53"; }
+    Date jan4 = date("{year}-01-04");
+    Date first_sunday = jan4 - (iso_weekday(jan4) % 7) * 1 days;
+    return first_sunday + (week - 1) * 7 * 1 days;
+}

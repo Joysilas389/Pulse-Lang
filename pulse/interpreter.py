@@ -1406,6 +1406,12 @@ class Interpreter:
             if q.value < 0:
                 self.fail(e, "ArithmeticError", "square root of a negative number")
             return Quantity(math.sqrt(q.value), {u: x // 2 for u, x in q.units.items()})
+        if n in ("erf", "lgamma"):
+            import math
+            x = float(args[0].value)
+            if n == "lgamma" and x <= 0 and x == int(x):
+                self.fail(e, "ArithmeticError", "lgamma() is undefined at 0 and negative whole numbers")
+            return Quantity(math.erf(x) if n == "erf" else math.lgamma(x))
         if n in ("ln", "exp", "log10"):
             import math
             x = float(args[0].value)

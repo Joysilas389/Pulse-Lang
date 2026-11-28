@@ -35,7 +35,7 @@
         },
         "1.1.0": {
           "dependencies": {
-            "safety": "1.0.0",
+            "safety": "1.1.0",
             "terminology": "1.0.0",
             "trials": "1.0.0"
           },
@@ -45,6 +45,38 @@
             "cdisc_test.pulse": "9f9c0db8920a564a743ca7dee320025de97656ad8118cc6dff03dc6230821d20"
           },
           "main": "cdisc.pulse"
+        }
+      }
+    },
+    "dhis2": {
+      "description": "DHIS2: UID checks and generation, period codes for every period type (ISO Weekly vs Sunday/epi weeks kept apart), value-type checks, aggregate data value sets with duplicate merging, stable ordering and sync IDs for offline clinics (uses epi)",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {
+            "epi": "1.0.0"
+          },
+          "files": {
+            "README.md": "56063c4923c3961405593d4e776c1f781293850f213a23461256034399fd653c",
+            "dhis2.pulse": "529b8cb136c1abbc1e6513be85de0d88c5e444502909f986f1ed484b618bb5f4",
+            "dhis2_test.pulse": "464b1f8427408574f6cb89491d01fe8e84e269900632ab2b87bf346b1b21f0e1"
+          },
+          "main": "dhis2.pulse"
+        }
+      }
+    },
+    "dicom": {
+      "description": "DICOM metadata: tags, private groups, UID checks, reading dcmdump-style header dumps without loading pixel data, and PS3.15 Basic Profile de-identification with private-tag stripping and burned-in annotation warnings",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "bc2b6e18846d65e1689a746e0b783d4955c99f3907a7ed3968efe3e8558fc345",
+            "dicom.pulse": "c5a64baf7463adb3b7966345853da725ae93e2fb01c1fdd95168b6bb227f00fe",
+            "dicom_test.pulse": "655a84fc123f6f51b778b090bb69435c221fa2a28288f06b3863c88345e2413d"
+          },
+          "main": "dicom.pulse"
         }
       }
     },
@@ -93,6 +125,40 @@
             "ecrf_test.pulse": "4a12891e94946ce3ba350585cae06aa643eff96bc6f6743f3b2224b9c02cbea0"
           },
           "main": "ecrf.pulse"
+        }
+      }
+    },
+    "epi": {
+      "description": "Epidemiology: 2x2 tables (risk ratio, odds ratio with Haldane-Anscombe correction, risk difference, NNT), diagnostic accuracy, incidence rates, proportions and SMR with exact intervals, vaccine effectiveness, direct standardisation, ISO and MMWR epidemiological weeks (uses stats)",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {
+            "stats": "1.0.0"
+          },
+          "files": {
+            "README.md": "98ce4666c70b72fcbb99cc06b73f6cf3fc0f1672383bd68c02bb971db7b1437a",
+            "epi.pulse": "3232ef43a1335cb42a486a262c206bfc26829e94e3712fb48709e747c1862f29",
+            "epi_test.pulse": "3d29fb07fc2042299e0479ae7d54e6b7ec8f15bebc98fef45808d6bc04997bac"
+          },
+          "main": "epi.pulse"
+        }
+      }
+    },
+    "fhir": {
+      "description": "FHIR R4 (4.0.1): primitive type checks (id, code, date, dateTime, instant), Patient, Observation and Condition builders, Bundles with fullUrl and reference-integrity checks, version pinned in every Bundle (uses terminology)",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {
+            "terminology": "1.0.0"
+          },
+          "files": {
+            "README.md": "7bf214c95ad0bfceec4ed82885929b848b0d6de8d70a02e5dbcc5841e39cd186",
+            "fhir.pulse": "4e41d09a817ab40d21a6a404cf432449bedf536f9021ef5b6f9422be7d6a192d",
+            "fhir_test.pulse": "88c4df4a3b0a0464fe23dbe1e71def21eeca6af52745fb6e87d9cb5c9f224e1e"
+          },
+          "main": "fhir.pulse"
         }
       }
     },
@@ -152,11 +218,12 @@
         },
         "1.1.0": {
           "dependencies": {
-            "sequence": "1.1.0"
+            "sequence": "1.1.0",
+            "stats": "1.0.0"
           },
           "files": {
             "README.md": "e298b64bfecfa74c1f4e257526420132bd72768e6f3f206a6d12791c1fbf8c65",
-            "genomics.pulse": "2fc0fd7e70ae6bc2ac6d230f09663b851e7f342aece8aa54d5c63931c9489952",
+            "genomics.pulse": "8922e61e0d1d9843af67b3d8cd4fdf0093fd2acd3773949d5b0b29009c8604c7",
             "genomics_test.pulse": "bf66e82cbe3e29a05f4dc9f7526b53cb94c88b52f2a499e004f797b7bd8a28fe"
           },
           "main": "genomics.pulse"
@@ -177,13 +244,30 @@
           "main": "growth.pulse"
         },
         "1.1.0": {
-          "dependencies": {},
+          "dependencies": {
+            "stats": "1.0.0"
+          },
           "files": {
             "README.md": "05fc2d44f39a4bde6011d572988c77e2cf2dbb92d56f08ea2b304a77aec30bb6",
-            "growth.pulse": "f7514043d2f933159839e059fa1649d84e9a417c1d8589c8a557adcf0aa9aa34",
+            "growth.pulse": "fb29a88b96877dd797d7a5471a0e743d57d35aef5453335a4800c6f412ba0c17",
             "growth_test.pulse": "d7280a5986f60f29e90762efb4ccf5a76fd1fd0657f7201dff7fdef7e4bc7c5d"
           },
           "main": "growth.pulse"
+        }
+      }
+    },
+    "hl7": {
+      "description": "HL7 v2: separators read from MSH, every segment and repetition, OBX observations, message checks, escaping, OBX building and ACK replies (built on the built-in hl7_field/hl7_segments, so identifying segments stay confidential)",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "d49ef2b0390b0ee7636173f6c6f55e5c2da45cecf5c7c711b1f3c44ba9a96e2a",
+            "hl7.pulse": "8131882032292be34577593168051e1ec05aae077a1050c74b425ea7b26a87b0",
+            "hl7_test.pulse": "5977b428d19cb785f94d9ad1e7518a693cd55cd6ccae13df5f27e5d98d5169f8"
+          },
+          "main": "hl7.pulse"
         }
       }
     },
@@ -263,6 +347,23 @@
         }
       }
     },
+    "omop": {
+      "description": "OMOP CDM 5.4: PERSON, VISIT_OCCURRENCE, CONDITION_OCCURRENCE and MEASUREMENT rows, standard concepts for sex, visits, common LOINC measurements and UCUM units, CDISC DM to PERSON, unmapped-concept report, CSV with CDM column names (uses terminology)",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {
+            "terminology": "1.0.0"
+          },
+          "files": {
+            "README.md": "8dc500e97c1fe7ad10c08abd18c9f6f28e046dd13a39911a869ea79c8e72d763",
+            "omop.pulse": "c960d75dc2631099324873d834d055727e1f6dfe54a47cbc11419182f46a4e1d",
+            "omop_test.pulse": "8e8c8703614fa5ace31cf1ff2424ef90515a4d46c2ddc3a36071ca5a8b31f48d"
+          },
+          "main": "omop.pulse"
+        }
+      }
+    },
     "oncology": {
       "description": "Oncology: ECOG and Karnofsky, TNM parsing, carboplatin (Calvert), capped BSA, dose reduction and banding, anthracycline limits, cycle dates, RECIST 1.1, febrile neutropenia (builds on renal, dosing and labs)",
       "latest": "1.1.0",
@@ -292,6 +393,21 @@
             "oncology_test.pulse": "a3d7871846bc41ce3be75c87fdcb00fd7b7e755a17a1c6a48bf9ce77edd6247b"
           },
           "main": "oncology.pulse"
+        }
+      }
+    },
+    "openehr": {
+      "description": "openEHR: archetype ID checks and parsing, FLAT-format compositions (EHRbase) with DV_TEXT, DV_QUANTITY (allowed units), DV_CODED_TEXT and DV_DATE_TIME, and vital-sign helpers for the blood pressure, pulse and body temperature archetypes",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "d8af339c984bd07ee6ea76ca5516d0f4000f70f694a708c9ae53dc94e1a60a42",
+            "openehr.pulse": "340f8ef0ff92eaf825645c53e6f53398c4fa94e0801b593798c3cd85ad7c3d6c",
+            "openehr_test.pulse": "5fa3157815f994571ca7b73d50472b24581bb7d3bc1de5191118c82d7e71495c"
+          },
+          "main": "openehr.pulse"
         }
       }
     },
@@ -336,13 +452,24 @@
     },
     "safety": {
       "description": "Trial safety: adverse events, CTCAE v5.0 grades (neutrophils, platelets, anaemia, fever, ALT/AST, creatinine, diarrhoea), ICH E2A seriousness, WHO-UMC causality, SUSARs and reporting deadlines, MedDRA code checks (no licensed terms), incidence rates",
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": {
         "1.0.0": {
           "dependencies": {},
           "files": {
             "README.md": "bfb873dba172652c59e7fa30460efea8c0c6339e31778e4d3445b15520298213",
             "safety.pulse": "5d53894c75764ed462563a3b2579a472dd8a2f6eabb2cb1945b126a31b8c310c",
+            "safety_test.pulse": "8ea041904ed1a2ea12ceaa9369a04d5c3fd1f6506303f1f2a4c36f65a9b1d819"
+          },
+          "main": "safety.pulse"
+        },
+        "1.1.0": {
+          "dependencies": {
+            "epi": "1.0.0"
+          },
+          "files": {
+            "README.md": "9ba1ef893ce1720ba5b93782fde3b8ae282c2b877f67d9569d8e5303eb2bd6a0",
+            "safety.pulse": "bd63652977fcf235fe0a3f7ffef2731a2b8ae4fcfc5ed1e2e67826ed37bac70f",
             "safety_test.pulse": "8ea041904ed1a2ea12ceaa9369a04d5c3fd1f6506303f1f2a4c36f65a9b1d819"
           },
           "main": "safety.pulse"
@@ -424,6 +551,21 @@
             "standardize_test.pulse": "a2a1925083e2482629276498d5ab04e9e74de5c79bbfb878bb50d7b9b9232677"
           },
           "main": "standardize.pulse"
+        }
+      }
+    },
+    "stats": {
+      "description": "Statistics: mean, median, R-type quantiles, SD; normal, t, chi-square and binomial distributions; Wilson, exact Clopper-Pearson and exact Poisson intervals; Welch t-test, chi-square and Fisher exact tests; correlation, linear fit, Kaplan-Meier",
+      "latest": "1.0.0",
+      "versions": {
+        "1.0.0": {
+          "dependencies": {},
+          "files": {
+            "README.md": "884d55d9700010e2ccb44918878a8b38c304857a0fba6bc3ecabc27a8a73a8eb",
+            "stats.pulse": "cbd72e2d80a32cb4cd379097bbfaa9073cb931671894d1fa64e123d006e8fd9f",
+            "stats_test.pulse": "b16c587d480eea481b93b90493e68a1a148ea9977f750e7fcbea14d48e6d4bd1"
+          },
+          "main": "stats.pulse"
         }
       }
     },

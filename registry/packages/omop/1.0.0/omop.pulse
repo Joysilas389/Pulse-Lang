@@ -1,0 +1,181 @@
+/// OMOP Common Data Model 5.4 (OHDSI): PERSON, VISIT_OCCURRENCE, CONDITION_OCCURRENCE and
+/// MEASUREMENT rows, standard concept IDs for sex, visit types, common LOINC measurements and
+/// UCUM units, and CSV files with the CDM column names, ready to load.
+///
+/// Concept IDs are the commonly used standard concepts; check them against your Athena
+/// vocabulary release (VOCAB_NOTE) before loading. An unmapped value gets concept 0 ("No matching
+/// concept"), as the CDM requires, and keeps its source value. Source values that identify a
+/// person (a record number) must be pseudonymized first: a row built from confidential data is
+/// confidential and can't be written to a file. LOINC codes are checked with the terminology
+/// library (imported).
+
+import terminology;
+
+const VOCAB_NOTE = "standard concepts as published in OHDSI Athena; verify against your vocabulary release";
+
+/// Type concept for data from an EHR.
+const TYPE_EHR = 32817;
+
+class OmopPerson {
+    person_id: int;
+    gender_concept_id: int;
+    year_of_birth: int;
+    month_of_birth: int = 0;
+    day_of_birth: int = 0;
+    person_source_value: Text = "";
+    gender_source_value: Text = "";
+}
+
+class OmopVisit {
+    visit_occurrence_id: int;
+    person_id: int;
+    visit_concept_id: int;
+    visit_start_date: Date;
+    visit_end_date: Date;
+    visit_source_value: Text = "";
+}
+
+class OmopCondition {
+    condition_occurrence_id: int;
+    person_id: int;
+    condition_concept_id: int;
+    condition_start_date: Date;
+    condition_source_value: Text;
+    visit_occurrence_id: int = 0;
+}
+
+class OmopMeasurement {
+    measurement_id: int;
+    person_id: int;
+    measurement_concept_id: int;
+    measurement_date: Date;
+    value_as_number: Number;
+    unit_concept_id: int;
+    measurement_source_value: Text;
+    unit_source_value: Text;
+    visit_occurrence_id: int = 0;
+}
+
+// ---- concepts ------------------------------------------------------------------------------------
+
+/// Gender concept from a sex code: M or male 8507, F or female 8532, anything else 0.
+function int gender_concept(Text sex) {
+    Text s = sex.trim().upper();
+    if (s == "M" || s == "MALE") { return 8507; }
+    if (s == "F" || s == "FEMALE") { return 8532; }
+    return 0;
+}
+
+/// Visit concept: inpatient 9201, outpatient 9202, emergency 9203, otherwise 0.
+function int visit_concept(Text kind) {
+    Text k = kind.trim().lower();
+    if (k == "inpatient" || k == "ip") { return 9201; }
+    if (k == "outpatient" || k == "op") { return 9202; }
+    if (k == "emergency" || k == "er") { return 9203; }
+    return 0;
+}
+
+/// Standard measurement concept for a LOINC code (common vital signs and labs), or 0. The LOINC
+/// check digit is verified first.
+function int measurement_concept(Text loinc) {
+    if (!loinc_valid(loinc)) { throw "'" + loinc + "' is not a valid LOINC code"; }
+    Map<Text, int> m = {"29463-7": 3025315, "8302-2": 3036277, "8310-5": 3020891, "8867-4": 3027018,
+        "8480-6": 3004249, "8462-4": 3012888, "9279-1": 3024171, "59408-5": 40762499, "39156-5": 3038553,
+        "718-7": 3000963, "2345-7": 3004501, "2160-0": 3016723, "2951-2": 3019550, "2823-3": 3023103};
+    return m.get(loinc, 0);
+}
+
+/// Unit concept for a UCUM code, or 0.
+function int unit_concept(Text ucum) {
+    Map<Text, int> m = {"kg": 9529, "cm": 8582, "Cel": 586323, "/min": 8541, "mm[Hg]": 8876, "g/dL": 8713,
+        "mg/dL": 8840, "mmol/L": 8753, "%": 8554, "kg/m2": 9531};
+    return m.get(ucum, 0);
+}
+
+// ---- rows ----------------------------------------------------------------------------------------
+
+/// A PERSON row from a sex code, a birth date and a (pseudonymized) source value.
+function OmopPerson person(int person_id, Text sex, Date born, Text source_value) {
+    if (person_id <= 0) { throw "person_id must be a positive whole number"; }
+    return OmopPerson(person_id: person_id, gender_concept_id: gender_concept(sex), year_of_birth: born.year,
+                      month_of_birth: born.month, day_of_birth: born.day, person_source_value: source_value,
+                      gender_source_value: sex);
+}
+
+/// A PERSON row from a CDISC SDTM DM record (cdisc's dm_row): SEX, and BRTHDTC when it is
+/// there (a partial date gives only the year or month). USUBJID becomes the source value.
+function OmopPerson person_from_dm(int person_id, Map<Text, Text> dm) {
+    Text born = dm.get("BRTHDTC", "");
+    int y = born.length >= 4 ? number(born.substring(0, 4)) : 0;
+    int mo = born.length >= 7 ? number(born.substring(5, 7)) : 0;
+    int d = born.length >= 10 ? number(born.substring(8, 10)) : 0;
+    if (y == 0) { throw "OMOP needs year_of_birth: the DM record has no BRTHDTC"; }
+    Text sex = dm.get("SEX", "");
+    return OmopPerson(person_id: person_id, gender_concept_id: gender_concept(sex), year_of_birth: y,
+                      month_of_birth: mo, day_of_birth: d, person_source_value: dm.get("USUBJID", ""), gender_source_value: sex);
+}
+
+/// A MEASUREMENT row from a LOINC code, value and UCUM unit. Unknown codes and units get concept 0
+/// and keep their source values.
+function OmopMeasurement measurement(int id, int person_id, Text loinc, Number value, Text ucum, Date on) {
+    return OmopMeasurement(measurement_id: id, person_id: person_id, measurement_concept_id: measurement_concept(loinc),
+                           measurement_date: on, value_as_number: value, unit_concept_id: unit_concept(ucum),
+                           measurement_source_value: loinc, unit_source_value: ucum);
+}
+
+/// Rows that will load but lose meaning: concept 0 (unmapped). Each line names the row.
+function List<Text> unmapped_measurements(List<OmopMeasurement> rows) {
+    List<Text> out = [];
+    for (OmopMeasurement m : rows) {
+        if (m.measurement_concept_id == 0) { out.append("measurement {m.measurement_id}: no standard concept for " + m.measurement_source_value); }
+        if (m.unit_concept_id == 0) { out.append("measurement {m.measurement_id}: no unit concept for " + m.unit_source_value); }
+    }
+    return out;
+}
+
+// ---- CSV files with CDM 5.4 columns ----------------------------------------------------------------
+
+function Text csv_cell(Text v) {
+    if (v.contains(",") || v.contains("\"") || v.contains("\n")) { return "\"" + v.replace("\"", "\"\"") + "\""; }
+    return v;
+}
+
+function Text opt(int v) { return v == 0 ? "" : "{v}"; }
+
+/// The PERSON table as CSV (required CDM 5.4 columns and source values).
+function Text person_csv(List<OmopPerson> rows) {
+    List<Text> out = ["person_id,gender_concept_id,year_of_birth,month_of_birth,day_of_birth,race_concept_id,ethnicity_concept_id,person_source_value,gender_source_value"];
+    for (OmopPerson p : rows) {
+        out.append("{p.person_id},{p.gender_concept_id},{p.year_of_birth}," + opt(p.month_of_birth) + "," + opt(p.day_of_birth)
+                   + ",0,0," + csv_cell(p.person_source_value) + "," + csv_cell(p.gender_source_value));
+    }
+    return out.join("\n");
+}
+
+/// The VISIT_OCCURRENCE table as CSV.
+function Text visit_csv(List<OmopVisit> rows) {
+    List<Text> out = ["visit_occurrence_id,person_id,visit_concept_id,visit_start_date,visit_end_date,visit_type_concept_id,visit_source_value"];
+    for (OmopVisit v : rows) {
+        if (v.visit_end_date < v.visit_start_date) { throw "visit {v.visit_occurrence_id} ends before it starts"; }
+        out.append("{v.visit_occurrence_id},{v.person_id},{v.visit_concept_id},{v.visit_start_date},{v.visit_end_date},{TYPE_EHR}," + csv_cell(v.visit_source_value));
+    }
+    return out.join("\n");
+}
+
+/// The CONDITION_OCCURRENCE table as CSV.
+function Text condition_csv(List<OmopCondition> rows) {
+    List<Text> out = ["condition_occurrence_id,person_id,condition_concept_id,condition_start_date,condition_type_concept_id,visit_occurrence_id,condition_source_value"];
+    for (OmopCondition c : rows) {
+        out.append("{c.condition_occurrence_id},{c.person_id},{c.condition_concept_id},{c.condition_start_date},{TYPE_EHR}," + opt(c.visit_occurrence_id) + "," + csv_cell(c.condition_source_value));
+    }
+    return out.join("\n");
+}
+
+/// The MEASUREMENT table as CSV.
+function Text measurement_csv(List<OmopMeasurement> rows) {
+    List<Text> out = ["measurement_id,person_id,measurement_concept_id,measurement_date,measurement_type_concept_id,value_as_number,unit_concept_id,visit_occurrence_id,measurement_source_value,unit_source_value"];
+    for (OmopMeasurement m : rows) {
+        out.append("{m.measurement_id},{m.person_id},{m.measurement_concept_id},{m.measurement_date},{TYPE_EHR},{m.value_as_number},{m.unit_concept_id}," + opt(m.visit_occurrence_id) + "," + csv_cell(m.measurement_source_value) + "," + csv_cell(m.unit_source_value));
+    }
+    return out.join("\n");
+}

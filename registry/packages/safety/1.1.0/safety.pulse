@@ -1,0 +1,204 @@
+/// Drug safety and pharmacovigilance in trials: adverse events, CTCAE v5.0 grades (general and
+/// for common laboratory and clinical events), seriousness (ICH E2A), causality (WHO-UMC),
+/// SUSARs and expedited reporting deadlines, MedDRA codes and incidence rates.
+///
+/// MedDRA is licensed by the MSSO: this library checks the shape of MedDRA codes and carries the
+/// codes and names you take from your own licensed dictionary; it holds no MedDRA terms.
+/// CTCAE is published free by the US National Cancer Institute.
+
+import epi;
+
+/// MedDRA coding of an event, from your licensed dictionary: LLT, PT and SOC codes and names.
+class MeddraCoding {
+    llt_code: Text;
+    llt: Text;
+    pt_code: Text;
+    pt: Text;
+    soc_code: Text;
+    soc: Text;
+}
+
+/// An adverse event in a trial subject. `end` is "" while the event is ongoing.
+class AdverseEvent {
+    subject: Text;
+    term: Text;
+    start: Date;
+    end: Text = "";
+    grade: int;
+    serious_criteria: List<Text> = [];
+    causality: Text = "unassessable";
+    expected: bool = true;
+    outcome: Text = "not recovered/not resolved";
+    action_taken: Text = "dose not changed";
+    coding: MeddraCoding = MeddraCoding(llt_code: "", llt: "", pt_code: "", pt: "", soc_code: "", soc: "");
+
+    action serious() -> bool { return !self.serious_criteria.is_empty(); }
+    action ongoing() -> bool { return self.end.is_empty(); }
+    action describe() -> Text {
+        Text s = self.serious() ? "serious, " : "";
+        return "{self.term}: grade {self.grade} ({ctcae_meaning(self.grade)}), {s}{self.causality}";
+    }
+}
+
+// ---- CTCAE v5.0 ----------------------------------------------------------------------
+
+/// The general meaning of a CTCAE grade.
+function Text ctcae_meaning(int grade) {
+    switch (grade) {
+        case 1 -> return "mild";
+        case 2 -> return "moderate";
+        case 3 -> return "severe or medically significant";
+        case 4 -> return "life-threatening";
+        case 5 -> return "death";
+        default -> throw "CTCAE grades are 1 to 5";
+    }
+}
+
+/// Neutrophil count decreased, from the ANC in x10^9/L (0 means within normal limits).
+function int ctcae_neutrophils(Number anc, Number lower_limit) {
+    if (anc >= lower_limit) { return 0; }
+    if (anc >= 1.5) { return 1; }
+    if (anc >= 1.0) { return 2; }
+    if (anc >= 0.5) { return 3; }
+    return 4;
+}
+
+/// Platelet count decreased, in x10^9/L.
+function int ctcae_platelets(Number platelets, Number lower_limit) {
+    if (platelets >= lower_limit) { return 0; }
+    if (platelets >= 75) { return 1; }
+    if (platelets >= 50) { return 2; }
+    if (platelets >= 25) { return 3; }
+    return 4;
+}
+
+/// Anaemia, from haemoglobin. Grade 4 (life-threatening, urgent intervention) is a clinical judgement,
+/// so the lowest grade given here is 3.
+function int ctcae_anaemia(g/dL hb, g/dL lower_limit) {
+    if (hb >= lower_limit) { return 0; }
+    if (hb >= 10 g/dL) { return 1; }
+    if (hb >= 8 g/dL) { return 2; }
+    return 3;
+}
+
+/// Fever: 38.0-39.0 grade 1, above 39.0-40.0 grade 2, above 40.0 grade 3 (grade 4 when it lasts over 24 hours).
+function int ctcae_fever(degC temperature, hours lasting) {
+    if (temperature < 38.0 degC) { return 0; }
+    if (temperature <= 39.0 degC) { return 1; }
+    if (temperature <= 40.0 degC) { return 2; }
+    return lasting > 24 hours ? 4 : 3;
+}
+
+/// ALT or AST increased, with a normal baseline, from the value as a multiple of the upper limit of normal.
+function int ctcae_transaminase(Number times_uln) {
+    if (times_uln <= 1) { return 0; }
+    if (times_uln <= 3) { return 1; }
+    if (times_uln <= 5) { return 2; }
+    if (times_uln <= 20) { return 3; }
+    return 4;
+}
+
+/// Creatinine increased, from the value as a multiple of the upper limit of normal.
+function int ctcae_creatinine(Number times_uln) {
+    if (times_uln <= 1) { return 0; }
+    if (times_uln <= 1.5) { return 1; }
+    if (times_uln <= 3) { return 2; }
+    if (times_uln <= 6) { return 3; }
+    return 4;
+}
+
+/// Diarrhoea, from the increase in stools a day over baseline (grade 4 is life-threatening, a clinical judgement).
+function int ctcae_diarrhoea(int stools_over_baseline) {
+    if (stools_over_baseline <= 0) { return 0; }
+    if (stools_over_baseline < 4) { return 1; }
+    if (stools_over_baseline <= 6) { return 2; }
+    return 3;
+}
+
+/// The worst grade in a list of events (0 for none).
+function int worst_grade(List<AdverseEvent> events) {
+    int worst = 0;
+    for (AdverseEvent e : events) { worst = max(worst, e.grade); }
+    return worst;
+}
+
+// ---- seriousness, causality, reporting ---------------------------------------------------
+
+/// The ICH E2A seriousness criteria.
+function List<Text> seriousness_criteria() {
+    return ["results in death", "life-threatening", "requires or prolongs hospitalisation",
+            "persistent or significant disability", "congenital anomaly or birth defect",
+            "important medical event"];
+}
+
+/// True when every criterion given is an ICH E2A criterion.
+function bool valid_criteria(List<Text> criteria) {
+    return criteria.all(c -> seriousness_criteria().contains(c));
+}
+
+/// WHO-UMC causality categories.
+function List<Text> causality_categories() {
+    return ["certain", "probable", "possible", "unlikely", "conditional", "unassessable"];
+}
+
+/// Treated as related to the study drug (certain, probable or possible), as most protocols do.
+function bool related(Text causality) {
+    if (!causality_categories().contains(causality)) { throw "unknown WHO-UMC category: " + causality; }
+    return causality == "certain" || causality == "probable" || causality == "possible";
+}
+
+/// A suspected unexpected serious adverse reaction: serious, related and not expected
+/// (not in the reference safety information, such as the investigator's brochure).
+function bool is_susar(AdverseEvent e) {
+    return e.serious() && related(e.causality) && !e.expected;
+}
+
+/// The day by which the sponsor must report a SUSAR to regulators (ICH E2A): 7 days from first
+/// awareness for fatal or life-threatening reactions, 15 days for others.
+function Date susar_deadline(AdverseEvent e, Date aware) {
+    bool fatal_or_lt = e.serious_criteria.contains("results in death") || e.serious_criteria.contains("life-threatening");
+    return aware + (fatal_or_lt ? 7 : 15) * 1 days;
+}
+
+/// The investigator reports a serious adverse event to the sponsor within 24 hours of knowing.
+function Date sae_report_deadline(Date aware) {
+    return aware + 1 days;
+}
+
+// ---- MedDRA and rates -------------------------------------------------------------------
+
+/// MedDRA codes are 8 digits.
+function bool meddra_code_valid(Text code) {
+    return code.trim().matches("[0-9]{8}");
+}
+
+/// True when an event's MedDRA coding is complete and well formed.
+function bool coded(AdverseEvent e) {
+    MeddraCoding c = e.coding;
+    return meddra_code_valid(c.llt_code) && meddra_code_valid(c.pt_code) && meddra_code_valid(c.soc_code)
+           && !c.pt.is_empty();
+}
+
+/// Events still waiting for MedDRA coding.
+function List<AdverseEvent> uncoded(List<AdverseEvent> events) {
+    return events.filter(e -> !coded(e));
+}
+
+/// Incidence: subjects with the event as a percentage of subjects exposed.
+function percent incidence(int subjects_with_event, int subjects_exposed) {
+    if (subjects_exposed <= 0) { throw "no subjects exposed"; }
+    return proportion(subjects_with_event, subjects_exposed, 0.95).estimate * 100 percent;
+}
+
+/// Exposure-adjusted incidence rate per 100 patient-years (epi's incidence_rate gives the
+/// exact interval too).
+function Number rate_per_100_patient_years(int events, Number patient_years) {
+    return incidence_rate(events, patient_years, 100, 0.95).estimate;
+}
+
+/// Number of different subjects with at least one event in the list.
+function int subjects_with(List<AdverseEvent> events) {
+    Set<Text> s = set();
+    for (AdverseEvent e : events) { s.add(e.subject); }
+    return s.length;
+}

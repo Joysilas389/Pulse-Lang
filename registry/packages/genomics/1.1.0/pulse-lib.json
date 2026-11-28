@@ -9,6 +9,7 @@
   "README.md"
  ],
  "dependencies": {
-  "sequence": "1.1.0"
+  "sequence": "1.1.0",
+  "stats": "1.0.0"
  }
 }

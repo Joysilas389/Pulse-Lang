@@ -1,0 +1,61 @@
+import "epi.pulse";
+
+// Reference values computed with SciPy 1.18 from the textbook formulas.
+function bool near(Number a, Number b) { return abs(a - b) < 0.000001; }
+
+test "risk ratio, odds ratio and risk difference" {
+    Table2x2 t = table(30, 70, 15, 85);
+    Interval rr = risk_ratio(t, false, 0.95);
+    assert near(rr.estimate, 2) && near(rr.lower, 1.1488778125918317) && near(rr.upper, 3.481658324461961);
+    Interval o = odds_ratio(t, false, 0.95);
+    assert near(o.estimate, 2.4285714285714284) && near(o.lower, 1.2109992089276296) && near(o.upper, 4.870324555287085);
+    Interval rd = risk_difference(t, 0.95);
+    assert near(rd.estimate, 0.15) && near(rd.lower, 0.03613638193065059) && near(rd.upper, 0.2638636180693494);
+    assert nnt(rd.estimate) == 7;
+    assert near(association_p(t), 0.011085166380602708);
+}
+
+test "zero cells: refused unless corrected" {
+    Table2x2 z = table(0, 10, 5, 5);
+    assert throws "Thrown" { odds_ratio(z, false, 0.95); }
+    Interval o = odds_ratio(z, true, 0.95);
+    assert near(o.estimate, 0.047619047619047616) && near(o.lower, 0.0022030720739671297) && near(o.upper, 1.0292780354034656);
+    assert o.method.contains("Haldane-Anscombe");
+    assert near(association_p(z), fisher_exact(0, 10, 5, 5));
+    assert throws "Thrown" { nnt(0); }
+}
+
+test "diagnostic accuracy" {
+    Diagnostic d = diagnostic(90, 20, 10, 180);
+    Interval s = sensitivity(d, 0.95);
+    assert near(s.estimate, 0.9) && near(s.lower, 0.8256343384950865) && near(s.upper, 0.9447708629393249);
+    assert near(specificity(d, 0.95).estimate, 0.9);
+    assert near(ppv(d), 90 / 110) && near(npv(d), 180 / 190);
+    assert near(lr_positive(d), 9) && near(lr_negative(d), 0.11111111111111112);
+    assert near(ppv_at_prevalence(0.9, 0.9, 0.02), 0.15517241379310345);
+}
+
+test "rates with exact intervals" {
+    Interval ir = incidence_rate(12, 2400, 1000, 0.95);
+    assert near(ir.estimate, 5) && near(ir.lower, 2.5835729619675907) && near(ir.upper, 8.733993770073733);
+    Interval s = smr(15, 10, 0.95);
+    assert near(s.estimate, 1.5) && near(s.lower, 0.8395386132783316) && near(s.upper, 2.4740218871485844);
+    assert near(proportion(3, 20, 0.95).upper, 0.3789268265453139);
+    assert near(vaccine_effectiveness(0.1, 0.02), 0.8);
+    assert near(direct_standardized_rate([0.01, 0.05], [600, 400]), 0.026);
+}
+
+test "ISO weeks and MMWR epidemiological weeks" {
+    assert iso_weekday(date("2026-11-28")) == 6;
+    assert iso_week(date("2026-12-31")) == [2026, 53];
+    assert iso_week(date("2027-01-01")) == [2026, 53];
+    assert iso_week(date("2024-12-30")) == [2025, 1];
+    assert iso_week(date("2021-01-03")) == [2020, 53];
+    assert iso_week(date("2026-11-28")) == [2026, 48];
+    assert epi_week(date("2026-01-01")) == [2025, 53];
+    assert epi_week(date("2026-01-04")) == [2026, 1];
+    assert epi_week(date("2024-12-29")) == [2025, 1];
+    assert epi_week(date("2026-11-28")) == [2026, 47];
+    assert epi_week_start(2026, 47) == date("2026-11-22");
+    assert epi_week_start(2025, 1) == date("2024-12-29");
+}

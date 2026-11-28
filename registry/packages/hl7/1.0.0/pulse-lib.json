@@ -1,0 +1,12 @@
+{
+ "name": "hl7",
+ "version": "1.0.0",
+ "description": "HL7 v2: separators read from MSH, every segment and repetition, OBX observations, message checks, escaping, OBX building and ACK replies (built on the built-in hl7_field/hl7_segments, so identifying segments stay confidential)",
+ "main": "hl7.pulse",
+ "files": [
+  "hl7.pulse",
+  "hl7_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {}
+}

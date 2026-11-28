@@ -2,9 +2,13 @@
 /// categories, MUAC, acute malnutrition (SAM / MAM) and where to treat it, expected weight,
 /// mid-parental height and weight-gain velocity.
 ///
+/// The normal distribution comes from the stats library, which this library imports.
+///
 /// z-scores need the WHO reference tables. Download them from the WHO Child Growth Standards
 /// pages (for example "wfa_boys_0-to-5-years_zscores.txt"), read the file with read_text()
 /// and pass the text to who_table(). Check results against your local guidelines.
+
+import stats;
 
 /// One row of a WHO LMS table: age (days or months, as in the file), and L, M, S.
 class LMSRow {
@@ -143,15 +147,7 @@ function Number zscore_from_table(List<LMSRow> table, Number age, Number x, bool
 }
 
 /// The percentile (0-100) of a z-score, from the normal distribution.
-function Number percentile(Number z) {
-    // Abramowitz and Stegun 7.1.26: error below 0.00002
-    Number x = abs(z) / sqrt(2);
-    Number t = 1 / (1 + 0.3275911 * x);
-    Number poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
-    Number erf = 1 - poly * exp(-x * x);
-    Number p = z >= 0 ? 0.5 * (1 + erf) : 0.5 * (1 - erf);
-    return p * 100;
-}
+function Number percentile(Number z) { return normal_cdf(z) * 100; }
 
 // ---- WHO categories ---------------------------------------------------------------
 

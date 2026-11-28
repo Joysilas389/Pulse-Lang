@@ -1,0 +1,14 @@
+{
+ "name": "omop",
+ "version": "1.0.0",
+ "description": "OMOP CDM 5.4: PERSON, VISIT_OCCURRENCE, CONDITION_OCCURRENCE and MEASUREMENT rows, standard concepts for sex, visits, common LOINC measurements and UCUM units, CDISC DM to PERSON, unmapped-concept report, CSV with CDM column names (uses terminology)",
+ "main": "omop.pulse",
+ "files": [
+  "omop.pulse",
+  "omop_test.pulse",
+  "README.md"
+ ],
+ "dependencies": {
+  "terminology": "1.0.0"
+ }
+}

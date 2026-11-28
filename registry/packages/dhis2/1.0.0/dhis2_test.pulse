@@ -1,0 +1,50 @@
+import "dhis2.pulse";
+
+test "UIDs" {
+    assert dhis2_uid_valid("fbfJHSPpUQD") && !dhis2_uid_valid("1bfJHSPpUQD") && !dhis2_uid_valid("fbfJHSPpUQ") && !dhis2_uid_valid("fbfJHSPpUQ-");
+    random_seed(5);
+    Text u = generate_uid();
+    assert dhis2_uid_valid(u);
+    random_seed(5);
+    assert generate_uid() == u;
+}
+
+test "periods: ISO weeks are not epidemiological weeks" {
+    Date d = date("2026-11-28");
+    assert period_for(d, "Daily") == "20261128";
+    assert period_for(d, "Weekly") == "2026W48";
+    assert period_for(d, "WeeklySunday") == "2026SunW47";
+    assert period_for(d, "Monthly") == "202611";
+    assert period_for(d, "Quarterly") == "2026Q4";
+    assert period_for(date("2026-03-31"), "Quarterly") == "2026Q1";
+    assert period_for(d, "Yearly") == "2026";
+    assert period_for(date("2027-01-01"), "Weekly") == "2026W53";
+    assert throws "Thrown" { period_for(d, "Fortnightly"); }
+    assert period_type_of("2026SunW47") == "WeeklySunday" && period_type_of("2026W54") == "" && period_type_of("202613") == "";
+}
+
+test "value types" {
+    assert value_fits("12", "INTEGER_POSITIVE") && !value_fits("0", "INTEGER_POSITIVE") && value_fits("0", "INTEGER_ZERO_OR_POSITIVE");
+    assert value_fits("-3.5", "NUMBER") && !value_fits("3,5", "NUMBER");
+    assert value_fits("99.5", "PERCENTAGE") && !value_fits("101", "PERCENTAGE");
+    assert value_fits("true", "BOOLEAN") && !value_fits("yes", "BOOLEAN");
+    assert value_fits("2026-11-28", "DATE") && !value_fits("28/11/2026", "DATE");
+}
+
+test "data value sets are safe to resend" {
+    List<DataValue> vs = [
+        DataValue(data_element: "s46m5MS0hxu", period: "202611", org_unit: "DiszpKrYNg8", value: "12"),
+        DataValue(data_element: "UOlfIjgN8X6", period: "202611", org_unit: "DiszpKrYNg8", category_option_combo: "Prlt0C1RF0s", value: "4"),
+        DataValue(data_element: "s46m5MS0hxu", period: "202611", org_unit: "DiszpKrYNg8", value: "14", comment: "recount")];
+    assert merge_duplicates(vs).length == 2 && merge_duplicates(vs)[0].value == "14";
+    Text j = data_value_set_json("BfMAe6Itzgt", "2026-11-28", vs);
+    assert j.starts_with('{"dataSet":"BfMAe6Itzgt","completeDate":"2026-11-28","dataValues":[');
+    assert j.contains('{"dataElement":"s46m5MS0hxu","period":"202611","orgUnit":"DiszpKrYNg8","value":"14","comment":"recount"}');
+    assert j.contains('"categoryOptionCombo":"Prlt0C1RF0s"');
+    List<DataValue> other_order = [vs[1], vs[0], vs[2]];
+    assert data_value_set_json("BfMAe6Itzgt", "2026-11-28", other_order) == j;
+    assert sync_id(j) == sync_id(data_value_set_json("BfMAe6Itzgt", "2026-11-28", other_order)) && sync_id(j).length == 64;
+    List<DataValue> bad = [DataValue(data_element: "s46m5MS0hxu", period: "2026-11", org_unit: "Korle Bu", value: "1")];
+    assert value_problems(bad[0]).length == 2;
+    assert throws "Thrown" { data_value_set_json("BfMAe6Itzgt", "", bad); }
+}

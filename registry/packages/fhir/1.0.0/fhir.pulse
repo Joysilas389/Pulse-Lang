@@ -1,0 +1,165 @@
+/// FHIR R4 (4.0.1) resources as JSON: checks for the FHIR primitive types (id, date, dateTime,
+/// instant, code), builders for Patient, Observation (vital signs and laboratory) and
+/// Condition, and Bundles whose internal references are checked before anything is sent.
+///
+/// Every resource and Bundle built here is R4: the version is pinned (FHIR_VERSION) and written
+/// into each Bundle's meta tag, so an R5 server can tell. LOINC codes are checked with the
+/// terminology library's check digit (imported). Reading FHIR into Pulse objects is built in:
+/// load_fhir(Class, from: "bundle.json").
+///
+/// A resource built from confidential values (a name, a birth date) is confidential as a
+/// whole: it can't be written, sent or printed until it is de-identified or released.
+
+import terminology;
+
+/// The FHIR version every resource here follows.
+const FHIR_VERSION = "4.0.1";
+
+/// A resource ready to go into a Bundle: its type, id, JSON text and the references it makes
+/// (such as "Patient/p1").
+class FhirResource {
+    resource_type: Text;
+    id: Text;
+    json: Text;
+    references: List<Text> = [];
+
+    action reference() -> Text { return "{self.resource_type}/{self.id}"; }
+}
+
+/// A Bundle: type (collection, transaction, batch, document, message) and its resources.
+class FhirBundle {
+    bundle_type: Text;
+    base_url: Text;
+    entries: List<FhirResource> = [];
+
+    action add(FhirResource r) { self.entries.append(r); }
+}
+
+// ---- primitive types (FHIR R4 regular expressions) ---------------------------------------------
+
+/// id: 1-64 letters, digits, '-' and '.'.
+function bool fhir_id_valid(Text v) { return v.matches("[A-Za-z0-9\\-\\.]{1,64}"); }
+
+/// code: no leading or trailing space, single spaces only, at least one character.
+function bool fhir_code_valid(Text v) { return v.matches("[^\\s]+( [^\\s]+)*"); }
+
+function bool real_day(Text v) {
+    if (v.length < 10) { return true; }
+    int y = number(v.substring(0, 4));
+    int m = number(v.substring(5, 7));
+    int d = number(v.substring(8, 10));
+    List<int> days = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    int most = days[m - 1];
+    if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0)) { most = 29; }
+    return d <= most;
+}
+
+/// date: YYYY, YYYY-MM or YYYY-MM-DD, and a real day.
+function bool fhir_date_valid(Text v) {
+    return v.matches("([0-9]([0-9]([0-9][1-9]|[1-9]0)|[1-9]00)|[1-9]000)(-(0[1-9]|1[0-2])(-(0[1-9]|[1-2][0-9]|3[0-1]))?)?") && real_day(v);
+}
+
+/// dateTime: a date, or a date with a time; a time must carry a time zone (Z or +hh:mm).
+function bool fhir_datetime_valid(Text v) {
+    return v.matches("([0-9]([0-9]([0-9][1-9]|[1-9]0)|[1-9]00)|[1-9]000)(-(0[1-9]|1[0-2])(-(0[1-9]|[1-2][0-9]|3[0-1])(T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]+)?(Z|(\\+|-)((0[0-9]|1[0-3]):[0-5][0-9]|14:00)))?)?)?") && real_day(v);
+}
+
+/// instant: a full date and time to the second, with a time zone.
+function bool fhir_instant_valid(Text v) {
+    return v.matches("[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[1-2][0-9]|3[0-1])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]+)?(Z|(\\+|-)((0[0-9]|1[0-3]):[0-5][0-9]|14:00))") && real_day(v);
+}
+
+function void need(bool ok, Text what) {
+    if (!ok) { throw what; }
+}
+
+// ---- resources -----------------------------------------------------------------------------------
+
+/// A Patient. gender: male, female, other or unknown; birth_date: a FHIR date.
+function FhirResource patient_resource(Text id, Text family, Text given, Text gender, Text birth_date) {
+    need(fhir_id_valid(id), "Patient id must be 1-64 letters, digits, - or .");
+    need(["male", "female", "other", "unknown"].contains(gender), "gender is male, female, other or unknown");
+    need(fhir_date_valid(birth_date), "birthDate must be a FHIR date (YYYY, YYYY-MM or YYYY-MM-DD)");
+    Text json = '{"resourceType":"Patient","id":' + to_json(id) + ',"name":[{"family":' + to_json(family)
+                + ',"given":[' + to_json(given) + ']}],"gender":' + to_json(gender) + ',"birthDate":' + to_json(birth_date) + '}';
+    return FhirResource(resource_type: "Patient", id: id, json: json);
+}
+
+/// An Observation with a numeric value: LOINC code (check digit verified), display text, value
+/// and UCUM unit, for a patient in the same Bundle. category: "vital-signs" or "laboratory".
+function FhirResource observation_resource(Text id, Text patient_id, Text loinc, Text display, Number value, Text ucum,
+                                           Text effective, Text category) {
+    need(fhir_id_valid(id) && fhir_id_valid(patient_id), "ids must be 1-64 letters, digits, - or .");
+    need(loinc_valid(loinc), "'" + loinc + "' is not a valid LOINC code (check digit)");
+    need(fhir_datetime_valid(effective), "effectiveDateTime must be a FHIR dateTime with a time zone");
+    need(category == "vital-signs" || category == "laboratory", "category is vital-signs or laboratory");
+    need(fhir_code_valid(ucum), "the UCUM unit must be a FHIR code");
+    Text json = '{"resourceType":"Observation","id":' + to_json(id) + ',"status":"final",'
+        + '"category":[{"coding":[{"system":"http://terminology.hl7.org/CodeSystem/observation-category","code":' + to_json(category) + '}]}],'
+        + '"code":{"coding":[{"system":"http://loinc.org","code":' + to_json(loinc) + ',"display":' + to_json(display) + '}]},'
+        + '"subject":{"reference":' + to_json("Patient/" + patient_id) + '},"effectiveDateTime":' + to_json(effective) + ','
+        + '"valueQuantity":{"value":' + to_json(value) + ',"unit":' + to_json(ucum) + ',"system":"http://unitsofmeasure.org","code":' + to_json(ucum) + '}}';
+    return FhirResource(resource_type: "Observation", id: id, json: json, references: ["Patient/" + patient_id]);
+}
+
+/// A Condition coded in ICD-10 or SNOMED CT (system worked out from the code by terminology's
+/// code_system_of), for a patient. clinical_status: active, recurrence, relapse, inactive,
+/// remission or resolved.
+function FhirResource condition_resource(Text id, Text patient_id, Text code, Text display, Text clinical_status) {
+    need(fhir_id_valid(id) && fhir_id_valid(patient_id), "ids must be 1-64 letters, digits, - or .");
+    need(["active", "recurrence", "relapse", "inactive", "remission", "resolved"].contains(clinical_status),
+         "clinicalStatus is active, recurrence, relapse, inactive, remission or resolved");
+    Text kind = code_system_of(code);
+    Text system = "";
+    if (kind == "SNOMED") { system = "http://snomed.info/sct"; }
+    elseif (kind == "ICD10") { system = "http://hl7.org/fhir/sid/icd-10"; }
+    elseif (kind == "ICD11") { system = "http://id.who.int/icd/release/11/mms"; }
+    need(!system.is_empty(), "'" + code + "' is not an ICD-10, ICD-11 or SNOMED CT code");
+    Text json = '{"resourceType":"Condition","id":' + to_json(id) + ','
+        + '"clinicalStatus":{"coding":[{"system":"http://terminology.hl7.org/CodeSystem/condition-clinical","code":' + to_json(clinical_status) + '}]},'
+        + '"code":{"coding":[{"system":' + to_json(system) + ',"code":' + to_json(code) + ',"display":' + to_json(display) + '}]},'
+        + '"subject":{"reference":' + to_json("Patient/" + patient_id) + '}}';
+    return FhirResource(resource_type: "Condition", id: id, json: json, references: ["Patient/" + patient_id]);
+}
+
+// ---- bundles -------------------------------------------------------------------------------------
+
+/// A new Bundle. base_url is the server's base (https://fhir.example.org/fhir); each entry's
+/// fullUrl is base_url/Type/id.
+function FhirBundle bundle(Text bundle_type, Text base_url) {
+    need(["collection", "transaction", "batch", "document", "message"].contains(bundle_type),
+         "Bundle type is collection, transaction, batch, document or message");
+    need(base_url.matches("https?://[^\\s]+") && !base_url.ends_with("/"), "base_url is an http(s) address without a trailing /");
+    return FhirBundle(bundle_type: bundle_type, base_url: base_url);
+}
+
+/// What is wrong with a Bundle's internal integrity: repeated fullUrls, and references to
+/// resources that aren't in the Bundle. Empty means it is safe to send.
+function List<Text> bundle_problems(FhirBundle b) {
+    List<Text> out = [];
+    Set<Text> present = set();
+    for (FhirResource r : b.entries) {
+        if (present.contains(r.reference())) { out.append("fullUrl {b.base_url}/" + r.reference() + " appears twice"); }
+        present.add(r.reference());
+    }
+    for (FhirResource r : b.entries) {
+        for (Text ref : r.references) {
+            if (!present.contains(ref)) { out.append(r.reference() + " refers to " + ref + ", which is not in the Bundle"); }
+        }
+    }
+    return out;
+}
+
+/// The Bundle as FHIR R4 JSON. Refuses a Bundle with integrity problems.
+function Text bundle_json(FhirBundle b) {
+    List<Text> problems = bundle_problems(b);
+    if (!problems.is_empty()) { throw "Bundle not sent: " + problems.join("; "); }
+    List<Text> entries = [];
+    for (FhirResource r : b.entries) {
+        Text request = b.bundle_type == "transaction" || b.bundle_type == "batch"
+            ? ',"request":{"method":"PUT","url":' + to_json(r.reference()) + '}' : "";
+        entries.append('{"fullUrl":' + to_json(b.base_url + "/" + r.reference()) + ',"resource":' + r.json + request + '}');
+    }
+    return '{"resourceType":"Bundle","meta":{"tag":[{"system":"http://hl7.org/fhir/FHIR-version","code":' + to_json(FHIR_VERSION)
+           + '}]},"type":' + to_json(b.bundle_type) + ',"entry":[' + entries.join(",") + ']}';
+}

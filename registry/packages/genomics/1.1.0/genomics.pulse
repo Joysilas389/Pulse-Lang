@@ -5,6 +5,7 @@
 /// A person's genome is genetic data: keep it confidential and release only results, with declassify().
 
 import sequence;
+import stats;
 
 /// A stretch of a chromosome.
 class Region {
@@ -220,7 +221,7 @@ function Text hgvs_protein_short(Text p) {
 /// Mean sequencing depth over positions.
 function Number mean_depth(List<int> depths) {
     if (depths.is_empty()) { throw "no depths"; }
-    return sum(depths) / depths.length;
+    return mean(depths);
 }
 
 /// Breadth of coverage: positions with at least min_depth reads, as a percentage.

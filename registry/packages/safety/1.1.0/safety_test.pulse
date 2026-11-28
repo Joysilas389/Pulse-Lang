@@ -1,0 +1,57 @@
+import "safety.pulse";
+
+AdverseEvent rash() {
+    return AdverseEvent(subject: "GH01-0003", term: "Rash on trunk", start: date("2026-03-09"), grade: 2,
+                        causality: "probable");
+}
+
+AdverseEvent seizure() {
+    return AdverseEvent(subject: "GH01-0007", term: "Seizure", start: date("2026-03-12"), grade: 4,
+                        serious_criteria: ["life-threatening", "requires or prolongs hospitalisation"],
+                        causality: "possible", expected: false);
+}
+
+test "CTCAE grades" {
+    assert ctcae_meaning(3) == "severe or medically significant";
+    assert ctcae_neutrophils(0.8, 2.0) == 3;
+    assert ctcae_neutrophils(2.5, 2.0) == 0;
+    assert ctcae_platelets(60, 150) == 2;
+    assert ctcae_anaemia(9.1 g/dL, 12 g/dL) == 2;
+    assert ctcae_fever(39.5 degC, 6 hours) == 2;
+    assert ctcae_fever(40.5 degC, 30 hours) == 4;
+    assert ctcae_transaminase(4.2) == 2;
+    assert ctcae_creatinine(1.4) == 1;
+    assert ctcae_diarrhoea(5) == 2;
+    assert worst_grade([rash(), seizure()]) == 4;
+    assert throws "Thrown" { ctcae_meaning(6); }
+}
+
+test "seriousness, causality and SUSARs" {
+    AdverseEvent r = rash();
+    AdverseEvent s = seizure();
+    assert !r.serious();
+    assert s.serious();
+    assert r.ongoing();
+    assert valid_criteria(s.serious_criteria);
+    assert !valid_criteria(["very bad"]);
+    assert related("possible");
+    assert !related("unlikely");
+    assert !is_susar(r);
+    assert is_susar(s);
+    assert susar_deadline(s, date("2026-03-13")) == date("2026-03-20");
+    assert sae_report_deadline(date("2026-03-13")) == date("2026-03-14");
+    assert s.describe() == "Seizure: grade 4 (life-threatening), serious, possible";
+}
+
+test "MedDRA coding and rates" {
+    AdverseEvent r = rash();
+    assert !coded(r);
+    r.coding = MeddraCoding(llt_code: "10000001", llt: "from your dictionary", pt_code: "10000002",
+                            pt: "from your dictionary", soc_code: "10000003", soc: "from your dictionary");
+    assert coded(r);
+    assert uncoded([r, seizure()]).length == 1;
+    assert !meddra_code_valid("1234");
+    assert incidence(12, 200) == 6 percent;
+    assert rate_per_100_patient_years(8, 160) == 5;
+    assert subjects_with([rash(), rash(), seizure()]) == 2;
+}

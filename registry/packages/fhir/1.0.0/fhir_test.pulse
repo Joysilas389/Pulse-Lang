@@ -1,0 +1,47 @@
+import "fhir.pulse";
+
+test "FHIR primitive types" {
+    assert fhir_id_valid("p-001.a") && !fhir_id_valid("p_001") && !fhir_id_valid("");
+    Text long = "a";
+    for (int i = 0; i < 7; i++) { long = long + long; }
+    assert !fhir_id_valid(long);
+    assert fhir_code_valid("final") && fhir_code_valid("mm[Hg]") && !fhir_code_valid(" final") && !fhir_code_valid("a  b");
+    assert fhir_date_valid("2026") && fhir_date_valid("2026-11") && fhir_date_valid("2024-02-29");
+    assert !fhir_date_valid("2026-02-29") && !fhir_date_valid("2026-13") && !fhir_date_valid("26-11-28");
+    assert fhir_datetime_valid("2026-11-28") && fhir_datetime_valid("2026-11-28T08:30:00Z");
+    assert fhir_datetime_valid("2026-11-28T08:30:00.123+00:00");
+    assert !fhir_datetime_valid("2026-11-28T08:30:00") && !fhir_datetime_valid("2026-11-28T08:30Z");
+    assert fhir_instant_valid("2026-11-28T08:30:00Z") && !fhir_instant_valid("2026-11-28");
+}
+
+test "resources" {
+    FhirResource p = patient_resource("p1", "Owusu", "Ama", "female", "2022-03-14");
+    assert p.reference() == "Patient/p1" && p.json.starts_with('{"resourceType":"Patient","id":"p1"');
+    assert throws "Thrown" { patient_resource("p1", "Owusu", "Ama", "F", "2022-03-14"); }
+    FhirResource o = observation_resource("o1", "p1", "8310-5", "Body temperature", 38.9, "Cel", "2026-11-28T08:30:00Z", "vital-signs");
+    assert o.references == ["Patient/p1"];
+    assert o.json.contains('"valueQuantity":{"value":38.9,"unit":"Cel"');
+    assert throws "Thrown" { observation_resource("o2", "p1", "8310-4", "Body temperature", 38.9, "Cel", "2026-11-28T08:30:00Z", "vital-signs"); }
+    assert throws "Thrown" { observation_resource("o3", "p1", "8310-5", "Body temperature", 38.9, "Cel", "2026-11-28T08:30", "vital-signs"); }
+    FhirResource c = condition_resource("c1", "p1", "B50.9", "Plasmodium falciparum malaria", "active");
+    assert c.json.contains('"system":"http://hl7.org/fhir/sid/icd-10","code":"B50.9"');
+    assert throws "Thrown" { condition_resource("c2", "p1", "B50.9", "Malaria", "cured"); }
+}
+
+test "Bundles check their own references before sending" {
+    FhirBundle b = bundle("transaction", "https://fhir.example.org/fhir");
+    b.add(patient_resource("p1", "Owusu", "Ama", "female", "2022-03-14"));
+    b.add(observation_resource("o1", "p1", "718-7", "Hemoglobin", 7.9, "g/dL", "2026-11-28T08:30:00Z", "laboratory"));
+    assert bundle_problems(b).is_empty();
+    Text json = bundle_json(b);
+    assert json.contains('"code":"4.0.1"') && json.contains('"fullUrl":"https://fhir.example.org/fhir/Observation/o1"');
+    assert json.contains('"request":{"method":"PUT","url":"Patient/p1"}');
+    b.add(observation_resource("o2", "p2", "718-7", "Hemoglobin", 8.1, "g/dL", "2026-11-28T09:30:00Z", "laboratory"));
+    b.add(patient_resource("p1", "Owusu", "Ama", "female", "2022-03-14"));
+    List<Text> problems = bundle_problems(b);
+    assert problems.length == 2;
+    assert problems.contains("Observation/o2 refers to Patient/p2, which is not in the Bundle");
+    assert throws "Thrown" { bundle_json(b); }
+    assert throws "Thrown" { bundle("searchset", "https://x.org"); }
+    assert throws "Thrown" { bundle("collection", "https://x.org/"); }
+}

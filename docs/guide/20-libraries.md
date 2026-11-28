@@ -99,9 +99,18 @@ The libraries available today:
 | `genomics` | genome builds, regions, HGVS, coverage, FASTQ and Phred quality |
 | `variants` | VCF files, variant types, zygosity, Ti/Tv, Hardy-Weinberg, ACMG classification |
 | `pharmacogenomics` | CYP2D6, CYP2C19, CYP2B6, TPMT, DPYD phenotypes and CPIC-style advice |
+| `stats` | means, quantiles, distributions, confidence intervals, t, chi-square and Fisher tests, Kaplan-Meier |
+| `epi` | risk and odds ratios, diagnostic accuracy, rates, standardisation, epidemiological weeks |
+| `hl7` | HL7 v2 messages: header checks, lab results (OBX), acknowledgements |
+| `fhir` | FHIR R4 Patient, Observation, Condition and checked Bundles |
+| `omop` | OMOP CDM rows and CSV files with standard concepts |
+| `openehr` | openEHR archetype IDs and FLAT compositions |
+| `dicom` | DICOM header reading and de-identification |
+| `dhis2` | DHIS2 periods, value checks and data value sets |
 
 Libraries build on each other instead of repeating each other: `scores` uses `gcs`,
-`maternal` uses `vitals`, and `oncology` uses `renal`, `dosing` and `labs`. Installing a
+`maternal` uses `vitals`, `oncology` uses `renal`, `dosing` and `labs`, and every statistic
+comes from `stats`. Installing a
 library installs what it uses, and importing it gives you those functions too. No two
 libraries declare the same name, so one program can import them all.
 
