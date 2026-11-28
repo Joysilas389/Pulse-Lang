@@ -49,6 +49,14 @@ Typing a dot drops down what can follow it, with types: a class's fields and act
 library offers after `fluids.` (accepting adds `import fluids;` if needed). It uses the
 types the checker worked out, so chains like `kids.first().born.` work too.
 
+## What is this word?
+
+Click or move the cursor onto a word and the bar under the editor says what it is: a
+variable's type and units (`d: mg [mass]`), a function's parameters, a class's fields, or a
+unit. If the value holds confidential patient data, the bar turns amber and says so: it
+cannot be printed, saved to a file or sent without `declassify()`. This works on phones too,
+where there is no mouse to hover with.
+
 ## Keys
 
 | Keys | Action |

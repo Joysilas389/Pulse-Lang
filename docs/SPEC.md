@@ -965,6 +965,14 @@ program with a throwaway file folder and database, no web or AI calls, nobody to
   run by the Python engine instead, before anything has run.
 * Map keys that are numbers keep Python's text form when printed (`{1.0: a}`) on both engines.
 
+## 9s. Version 2.1 additions
+
+* `--engine auto` is the default for `pulse run` and `pulse test`: the Rust engine when it is
+  built, otherwise Python, with no message when Python runs what Rust does not.
+* `pulse fmt` tidies layout only; it refuses to write a file whose tokens would change.
+* `pulse repl` checks each line as part of a whole program (the same errors as `pulse run`).
+* Argon shows the type, units and confidentiality of the word at the cursor.
+
 ## 10. Privacy: PHI taint
 
 A value is **tainted** (contains PHI) if it comes from:
