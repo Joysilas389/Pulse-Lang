@@ -101,13 +101,25 @@
   <div class="splitter h" data-target="bottom"></div>
   <section id="bottom" class="pane">
     <div class="subtabs" id="bottom-tabs">
-      <button data-bottom="terminal" class="on">Terminal</button>
+      <button data-bottom="run" class="on">Run</button>
+      <button data-bottom="terminal">Terminal</button>
       <button data-bottom="problems">Problems <span id="prob-count" class="badge"></span></button>
       <span class="spacer"></span>
-      <button id="term-int" title="Stop the running program (Ctrl+C)">Ctrl+C</button>
-      <button id="term-clear" title="Clear">Clear</button>
+      <span id="run-tools">
+        <button id="run-again" title="Run again">&#8635; Rerun</button>
+        <button id="run-stop" title="Stop the program" disabled>&#9632; Stop</button>
+        <button id="run-clear" title="Clear">Clear</button>
+      </span>
+      <span id="term-tools" class="hidden">
+        <button id="term-int" title="Stop the running command (Ctrl+C)">Ctrl+C</button>
+        <button id="term-clear" title="Clear">Clear</button>
+      </span>
     </div>
-    <div id="bottom-terminal" class="bottom-body">
+    <div id="bottom-run" class="bottom-body">
+      <pre id="run-out" tabindex="0"><span class="muted">Press &#9654; Run to run the open file. Only your program's output appears here.</span></pre>
+      <div id="run-line" class="hidden"><span class="prompt">answer &gt;</span><input id="run-in" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="the program is asking: type your answer and press Enter"></div>
+    </div>
+    <div id="bottom-terminal" class="bottom-body hidden">
       <pre id="term-out" tabindex="0"></pre>
       <div id="term-line"><span class="prompt">&gt;</span><input id="term-in" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="type a command, e.g. pulse libs"></div>
     </div>

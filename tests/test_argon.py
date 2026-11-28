@@ -333,5 +333,52 @@ class ArgonServer(unittest.TestCase):
         self.assertIn("pulse 1.", text)
 
 
+    @unittest.skipIf(os.name == "nt", "pty terminal is for Linux, Termux and macOS")
+    def test_terminal_skips_personal_startup_files(self):
+        home = tempfile.mkdtemp()
+        with open(os.path.join(home, ".bashrc"), "w") as fh:
+            fh.write('echo "STARTUP-FILE-RAN"\n')
+        old = os.environ.get("HOME")
+        os.environ["HOME"] = home
+        try:
+            st, r = self.call("term/start", {})
+        finally:
+            os.environ["HOME"] = old
+        tid = r["id"]
+        self.call("term/write", {"id": tid, "data": "echo READY-$((40+2))\n"})
+        text, since, deadline = "", 0, time.time() + 15
+        while time.time() < deadline and "READY-42" not in text:
+            st, r = self.call("term/read", {"id": tid, "since": since})
+            text += r["data"]
+            since = r["next"]
+        self.call("term/close", {"id": tid})
+        shutil.rmtree(home, ignore_errors=True)
+        self.assertIn("READY-42", text)
+        self.assertNotIn("STARTUP-FILE-RAN", text)
+
+    @unittest.skipIf(os.name == "nt", "pty terminal is for Linux, Termux and macOS")
+    def test_run_window_shows_only_program_output(self):
+        with open(os.path.join(self.dir, "ask.pulse"), "w") as fh:
+            fh.write('class Child { kg weight; }\nvar c = form(Child);\necho "Dose: " + c.weight * 15 mg/kg;\n')
+        st, r = self.call("run/start", {"path": "ask.pulse", "what": "run"})
+        self.assertEqual(r["command"], "pulse run ask.pulse")
+        tid, text, since, code = r["id"], "", 0, None
+        deadline = time.time() + 20
+        answered = False
+        while time.time() < deadline:
+            st, r = self.call("term/read", {"id": tid, "since": since})
+            text += r["data"]
+            since = r["next"]
+            if "weight (kg)" in text and not answered:
+                self.call("term/write", {"id": tid, "data": "16 kg\n"})
+                answered = True
+            if r["closed"]:
+                code = r["code"]
+                break
+        self.assertIn("Dose: 240 mg", text)
+        self.assertEqual(code, 0)
+        self.assertNotIn("$ ", text.split("Enter a new Child")[0])      # no shell prompt before the program
+
+
 if __name__ == "__main__":
     unittest.main()
