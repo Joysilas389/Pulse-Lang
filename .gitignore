@@ -5,3 +5,4 @@ build/
 dist/
 .venv/
 examples/fever/given_doses.json
+examples/ehr/ward.db

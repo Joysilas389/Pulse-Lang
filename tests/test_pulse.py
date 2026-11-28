@@ -1207,6 +1207,128 @@ class ClinicExamples(unittest.TestCase):
         self.assertNotIn("Esi Mensah", "\n".join(out))
 
 
+# ---- v0.9: EHR foundations -----------------------------------------------------------
+class Ehr(unittest.TestCase):
+    def setUp(self):
+        import shutil
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+        shutil.copy(os.path.join(EX, "ehr", "ward.pulse"), self.dir)
+        self.path = os.path.join(self.dir, "ward.pulse")
+        with open(self.path, encoding="utf-8") as fh:
+            self.src = fh.read()
+
+    def go(self, answers, user=("Akua Mensah", "Nurse"), mock=None, src=None):
+        from pulse.interpreter import Interpreter
+        from pulse.model import ScriptedProvider
+        prog, syms, _ = compile_source(src or self.src, self.path)
+        out = []
+        queue = list(answers)
+        model = ScriptedProvider(mock or os.path.join(EX, "ehr", "answers.json"))
+        Interpreter(syms, out.append, model=model, ask=lambda kind, spec: queue.pop(0),
+                    user={"name": user[0], "role": user[1]} if user else None).run(prog)
+        return out
+
+    ADMIT = ["Admit a child", {"name": "Abena Owusu", "phone": "024 555 0199", "age": "4", "weight": "16"}]
+    NOTE = ["Add a nurse's note", "0", {"text": "Abena Owusu is hot, mother on 024 555 0199. T 38.9C, HR 140, SpO2 97%."}]
+
+    def test_records_survive_between_runs(self):
+        self.assertEqual(self.go(self.ADMIT + ["yes"]), ["Admitted as Child/1."])
+        out = self.go(self.NOTE)
+        self.assertEqual(out[1], "Note as stored: [NAME] is hot, mother on [PHONE]. T 38.9C, HR 140, SpO2 97%.")
+        out = self.go(["Fever medicine", "0", {"approve": True}])
+        self.assertEqual(out[-1], "ADMINISTERED 240 mg (signed off by Akua Mensah (Nurse))")
+        # a second dose in the next run is blocked by the schedule, using the saved history
+        out = self.go(["Fever medicine", "0"])
+        self.assertEqual(out[-1], "Not possible: [schedule: the last dose was less than 4 hours ago]")
+        out = self.go(["View a chart", "0"])
+        self.assertEqual(out[0], "Child/1: age 4, weight 16 kg, consent [treatment, ai]")
+        self.assertTrue(out[-1].endswith("240 mg paracetamol, signed off by Akua Mensah (Nurse)"))
+        self.assertNotIn("Abena", "\n".join(out))
+
+    def test_failed_run_saves_nothing(self):
+        with self.assertRaises(PulseError):
+            self.go(["Admit a child", {"name": "A", "age": "4", "weight": "200"}])
+        self.assertEqual(self.go(["View a chart"]), ["No children admitted yet."])
+
+    def test_role_must_match(self):
+        self.go(self.ADMIT + ["yes"])
+        self.go(self.NOTE)
+        out = self.go(["Fever medicine", "0"], user=("Kojo Boateng", "Records clerk"))
+        self.assertEqual(out[-2:], ["Needs sign-off by Nurse or Doctor; Kojo Boateng (Records clerk) cannot approve it.",
+                                    "Not given."])
+
+    def test_no_ai_consent_blocks_the_agent(self):
+        self.go(self.ADMIT + ["no"])
+        self.go(self.NOTE)
+        out = self.go(["Fever medicine", "0"], mock=os.path.join(EX, "ehr", "answers.json"))
+        self.assertEqual(out[-1], "Not possible: [consent: the patient has not consented to AI (\"ai\")]")
+
+    def test_audit_chain_is_saved(self):
+        import sqlite3
+        from pulse.store import Store
+        self.go(self.ADMIT + ["yes"])
+        self.go(["View a chart", "0"])
+        st = Store(os.path.join(self.dir, "ward.db"))
+        self.assertTrue(st.verify_audit())
+        n = st.db.execute("SELECT COUNT(*) FROM audit").fetchone()[0]
+        st.rollback()
+        self.assertGreater(n, 4)
+        db = sqlite3.connect(os.path.join(self.dir, "ward.db"))
+        db.execute("UPDATE audit SET entry = replace(entry, 'Child', 'Xhild') WHERE seq = 2")
+        db.commit()
+        db.close()
+        st = Store(os.path.join(self.dir, "ward.db"))
+        self.assertFalse(st.verify_audit())
+        st.rollback()
+
+    def test_signoff_role_is_checked_statically(self):
+        src = """
+agent A {
+    action propose(x: Number) -> mg {
+        return 1 mg because "x"
+    }
+    constraint ok(d: mg) {
+        require d <= 1 g else "too much"
+    }
+    signoff by "Doctor"
+}
+let p = A().propose(1)
+signoff(p, by: "Akua")
+"""
+        self.assertIn("SafetyCage", [k for k, _ in errors(src)])
+        self.assertIn("SafetyCage", [k for k, _ in errors(src.replace('by: "Akua"', 'by: "Akua", role: "Nurse"'))])
+        self.assertEqual(errors(src.replace('by: "Akua"', 'by: "Dr. A", role: "Doctor"')), [])
+
+    def test_save_needs_records(self):
+        with self.assertRaises(PulseError) as cm:
+            run(PATIENT + "save(p)\n")
+        self.assertIn("records(", cm.exception.diag.message)
+
+    def test_pick_and_choose_not_in_agents(self):
+        src = """
+agent A {
+    action propose(x: Number) -> Text {
+        let t = choose("q", ["a"])
+        return t because "x"
+    }
+    constraint ok(t: Text) {
+        require t != "" else "empty"
+    }
+}
+"""
+        self.assertIn("SafetyCage", [k for k, _ in errors(src)])
+
+    def test_staff_pins(self):
+        import hashlib
+        from pulse.app import check_pin, load_staff
+        staff = load_staff(os.path.join(EX, "ehr", "staff.csv"))
+        self.assertEqual(staff["akua mensah"]["role"], "Nurse")
+        self.assertTrue(check_pin(staff["akua mensah"], "1234"))
+        self.assertFalse(check_pin(staff["akua mensah"], "0000"))
+        self.assertTrue(check_pin({"pin_sha256": hashlib.sha256(b"9").hexdigest()}, "9"))
+
+
 class Syntax(unittest.TestCase):
     def test_syntax_error_has_position(self):
         errs = errors("let x = (1 + \n")

@@ -28,7 +28,8 @@ CONSTANTS = {"HIPAA_SAFE_HARBOR": TEXT, "GDPR": TEXT}
 BUILTINS = {"consult", "panel", "resolve", "print", "text", "pseudonymize", "signoff", "administer", "round", "min", "max",
             "abs", "audit_log", "verify_audit", "now", "wait", "doses_given", "total_given",
             "load", "form", "confirm", "load_fhir", "export_fhir", "same_patient",
-            "extract", "mentions", "redact"}
+            "extract", "mentions", "redact", "records", "save", "find", "id_of", "has_consent",
+            "choose", "pick", "given_doses"}
 
 
 # ---- symbol tables (shared with the interpreter) ------------------------
@@ -1228,6 +1229,15 @@ class Checker:
             if name == "signoff":
                 if "by" not in kw or not isinstance(kw["by"][0], TextT):
                     self.err(e, "TypeError", "signoff() needs 'by: \"<clinician>\"'")
+                pt = args[0][0] if args else None
+                if isinstance(pt, ProposalT) and pt.source is not None and pt.source.owner in self.syms.agents:
+                    roles = self.syms.agents[pt.source.owner].decl.signoff_roles
+                    if roles and "role" not in kw:
+                        self.err(e, "SafetyCage", f"{pt.source.owner} proposals must be signed off by "
+                                                  f"{' or '.join(roles)}: add role: \"{roles[0]}\"")
+                    elif roles and isinstance(e.kwargs["role"], A.Str) and e.kwargs["role"].value not in roles:
+                        self.err(e.kwargs["role"], "SafetyCage", f"{pt.source.owner} proposals must be signed off by "
+                                                                 f"{' or '.join(roles)}, not {e.kwargs['role'].value}")
             return NONE, False
         if name in ("round", "abs"):
             if not args or not isinstance(args[0][0], (NumT, AnyT)):
@@ -1304,6 +1314,62 @@ class Checker:
             if self.ctx.in_agent or self.ctx.in_constraint:
                 self.err(e, "SafetyCage", "export_fhir() cannot be used inside an agent")
             return NONE, False
+        top_only = {"records", "save", "choose", "pick"}
+        if name in top_only and (self.ctx.in_agent or self.ctx.in_constraint):
+            self.err(e, "SafetyCage", f"{name}() cannot be used inside an agent",
+                     "agents propose; the main program saves records and talks to people")
+        if name == "records":
+            if len(args) != 1 or kw or not isinstance(args[0][0], TextT):
+                self.err(e, "TypeError", 'records() needs a file name, e.g. records("ward.db")')
+            return NONE, False
+        if name == "save":
+            if len(args) != 1 or kw or not isinstance(args[0][0], (InstT, AnyT)):
+                self.err(e, "TypeError", "save() needs one object, e.g. save(child)")
+            elif isinstance(args[0][0], InstT) and args[0][0].deid:
+                self.err(e, "TypeError", "save the full record, not a de-identified copy")
+            return NONE, False
+        if name == "find":
+            if len(args) != 1 or kw or not (isinstance(args[0][0], ClassRefT) and args[0][0].what == "class"):
+                self.err(e, "TypeError", "find() needs a class, e.g. find(Child)")
+                return ANY, False
+            return ListT(InstT(args[0][0].name)), False
+        if name == "given_doses":
+            if len(args) != 1 or kw or not isinstance(args[0][0], (InstT, AnyT)):
+                self.err(e, "TypeError", "given_doses() needs one patient record")
+            return ListT(TEXT), False
+        if name == "id_of":
+            if len(args) != 1 or kw or not isinstance(args[0][0], (InstT, AnyT)):
+                self.err(e, "TypeError", "id_of() needs one saved object")
+            return TEXT, False
+        if name == "has_consent":
+            if len(args) != 2 or kw or not isinstance(args[1][0], (TextT, AnyT)):
+                self.err(e, "TypeError", 'has_consent() needs a record and a purpose, e.g. has_consent(child, "research")')
+            elif isinstance(args[0][0], InstT):
+                ci = self.syms.classes[args[0][0].cls]
+                fi = ci.fields.get("consent")
+                if fi is None or not (isinstance(fi.type, ListT) and isinstance(fi.type.elem, TextT)):
+                    self.err(e, "TypeError", f"{ci.name} needs a field 'consent: List<Text>' for has_consent()")
+            return BOOL, False
+        if name == "choose":
+            if len(args) != 2 or kw or not isinstance(args[0][0], (TextT, AnyT)) or \
+                    not (isinstance(args[1][0], ListT) and isinstance(args[1][0].elem, (TextT, AnyT))):
+                self.err(e, "TypeError", 'choose() needs a question and a list of options, e.g. choose("Task?", ["Admit", "Chart"])')
+            if any(t for _, t in args):
+                self.err(e, "PHILeak", "choose() would show confidential data")
+            return TEXT, False
+        if name == "pick":
+            if len(args) != 1 or not isinstance(args[0][0], ListT) or not isinstance(args[0][0].elem, InstT):
+                self.err(e, "TypeError", 'pick() needs a list of records, e.g. pick(children, show: "name")')
+                return ANY, False
+            ci = self.syms.classes[args[0][0].elem.cls]
+            show = e.kwargs.get("show")
+            if not isinstance(show, A.Str) or show.value not in ci.fields:
+                self.err(e, "TypeError", f'pick() needs show: "<field of {ci.name}>"',
+                         "fields: " + ", ".join(ci.fields))
+            for k in kw:
+                if k not in ("show", "question"):
+                    self.err(e.kwargs[k], "TypeError", f"pick() has no parameter '{k}'")
+            return args[0][0].elem, False
         if name == "extract":
             if len(args) != 1 or not isinstance(args[0][0], (TextT, AnyT)):
                 self.err(e, "TypeError", "extract() needs a note first, e.g. extract(note, as: Vitals)")

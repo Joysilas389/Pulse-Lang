@@ -92,6 +92,7 @@ class AgentDecl(Node):
     methods: list
     constraints: list
     reviews: list = field(default_factory=list)   # ConstraintDecl-shaped review blocks
+    signoff_roles: list = field(default_factory=list)   # `signoff by "Doctor", ...`; empty = anyone
 
 
 # ---- statements --------------------------------------------------------

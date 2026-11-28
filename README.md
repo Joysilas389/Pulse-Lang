@@ -1,4 +1,4 @@
-# Pulse (v0.8 prototype)
+# Pulse (v0.9 prototype)
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
 
@@ -41,6 +41,8 @@ pulse run my_agent/main.pulse          # verify, then execute
 pulse check examples/02_privacy.pulse  # verify only
 pulse app examples/fever/fever_app.pulse --mock examples/fever/app_answers.json
                                        # run as a web page: open http://127.0.0.1:8000
+pulse app examples/ehr/ward.pulse --staff examples/ehr/staff.csv --mock examples/ehr/answers.json
+                                       # the mini EHR; sign in as Akua Mensah, PIN 1234
 sh run_demo.sh                         # every example, passing and failing
 pulse explain PHILeak                  # what an error means and how to fix it
 python3 -m unittest discover -s tests  # test suite
@@ -80,6 +82,9 @@ safety stop, such as a physiological limit or an unsigned proposal, exits with c
 | Medical language (v0.8) | `redact(note)` removes names, phones, dates and IDs from free text; `extract(note, as: Vitals)` reads "T 38.9C, HR 140, SpO2 91%" into unit-checked fields; `mentions(note, "fever")` knows "no fever" means absent |
 | AI reads notes into records (v0.8) | `consult("Read: {note}", expect: Findings)` returns a whole checked object, and constraints can compare it with Pulse's own reading |
 | Beyond medication (v0.8) | `examples/clinic/`: ETAT triage from nurses' notes, lab results from FHIR with critical-value rules, and a diagnosis team where Records, Paediatrics, Infectious Diseases and Laboratory agents work together |
+| Saved records (v0.9) | `records("ward.db")`, `save(child)`, `find(Child)`: versions kept, doses and audit log saved across runs; one run is one transaction |
+| Roles and consent (v0.9) | `signoff by "Nurse", "Doctor"` in an agent; staff sign in to `pulse app --staff staff.csv`; patients without AI consent are never sent to the model |
+| Mini EHR (v0.9) | `examples/ehr/ward.pulse`: admit children, add nurses' notes, fever medicine with schedules across days, and charts, as a phone app with sign-in |
 | App screen (v0.6) | `form(Child)` and `confirm(p, role: "Nurse")`, run in the terminal or as a phone web page with `pulse app file.pulse` (`examples/fever/fever_app.pulse`) |
 | Friendly errors | "did you mean" hints for names, fields, units and types; `pulse explain <ErrorKind>` |
 
