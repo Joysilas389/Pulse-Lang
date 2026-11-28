@@ -4,8 +4,13 @@ Pulse 2.0 can run programs on a bytecode virtual machine written in Rust. It is 
 than the Python engine on loops, recursion and number work: a benchmark of loops, recursion
 and lambdas went from 6.3 s to 0.17 s, about 37 times faster, counting the checks Python still runs first.
 
+Since Pulse 2.1 it is the default once it is built: `pulse run program.pulse` uses it, and
+quietly lets Python run anything it does not run yet. Choose an engine yourself with
+`--engine python` or `--engine rust` (which says when it falls back).
+
 ```
-python -m pulse run --engine rust program.pulse
+python -m pulse run program.pulse                  # Rust if built, otherwise Python
+python -m pulse run --engine python program.pulse  # always Python
 python -m pulse test --engine rust program_test.pulse
 ```
 
@@ -39,12 +44,17 @@ pulse: the Rust engine does not run AgentDecl yet; using the Python engine
 Runs on the Rust engine: numbers with units, text, lists, maps, sets, queues, records,
 inheritance, enums, functions, methods, lambdas, every loop, `switch`, `try`/`catch`/
 `finally`, `assert`, tests, dates, clinical codes (ICD-10, ICD-11, LOINC, SNOMED CT),
-JSON output, text files, HL7 v2 fields, `pseudonymize`, `random_seed`/`random_int`/`shuffle`.
+JSON output, text files, HL7 v2 fields, `pseudonymize`, `random_seed`/`random_int`/`shuffle`,
+and reading data with `load` (CSV), `from_json` and `read_json`, `now()` and `wait()`.
 
-Still runs on Python for now: agents and the safety cage at run time (proposals, reviews,
-sign-off, `administer`), `records()`/`save`/`find`, departments, events (`on`/`emit`),
-`consult()`, `from_json`/`read_json`, `load`, `form`, `redact`/`mentions`/`extract`, HTTP and
-`audit_log()`.
+Runs on Python: agents and the safety cage at run time (proposals, reviews, sign-off,
+`administer`), `consult()`, `records()`/`save`/`find`, departments, events (`on`/`emit`),
+`form`/`confirm`/`choose`/`pick`, `redact`/`mentions`/`extract`, HTTP and `audit_log()`.
+
+The safety cage stays on Python on purpose. It is the part of Pulse that decides whether a
+dose may be given, so it has one implementation that is reviewed and tested, not two that
+could drift apart. These programs spend their time waiting for an AI model, a database or a
+person, not computing, so a faster engine would not make them noticeably quicker.
 
 29 of the 30 libraries in the registry run their tests on the Rust engine.
 

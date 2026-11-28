@@ -95,10 +95,11 @@ phone's or computer's browser. Chapter 22 explains every part of Argon.
 
 | Command | What it does |
 | :--- | :--- |
-| `pulse run file.pulse` | checks the program, then runs it |
+| `pulse run file.pulse` | checks the program, then runs it (on the fast Rust engine once it is built, see `docs/ENGINE.md`) |
 | `pulse check file.pulse` | only checks it (runs nothing) |
 | `pulse test file.pulse` | runs the `test` blocks in the file (chapter 19) |
-| `pulse run --engine rust file.pulse` | the same checks, then runs it on the faster Rust engine (`docs/ENGINE.md`) |
+| `pulse fmt file.pulse` | tidies the layout: indentation, spaces, blank lines (never changes what the code means) |
+| `pulse repl` | try Pulse one line at a time; every line gets the same checks as a whole program |
 | `pulse explain PHILeak` | explains an error and how to fix it |
 | `pulse audit file.pulse` | a compliance report: confidential fields, `declassify` releases, agents, library hashes |
 | `pulse new myproject` | starts a new project folder with a sample program |

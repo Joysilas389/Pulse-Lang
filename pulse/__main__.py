@@ -104,11 +104,15 @@ def cmd_app(path: str, mock: str | None, port: int, host: str, staff_file: str |
 
 
 def _rust_engine(engine: str):
-    """The pulse-engine path for --engine rust, None for the Python engine, False if it is missing."""
-    if engine != "rust":
+    """The pulse-engine path to use, None for the Python engine, False if --engine rust and it is missing.
+
+    auto (the default): the Rust engine when it is built, otherwise Python, without a word."""
+    if engine == "python":
         return None
     from .engine import find_engine
     exe = find_engine()
+    if exe is None and engine == "auto":
+        return None
     if exe is None:
         print("pulse: the Rust engine is not built. Build it with:  cd engine && cargo build --release\n"
               "       (in Termux first: pkg install rust)", file=sys.stderr)
@@ -118,7 +122,7 @@ def _rust_engine(engine: str):
 
 def cmd_run(path: str, check_only: bool, mock: str | None = None,
             user_name: str | None = None, user_role: str | None = None, user_dept: str | None = None,
-            engine: str = "python") -> int:
+            engine: str = "auto") -> int:
     compiled = _compile(path)
     if compiled is None:
         return 1
@@ -135,7 +139,8 @@ def cmd_run(path: str, check_only: bool, mock: str | None = None,
             rust_run(prog, syms, exe)
             return 0
         except Unsupported as u:
-            print(f"pulse: the Rust engine does not run {u} yet; using the Python engine", file=sys.stderr)
+            if engine == "rust":
+                print(f"pulse: the Rust engine does not run {u} yet; using the Python engine", file=sys.stderr)
         except PulseError as e:
             sys.stdout.flush()
             print(e.diag.render(src, path, sources).replace(" error ", " runtime error ", 1), file=sys.stderr)
@@ -240,7 +245,7 @@ def cmd_call(path: str, name: str, data: str, mock, staff_file, user, pin) -> in
     return 0 if code == 200 else 2
 
 
-def cmd_test(path: str, mock, engine: str = "python") -> int:
+def cmd_test(path: str, mock, engine: str = "auto") -> int:
     """Run the program's 'test "name" { ... }' blocks (not its main code)."""
     compiled = _compile(path)
     if compiled is None:
@@ -265,7 +270,8 @@ def cmd_test(path: str, mock, engine: str = "python") -> int:
         try:
             results = rust_tests(prog, syms, exe)
         except Unsupported as u:
-            print(f"pulse: the Rust engine does not run {u} yet; using the Python engine", file=sys.stderr)
+            if engine == "rust":
+                print(f"pulse: the Rust engine does not run {u} yet; using the Python engine", file=sys.stderr)
     if results is None:
         results = interp.run_tests(prog)
     for name, err in results:
@@ -278,6 +284,45 @@ def cmd_test(path: str, mock, engine: str = "python") -> int:
     total = len(syms.tests)
     print(f"\n{total - failed} passed, {failed} failed")
     return 0 if failed == 0 else 2
+
+
+def cmd_fmt(paths: list, check: bool, stdout: bool) -> int:
+    """Tidy the layout of .pulse files (pulse fmt)."""
+    from .errors import PulseError as _PE
+    from .fmt import format_source, same_tokens
+    changed = 0
+    for path in paths:
+        src = _read(path)
+        if src is None:
+            return 1
+        try:
+            new = format_source(src)
+            ok = same_tokens(src, new)
+        except _PE as e:
+            print(e.diag.render(src, path, {}), file=sys.stderr)
+            return 1
+        if not ok:
+            print(f"pulse fmt: {path}: left unchanged (tidying would change its tokens; please report this)",
+                  file=sys.stderr)
+            return 1
+        if stdout:
+            print(new, end="")
+            continue
+        if new != src:
+            changed += 1
+            if check:
+                print(f"{path}: would be tidied")
+            else:
+                with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(new)
+                print(f"tidied {path}")
+    if check:
+        if changed == 0:
+            print("all files are tidy")
+        return 1 if changed else 0
+    if not stdout and changed == 0:
+        print("already tidy")
+    return 0
 
 
 def cmd_doc(path: str, out: str | None) -> int:
@@ -501,8 +546,8 @@ def main(argv=None) -> int:
     p_run.add_argument("--user", metavar="NAME", help="who is running it (used by confirm() and the audit log)")
     p_run.add_argument("--role", metavar="ROLE", default="Clinician", help="their role, e.g. Nurse or Doctor")
     p_run.add_argument("--department", metavar="NAME", help="their department, e.g. Emergency")
-    p_run.add_argument("--engine", choices=["python", "rust"], default="python",
-                       help="rust: the faster v2.0 engine (falls back to Python for what it does not run yet)")
+    p_run.add_argument("--engine", choices=["auto", "python", "rust"], default="auto",
+                       help="auto (default): the Rust engine if it is built, else Python; python or rust to choose")
     p_serve = sub.add_parser("serve", help="answer 'api function' calls as a JSON web service (for PHP, Java, ...)")
     p_serve.add_argument("file")
     p_serve.add_argument("--mock", metavar="ANSWERS.json", help="answer consult() calls from a JSON file")
@@ -519,9 +564,14 @@ def main(argv=None) -> int:
     p_call.add_argument("--pin", metavar="PIN")
     p_test = sub.add_parser("test", help="run the test \"...\" { } blocks in a .pulse file")
     p_test.add_argument("file")
-    p_test.add_argument("--engine", choices=["python", "rust"], default="python",
-                        help="rust: the faster v2.0 engine (falls back to Python for what it does not run yet)")
+    p_test.add_argument("--engine", choices=["auto", "python", "rust"], default="auto",
+                        help="auto (default): the Rust engine if it is built, else Python; python or rust to choose")
     p_test.add_argument("--mock", metavar="ANSWERS.json")
+    sub.add_parser("repl", help="try Pulse one line at a time")
+    p_fmt = sub.add_parser("fmt", help="tidy the layout of .pulse files (indentation, spaces, blank lines)")
+    p_fmt.add_argument("files", nargs="+")
+    p_fmt.add_argument("--check", action="store_true", help="only report files that would change (exit 1 if any)")
+    p_fmt.add_argument("--stdout", action="store_true", help="print the tidied code instead of writing the file")
     p_doc = sub.add_parser("doc", help="write a Markdown clinical safety summary of a .pulse file")
     p_doc.add_argument("file")
     p_doc.add_argument("-o", "--out", metavar="FILE.md", help="where to write it (default: <file>_safety.md; - for screen)")
@@ -558,6 +608,11 @@ def main(argv=None) -> int:
         return cmd_test(ns.file, ns.mock, ns.engine)
     if ns.command == "check":
         return cmd_run(ns.file, True)
+    if ns.command == "repl":
+        from .repl import main as repl_main
+        return repl_main()
+    if ns.command == "fmt":
+        return cmd_fmt(ns.files, ns.check, ns.stdout)
     if ns.command == "doc":
         return cmd_doc(ns.file, ns.out)
     if ns.command == "audit":

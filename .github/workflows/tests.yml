@@ -42,6 +42,8 @@ jobs:
         run: python tools/engine_check.py -v
       - name: Engine tests
         run: python -m unittest tests.test_engine -v
+      - name: The guide's examples on the Rust engine (the default once it is built)
+        run: python tools/guide_check.py
 
   # The same tests on other systems, including ARM64 (like phones running Termux). The golden
   # randomisation test proves random_seed() gives identical lists everywhere.

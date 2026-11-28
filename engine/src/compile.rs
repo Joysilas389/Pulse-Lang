@@ -103,6 +103,8 @@ pub struct NumType {
 }
 
 pub struct FieldInfo {
+    pub ty: J,
+    pub default: Option<u32>,
     pub name: String,
     pub confidential: bool,
     pub num: Option<u32>,
@@ -135,6 +137,7 @@ pub struct Program {
     pub tests: Vec<(String, u32)>,
     pub unsupported_items: Vec<String>,
     pub code_names: HashMap<String, HashMap<String, String>>,
+    pub types: Vec<J>,
 }
 
 impl Program {
@@ -160,6 +163,7 @@ pub const BUILTINS: &[&str] = &[
     "age_months", "age_days", "random_seed", "random_int", "shuffle", "declassify", "log",
     "to_json", "write_json", "read_text", "write_text", "append_text", "file_exists", "set", "queue",
     "hl7_field", "hl7_segments", "pseudonymize", "ICD10", "ICD11", "LOINC", "SNOMED",
+    "load", "from_json", "read_json", "now", "wait",
 ];
 
 struct Loop {
@@ -241,6 +245,7 @@ impl<'a> Compiler<'a> {
                 tests: vec![],
                 unsupported_items: vec![],
                 code_names: HashMap::new(),
+                types: vec![],
             },
             st: vec![],
             func_ids: HashMap::new(),
@@ -415,6 +420,8 @@ impl<'a> Compiler<'a> {
             for (i, f) in c["fields"].as_array().into_iter().flatten().enumerate() {
                 field_index.insert(s(f, "name").to_string(), i);
                 fields.push(FieldInfo {
+                    ty: f["type"].clone(),
+                    default: None,
                     name: s(f, "name").to_string(),
                     confidential: f["confidential"].as_bool().unwrap_or(false),
                     num: None,
@@ -446,6 +453,11 @@ impl<'a> Compiler<'a> {
             for (i, f) in c["fields"].as_array().into_iter().flatten().enumerate() {
                 let num = self.numtype(&f["num"]);
                 self.p.classes[cid].fields[i].num = num;
+                if !f["default"].is_null() {
+                    let d = f["default"].clone();
+                    let id = self.thunk(&format!("{cname}.{} default", s(f, "name")), |c| c.expr(&d));
+                    self.p.classes[cid].fields[i].default = Some(id);
+                }
                 if !f["lo"].is_null() && !f["hi"].is_null() {
                     let id = self.thunk(&format!("{cname}.{} limits", s(f, "name")), |c| {
                         c.expr(&f["lo"]);
@@ -1194,6 +1206,8 @@ impl<'a> Compiler<'a> {
                     let cs = self.callsite(fid, &name, np, kw, n);
                     self.st.last_mut().unwrap().calls.push(fid);
                     self.emit(Op::Call(cs));
+                } else if name == "load" || name == "from_json" || name == "read_json" {
+                    self.reader_call(&name, n);
                 } else if let Some(bid) = BUILTINS.iter().position(|b| *b == name) {
                     let (np, kw) = self.args(n);
                     let cs = self.callsite(bid as u32, &name, np, kw, n);
@@ -1212,6 +1226,45 @@ impl<'a> Compiler<'a> {
             }
             other => self.unsupported(&format!("call of {other}")),
         }
+    }
+
+    /// load(Class, from: "file.csv"), from_json(text, as: Type), read_json(path, as: Type):
+    /// the class or type is not a value, so it travels in the call site.
+    fn reader_call(&mut self, name: &str, n: &J) {
+        let bid = BUILTINS.iter().position(|b| *b == name).unwrap() as u32;
+        let args = n["args"].as_array().cloned().unwrap_or_default();
+        let kwargs: Vec<(String, J)> = n["kwargs"].as_array().into_iter().flatten()
+            .map(|p| (p[0].as_str().unwrap_or("").to_string(), p[1].clone())).collect();
+        let marker = if name == "load" {
+            let cname = args.first().map(|a| s(a, "name").to_string()).unwrap_or_default();
+            match self.p.class_ids.get(&cname) {
+                Some(&cid) => format!("#class{cid}"),
+                None => return self.unsupported("load() of something that is not a class"),
+            }
+        } else {
+            match n.get("as_type") {
+                Some(t) => {
+                    self.p.types.push(t.clone());
+                    format!("#type{}", self.p.types.len() - 1)
+                }
+                None => return self.unsupported(&format!("{name}() type")),
+            }
+        };
+        let mut npos = 0;
+        if name == "load" {
+            match kwargs.iter().find(|k| k.0 == "from") {
+                Some((_, e)) => self.expr(e),
+                None => return self.unsupported("load() without from:"),
+            }
+            npos = 1;
+        } else {
+            for a in &args {
+                self.expr(a);
+                npos += 1;
+            }
+        }
+        let cs = self.callsite(bid, name, npos, vec![marker], n);
+        self.emit(Op::Builtin(cs));
     }
 
     fn construct(&mut self, cid: u32, n: &J) {

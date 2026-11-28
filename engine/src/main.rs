@@ -9,6 +9,7 @@
 mod builtins;
 mod compile;
 mod extra;
+mod read;
 mod value;
 mod vm;
 
@@ -21,6 +22,9 @@ fn reachable(p: &compile::Program, roots: &[u32]) -> HashSet<u32> {
     for c in &p.classes {
         for f in &c.fields {
             if let Some(t) = f.limits {
+                todo.push(t);
+            }
+            if let Some(t) = f.default {
                 todo.push(t);
             }
         }
@@ -58,6 +62,17 @@ fn err_json(p: &compile::Program, e: &vm::PErr) -> String {
     )
 }
 
+/// Messages for Pulse itself (errors, "unsupported") go to the file named by the second
+/// argument when there is one, so the program's own standard error passes straight through.
+fn report(msg: &str) {
+    if let Some(path) = std::env::args().nth(2) {
+        if std::fs::write(&path, format!("{msg}\n")).is_ok() {
+            return;
+        }
+    }
+    eprintln!("{msg}");
+}
+
 fn real_main() -> i32 {
     let mode = std::env::args().nth(1).unwrap_or_else(|| "run".into());
     let mut input = String::new();
@@ -73,12 +88,12 @@ fn real_main() -> i32 {
         }
     };
     if j["format"].as_u64() != Some(1) {
-        eprintln!("unsupported: program format");
+        report("unsupported: program format");
         return 3;
     }
     let p = compile::Compiler::new(&j).compile();
     if let Some(item) = p.unsupported_items.first() {
-        eprintln!("unsupported: {item}");
+        report(&format!("unsupported: {item}"));
         return 3;
     }
     let mut roots = vec![p.global_init];
@@ -92,7 +107,7 @@ fn real_main() -> i32 {
     ids.sort();
     for f in ids {
         if let Some(u) = p.funcs[*f as usize].unsupported.first() {
-            eprintln!("unsupported: {u}");
+            report(&format!("unsupported: {u}"));
             return 3;
         }
     }
@@ -104,7 +119,7 @@ fn real_main() -> i32 {
     let mut machine = vm::Vm::new(p, out);
     if let Err(e) = machine.init_globals() {
         let _ = machine.out.flush();
-        eprintln!("{}", err_json(&machine.p, &e));
+        report(&err_json(&machine.p, &e));
         return if e.kind == "Unsupported" { 3 } else { 2 };
     }
     if mode == "test" {
@@ -112,11 +127,12 @@ fn real_main() -> i32 {
         let tests: Vec<(String, u32)> = machine.p.tests.clone();
         let mut lines = vec![];
         for (name, f) in tests {
+            *machine.clock() = 0.0;
             let line = match machine.call(f, vec![]) {
                 Ok(_) => format!("{{\"name\":{},\"error\":null}}", json_str(&name)),
                 Err(e) => {
                     if e.kind == "Unsupported" || e.kind == "InternalError" {
-                        eprintln!("unsupported: {}", e.msg);
+                        report(&format!("unsupported: {}", e.msg));
                         return 3;
                     }
                     format!("{{\"name\":{},\"error\":{}}}", json_str(&name), err_json(&machine.p, &e))
@@ -136,7 +152,7 @@ fn real_main() -> i32 {
     match r {
         Ok(_) => 0,
         Err(e) => {
-            eprintln!("{}", err_json(&machine.p, &e));
+            report(&err_json(&machine.p, &e));
             2
         }
     }

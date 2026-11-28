@@ -241,7 +241,7 @@ function makeEditor() {
   };
   ta.addEventListener("scroll", E.sync);
   ta.addEventListener("input", () => { E.render(); onEdit(); completeUpdate(); });
-  ["click", "keyup", "select"].forEach(ev => ta.addEventListener(ev, () => { E.sync(); if (ev === "click") completeHide(); }));
+  ["click", "keyup", "select"].forEach(ev => ta.addEventListener(ev, () => { E.sync(); if (ev === "click") completeHide(); infoSoon(); }));
   ta.addEventListener("keydown", e => editorKey(e, E));
   gutter.addEventListener("mousemove", e => {
     const g = e.target.closest(".gl"); const tab = E.tab;
@@ -358,6 +358,26 @@ function completeUpdate(force = false) {
     .map(([w, kind]) => ({ label: w, insert: w, kind, detail: "", back: 0 }));
   completeShow(items, a - word.length, null);
 }
+// ---- info bar: what the word at the cursor is (type, units, confidential?) -----------------------
+let infoTimer = null, infoSeq = 0;
+function infoSoon() {
+  clearTimeout(infoTimer);
+  infoTimer = setTimeout(infoUpdate, 350);
+}
+function infoUpdate() {
+  const bar = $("#infobar"); if (!bar) return;
+  const ta = editor.ta, tab = editor.tab;
+  if (!tab || !tab.path || !tab.path.endsWith(".pulse")) { bar.textContent = ""; bar.className = ""; return; }
+  const seq = ++infoSeq, offset = ta.selectionStart;
+  api("hover", { path: tab.path, content: ta.value, offset }).then(r => {
+    if (seq !== infoSeq) return;
+    const text = r.text || "";
+    bar.textContent = text;
+    bar.className = /confidential/.test(text) ? "phi" : "";
+    bar.title = text;
+  }).catch(() => {});
+}
+
 function completeDot() {
   const ta = editor.ta, tab = editor.tab, seq = ++compSeq;
   const offset = ta.selectionStart;

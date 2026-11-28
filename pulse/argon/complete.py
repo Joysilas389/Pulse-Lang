@@ -388,3 +388,90 @@ def rank(items: list, partial: str) -> list:
     out = [i for i in items if i["label"].lower().startswith(p)] if p else list(items)
     out.sort(key=lambda i: (i["rank"], i["label"].lower()))
     return out
+
+
+# ---- hover: what is the word at the cursor? ------------------------------------------------------
+def _phi_class(syms, t) -> bool:
+    name = getattr(t, "cls", None)
+    ci = syms.classes.get(name) if name else None
+    return bool(ci and ci.has_phi and not getattr(t, "deid", False))
+
+
+def _type_text(t) -> str:
+    return t.describe() if hasattr(t, "describe") else str(t)
+
+
+def hover(compiled, path: str, content: str, offset: int, lib_root: str | None = None) -> dict:
+    """{"text": what the word at `offset` is (type, units, confidential?), or None}."""
+    from ..units import UNITS, format_units, is_unit
+    offset = max(0, min(offset, len(content)))
+    a = offset
+    while a > 0 and (content[a - 1].isalnum() or content[a - 1] == "_"):
+        a -= 1
+    b = offset
+    while b < len(content) and (content[b].isalnum() or content[b] == "_"):
+        b += 1
+    word = content[a:b]
+    if not word or word[0].isdigit():
+        return {"text": None}
+    before = content[:a]
+    line_text = before[before.rfind("\n") + 1:]
+    if "//" in line_text or line_text.count('"') % 2 == 1 or line_text.count("'") % 2 == 1:
+        return {"text": None}
+    line = before.count("\n") + 1
+    called = content[b:].lstrip().startswith("(")
+    # a unit after a number: 250 mg
+    if is_unit(word) and re.search(r"[0-9.)]\s*$", before):
+        scale, dims = UNITS[word]
+        from ..units import dim_name, dims_of
+        what = dim_name(dims_of({word: 1})) or "a ratio"
+        return {"text": f"{word}: a unit of {what}; Pulse converts it to any other unit of {what} for you"}
+    if compiled is None:
+        return {"text": None}
+    prog, syms = compiled
+    c = Completer(prog, syms, path, lib_root, before)
+    segs = []
+    if before.endswith("."):
+        segs = chain_before(before[:-1]) or []
+        if not segs:
+            return {"text": None}
+    segs = segs + [(word, called)]
+    S = syms
+    if len(segs) == 1:
+        if word in S.functions:
+            mi = S.functions[word]
+            doc = getattr(mi.decl, "doc", None)
+            return {"text": f"function {word}{sig(mi.params, mi.ret)}" + (f"\n{doc}" if doc else "")}
+        if word in S.classes and not c.var_type(word, line):
+            ci = S.classes[word]
+            fields = ", ".join(("confidential " if fi.confidential else "") + f"{n}: {fi.type}" for n, fi in ci.fields.items())
+            doc = getattr(ci.decl, "doc", None)
+            note = "\nholds confidential patient data: printing or sending it needs declassify()" if ci.has_phi else ""
+            return {"text": f"class {word}({fields}){note}" + (f"\n{doc}" if doc else "")}
+        if word in S.enums and not c.var_type(word, line):
+            return {"text": f"enum {word}: " + ", ".join(S.enums[word].values)}
+    t = c.resolve(segs, line)
+    if t is None:
+        return {"text": None}
+    kind = "function result" if called else ("field" if len(segs) > 1 else "variable")
+    text = f"{word}: {_type_text(t)}  ({kind})"
+    tainted = False
+    if len(segs) == 1 and not called:
+        best = None
+        for n, _t, ln, f in S.decls:
+            if n == word and ln <= line and (not f or os.path.realpath(f) == c.path):
+                if best is None or ln >= best[0]:
+                    best = (ln, f)
+        if best is not None and (word, best[0], best[1]) in S.tainted:
+            tainted = True
+    if len(segs) > 1:
+        owner = c.resolve(segs[:-1], line)
+        oname = getattr(owner, "cls", None)
+        ci = S.classes.get(oname) if oname else None
+        if ci and word in ci.fields and ci.fields[word].confidential:
+            tainted = True
+    if tainted:
+        text += "\nconfidential patient data: it cannot be printed, saved to a file or sent without declassify()"
+    elif _phi_class(S, t):
+        text += "\na record with confidential fields: print .deidentify() or single plain fields instead"
+    return {"text": text, "type": str(t)}

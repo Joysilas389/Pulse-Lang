@@ -325,6 +325,18 @@ class Argon:
                 compiled = self.compiled.get(os.path.realpath(p))
         return complete(compiled, p, content, offset, library_root(os.path.dirname(p) or self.root))
 
+    def hover(self, rel: str, content: str, offset: int) -> dict:
+        """What the word at `offset` is: its type and units, and whether it is confidential."""
+        from .complete import hover
+        from ..packages import library_root
+        p = self.path(rel, must_exist=False)
+        try:
+            prog, syms, _ = compile_source(content, p)
+            compiled = self.compiled[os.path.realpath(p)] = (prog, syms)
+        except (CompileErrors, PulseError, RecursionError):
+            compiled = self.compiled.get(os.path.realpath(p))
+        return hover(compiled, p, content, int(offset), library_root(os.path.dirname(p) or self.root))
+
     def _diag(self, d) -> dict:
         f = d.file
         if f:
@@ -616,6 +628,8 @@ def make_handler(app: Argon):
                 return app.check(d.get("path", "untitled.pulse"), d.get("content", ""))
             if route == "complete":
                 return app.complete(d.get("path", ""), d.get("content", ""), d.get("offset", 0))
+            if route == "hover":
+                return app.hover(d.get("path", ""), d.get("content", ""), d.get("offset", 0))
             if route == "simulate":
                 return app.simulate(d.get("path", "untitled.pulse"), d.get("content", ""))
             if route == "doc":
