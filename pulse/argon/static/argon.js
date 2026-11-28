@@ -32,6 +32,28 @@ function el(tag, attrs = {}, ...kids) {
 }
 function status(msg) { $("#st-msg").textContent = msg; }
 
+// Copy a panel's text: the selected part if there is one inside it, else everything.
+async function copyPane(sel, btn) {
+  const box = $(sel), pick = window.getSelection();
+  let text = "";
+  if (pick && !pick.isCollapsed && box.contains(pick.anchorNode) && box.contains(pick.focusNode)) text = pick.toString();
+  if (!text) text = box.innerText;
+  text = text.replace(/\s+$/, "");
+  if (!text) { status("Nothing to copy yet"); return; }
+  let ok = false;
+  try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); ok = true; } } catch (e) {}
+  if (!ok) {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.append(ta); ta.select(); ta.setSelectionRange(0, text.length);
+    try { ok = document.execCommand("copy"); } catch (e) {}
+    ta.remove();
+  }
+  const lines = text.split("\n").length;
+  status(ok ? `Copied ${lines} line${lines === 1 ? "" : "s"}` : "Copy failed: select the text and use your device's copy");
+  if (btn && ok) { const old = btn.innerHTML; btn.textContent = "\u2713 Copied"; setTimeout(() => { btn.innerHTML = old; }, 1200); }
+}
+
 // ---- Pulse language data -------------------------------------------------------------
 const KEYWORDS = ["import", "class", "inherits", "extends", "confidential", "limit", "action", "agent", "constraint",
   "require", "else", "let", "if", "for", "in", "return", "because", "true", "false", "and", "or", "not", "type",
@@ -890,6 +912,8 @@ async function start() {
   $("#modal-close").addEventListener("click", () => $("#modal").classList.add("hidden"));
   $("#modal").addEventListener("click", e => { if (e.target.id === "modal") $("#modal").classList.add("hidden"); });
   $("#term-int").addEventListener("click", () => S.term && api("term/interrupt", { id: S.term }));
+  $("#term-copy").addEventListener("click", e => copyPane("#term-out", e.currentTarget));
+  $("#run-copy").addEventListener("click", e => copyPane("#run-out", e.currentTarget));
   $("#term-clear").addEventListener("click", () => { $("#term-out").textContent = ""; });
   $("#term-in").addEventListener("keydown", async e => {
     const inp = e.target;

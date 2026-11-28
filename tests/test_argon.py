@@ -255,6 +255,13 @@ class ArgonServer(unittest.TestCase):
         self.assertEqual(r.status, 200)
         self.assertIn(b"Argon", body)
         self.assertIn("frame-ancestors 'none'", r.getheader("Content-Security-Policy"))
+        # both output panels have a Copy button wired up
+        self.assertIn(b'id="run-copy"', body)
+        self.assertIn(b'id="term-copy"', body)
+        c.request("GET", "/argon.js")
+        js = c.getresponse().read()
+        self.assertIn(b'copyPane("#term-out"', js)
+        self.assertIn(b'copyPane("#run-out"', js)
 
     def test_paths_stay_inside_project(self):
         self.assertEqual(self.call("file?path=../../etc/passwd")[0], 403)
