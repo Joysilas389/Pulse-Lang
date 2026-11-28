@@ -1,0 +1,129 @@
+// Diagnosis support with a team of department agents (Pulse v0.8).
+//
+//   Records agent        Claude reads the note into a checked Findings record
+//   Paediatrics agent    Claude proposes a differential diagnosis and plan
+//   Infectious diseases  reviews it (rules)      } any objection opens a conflict that
+//   Laboratory           reviews it (rules)      } a named consultant must resolve
+//
+// Real AI:  pulse run examples/clinic/diagnosis.pulse        (needs ANTHROPIC_API_KEY)
+// Offline:  pulse run --mock examples/clinic/diagnosis_answers.json examples/clinic/diagnosis.pulse
+//
+// Teaching example only: not validated for clinical use. The patient is made up.
+
+class Admission {
+    confidential name: Text
+    confidential note: Text
+}
+
+class Vitals {
+    age: Number
+    temperature: degC
+    heart_rate: bpm
+    resp_rate: breaths/min
+    spo2: percent
+}
+
+// What the Records agent must read out of the note.
+class Findings {
+    fever_days: Number
+    headache: Bool
+    vomiting: Bool
+    neck_stiffness: Bool
+    rash: Bool
+    altered_consciousness: Bool
+}
+
+agent RecordsAgent {
+    action read(note: Text) -> Findings {
+        let a = consult("Read this clinical note and record the findings. Note: {note}", expect: Findings)
+        return a.value because a.reason
+    }
+
+    // Claude's reading must agree with Pulse's own rule-based reading of the same note.
+    constraint agrees(f: Findings, note: Text) {
+        require not (mentions(note, "neck stiffness") == "present" and not f.neck_stiffness) else "the note mentions neck stiffness"
+        require not (mentions(note, "rash") == "absent" and f.rash) else "the note says there is no rash"
+        require f.fever_days <= 60 else "fever for more than 60 days is not plausible here"
+    }
+}
+
+agent PaediatricsAgent {
+    action differential(f: Findings, v: Vitals) -> Text {
+        let a = consult(
+            "Child aged {v.age} years in Ghana. Fever for {f.fever_days} days, temperature {v.temperature}, heart rate {v.heart_rate}, SpO2 {v.spo2}. Headache: {f.headache}. Vomiting: {f.vomiting}. Neck stiffness: {f.neck_stiffness}. Rash: {f.rash}. Altered consciousness: {f.altered_consciousness}. Give the three most likely diagnoses in order and the immediate investigations and treatment.",
+            expect: Text
+        )
+        return a.value because a.reason
+    }
+
+    // Red flags that must appear on the list, whatever the model thinks.
+    constraint red_flags(dx: Text, f: Findings, v: Vitals) {
+        require not (f.neck_stiffness and v.temperature >= 38 degC and not dx.upper().contains("MENINGITIS")) else "fever with neck stiffness: meningitis must be on the list"
+        require not (v.temperature >= 38 degC and not dx.upper().contains("MALARIA")) else "fever in a malaria-endemic area: malaria must be considered"
+    }
+}
+
+agent InfectiousDiseasesAgent {
+    review meningitis_workup(dx: Text, f: Findings) {
+        if dx.upper().contains("MENINGITIS") and not dx.upper().contains("LUMBAR PUNCTURE") {
+            object "suspected meningitis: plan a lumbar puncture (unless contraindicated)"
+        }
+        if dx.upper().contains("MENINGITIS") and not dx.upper().contains("CEFTRIAXONE") {
+            object "suspected bacterial meningitis: start empirical ceftriaxone without delay"
+        }
+    }
+}
+
+agent LaboratoryAgent {
+    review malaria_test(dx: Text, v: Vitals) {
+        if v.temperature >= 38 degC and not (dx.upper().contains("RDT") or dx.upper().contains("BLOOD FILM")) {
+            object "fever: confirm malaria with an RDT or blood film before treating"
+        }
+    }
+}
+
+let patient = Admission(
+    name: "Esi Mensah",
+    note: "Esi Mensah, 7 years old, from Kumasi. Fever for 3 days with severe headache and vomiting twice today. On examination neck stiffness present. No rash. Alert. T 39.2C, HR 128, RR 26, SpO2 98%."
+)
+
+let note = redact(patient.note, names: [patient.name])
+let v = extract(note, as: Vitals)
+print("Note: {note}")
+
+// 1. Records: Claude reads the note; Pulse checks the reading; a doctor confirms it.
+let reading = RecordsAgent().read(note)
+if reading.status != "pending_signoff" {
+    print("Reading rejected: {reading.violations}")
+} else {
+    signoff(reading, by: "Dr. Owusu")
+    let f = reading.value
+    print("Findings: fever {f.fever_days} days, neck stiffness {f.neck_stiffness}, rash {f.rash}")
+
+    // 2. Paediatrics proposes; 3. other departments review.
+    let dx = PaediatricsAgent().differential(f, v)
+    print("Paediatrics: {dx.value}")
+    panel(dx, InfectiousDiseasesAgent(), LaboratoryAgent())
+    print("Status: {dx.status}")
+    for r in dx.reviews {
+        print("  review: {r}")
+    }
+    for c in dx.conflicts {
+        print("  objection: {c}")
+    }
+
+    // 4. A consultant settles the conflict, then signs off.
+    if dx.status == "conflict" {
+        resolve(dx, by: "Dr. Asante (consultant)", accept: true,
+                note: "Agree. Add lumbar puncture once stable; ceftriaxone already in the plan")
+    }
+    if dx.status == "pending_signoff" {
+        signoff(dx, by: "Dr. Asante (consultant)")
+        print("Plan approved by Dr. Asante")
+    } else {
+        print("Plan not approved: {dx.status} {dx.violations}")
+    }
+}
+
+print("Audit trail:")
+audit_log()

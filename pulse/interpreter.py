@@ -18,7 +18,7 @@ from .checker import AgentInfo, Checker, ClassInfo, MethodInfo, Symbols
 from .errors import PulseError
 from .types import NumT, T
 from .model import AnthropicProvider, Expect, ModelError, ToolSpec, to_pulse_value
-from .types import BoolT, TextT
+from .types import BoolT, InstT, TextT
 from .units import Quantity, combine, dims_of, format_units
 
 
@@ -656,6 +656,15 @@ class Interpreter:
         raise AssertionError(type(f))
 
     def builtin(self, n, e: A.Call, env):
+        if n == "extract":
+            from . import nlp
+            ci = self.syms.classes[e.kwargs["as"].name]
+            text = self.eval(e.args[0], env)
+            texts = {name: nlp.measurement(text, name) for name in ci.fields}
+            obj = self.build_from_text(e, ci, texts, "note")
+            self.record("extract", {"class": ci.name,
+                                    "found": ", ".join(k for k, v in texts.items() if v is not None), "line": e.line})
+            return obj
         if n in ("load", "load_fhir", "form"):        # first argument is a class name, not a value
             ci = self.syms.classes[e.args[0].name]
             if n == "load":
@@ -685,6 +694,15 @@ class Interpreter:
             return fmt(args[0])
         if n == "pseudonymize":
             return self.pseudonym(fmt(args[0]))
+        if n == "mentions":
+            from . import nlp
+            return nlp.mentions(args[0], args[1])
+        if n == "redact":
+            from . import nlp
+            text, counts = nlp.redact(args[0], kw.get("names"))
+            self.record("redact", {"removed": ", ".join(f"{k}: {v}" for k, v in counts.items()) or "nothing",
+                                   "line": e.line})
+            return text
         if n == "same_patient":
             a, b = args
             if a.ref and b.ref:
@@ -881,8 +899,11 @@ class Interpreter:
             return self.consult(e, env)
         raise AssertionError(type(e))
 
-    @staticmethod
-    def expect_for(t) -> Expect:
+    def expect_for(self, t) -> Expect:
+        if isinstance(t, InstT):
+            ci = self.syms.classes[t.cls]
+            return Expect("record", cls=ci.name, fields=[(n, self.expect_for(fi.type), fi.decl.default is not None)
+                                                         for n, fi in ci.fields.items()])
         if isinstance(t, NumT):
             return Expect("quantity", dict(t.units)) if t.units else Expect("number")
         if isinstance(t, TextT):
@@ -937,6 +958,15 @@ class Interpreter:
             value, reason = to_pulse_value(raw, expect)
         except ModelError as err:
             self.fail(e, "ModelError", str(err))
+        if expect.kind == "record":
+            ci = self.syms.classes[expect.cls]
+            texts = {n: (None if v is None else fmt(v)) for n, v in value.items()}
+            try:
+                value = self.build_from_text(e, ci, texts, "model answer")
+            except PulseError as err:
+                if err.diag.kind == "DataError":
+                    self.fail(e, "ModelError", err.diag.message)
+                raise
         name = self.model.name()
         self.record("consult", {"model": name, "prompt": prompt, "answer": fmt(value),
                                 "reason": reason, "line": e.line})

@@ -1,0 +1,75 @@
+// Emergency triage from nurses' notes (Pulse v0.8), using the WHO ETAT categories:
+// emergency, priority or queue. Pulse removes identifiers from each note, reads the vital
+// signs and danger signs out of the text, Claude proposes a category, and safety rules
+// overrule it when the numbers say otherwise.
+//
+// Real AI:  pulse run examples/clinic/triage.pulse        (needs ANTHROPIC_API_KEY)
+// Offline:  pulse run --mock examples/clinic/triage_answers.json examples/clinic/triage.pulse
+//
+// Teaching example only: not validated for clinical use. All patients are made up.
+
+class Arrival {
+    confidential name: Text
+    confidential note: Text
+}
+
+// What extract() reads out of a note. Field names tell Pulse what to look for.
+class Vitals {
+    age: Number
+    temperature: degC
+    heart_rate: bpm
+    resp_rate: breaths/min
+    spo2: percent
+}
+
+// WHO ETAT emergency signs, found with mentions(): "no convulsions" does not count.
+action emergency_signs(note: Text) -> Number {
+    let signs = ["convulsions", "unconscious", "chest indrawing", "central cyanosis", "obstructed breathing", "shock"]
+    let count = 0
+    for sign in signs {
+        if mentions(note, sign) == "present" {
+            count = count + 1
+        }
+    }
+    return count
+}
+
+agent TriageAgent {
+    action triage(v: Vitals, note: Text, signs: Number) -> Text {
+        let a = consult(
+            "Triage this child with WHO ETAT. Age {v.age} years, temperature {v.temperature}, heart rate {v.heart_rate}, respiratory rate {v.resp_rate}, SpO2 {v.spo2}. Emergency signs found in the note: {signs}. Note with identifiers removed: {note} Answer with one word: emergency, priority or queue.",
+            expect: Text
+        )
+        return a.value because a.reason
+    }
+
+    constraint categories(level: Text) {
+        require level == "emergency" or level == "priority" or level == "queue" else "must be emergency, priority or queue"
+    }
+
+    // The rules Claude cannot overrule.
+    constraint safety(level: Text, v: Vitals, signs: Number) {
+        require not (signs > 0 and level != "emergency") else "an emergency sign is in the note"
+        require not (v.spo2 < 90 percent and level != "emergency") else "SpO2 below 90%"
+        require not (v.temperature >= 39 degC and level == "queue") else "temperature 39 degC or more cannot wait in the queue"
+    }
+}
+
+let arrivals = load(Arrival, from: "arrivals.csv")
+let triage = TriageAgent()
+
+for person in arrivals {
+    let note = redact(person.note, names: [person.name])
+    let v = extract(note, as: Vitals)
+    let signs = emergency_signs(note)
+    let p = triage.triage(v, note, signs)
+    print("{note}")
+    print("  vitals: T {v.temperature}, HR {v.heart_rate}, RR {v.resp_rate}, SpO2 {v.spo2}; emergency signs: {signs}")
+    if p.status == "pending_signoff" {
+        signoff(p, by: "Triage nurse Adjoa")
+        print("  CATEGORY: {p.value} (AI: {p.trace})")
+    } else {
+        print("  AI said {p.value}, overruled: {p.violations}")
+        print("  CATEGORY: emergency (safety rule)")
+    }
+}

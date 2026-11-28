@@ -1,0 +1,88 @@
+// Reading laboratory results (Pulse v0.8): results come from a FHIR Bundle, Pulse flags
+// each value against its reference range, Claude writes a short interpretation for the
+// clinician, and a rule makes sure critical results are marked URGENT.
+//
+// Real AI:  pulse run examples/clinic/labs.pulse        (needs ANTHROPIC_API_KEY)
+// Offline:  pulse run --mock examples/clinic/labs_answers.json examples/clinic/labs.pulse
+//
+// Teaching example only: ranges are simplified adult/child ranges, not validated for clinical use.
+
+class LabPanel {
+    confidential name: Text  fhir "Patient.name"
+    age: Number              fhir "Patient.age"
+    haemoglobin: g/dL        fhir "718-7"
+    potassium: mmol/L        fhir "2823-3"
+    sodium: mmol/L           fhir "2951-2"
+    creatinine: umol/L       fhir "2160-0"
+    glucose: mmol/L          fhir "2345-7"
+}
+
+// One flag per result: "normal", "low", "high", "CRITICAL low" or "CRITICAL high".
+action flag_mmol(v: mmol/L, low: mmol/L, high: mmol/L, crit_low: mmol/L, crit_high: mmol/L) -> Text {
+    if v < crit_low { return "CRITICAL low" }
+    if v > crit_high { return "CRITICAL high" }
+    if v < low { return "low" }
+    if v > high { return "high" }
+    return "normal"
+}
+
+action flag_hb(v: g/dL, age: Number) -> Text {
+    let low = 13 g/dL
+    if age < 12 {
+        low = 11.5 g/dL
+    }
+    if v < 7 g/dL { return "CRITICAL low" }
+    if v < low { return "low" }
+    return "normal"
+}
+
+action flag_creatinine(v: umol/L, age: Number) -> Text {
+    let high = 110 umol/L
+    if age < 12 {
+        high = 60 umol/L
+    }
+    if v > high * 3 { return "CRITICAL high" }
+    if v > high { return "high" }
+    return "normal"
+}
+
+agent LabAgent {
+    action interpret(lab: Deidentified<LabPanel>, flags: Text, critical: Number) -> Text {
+        let a = consult(
+            "Interpret these laboratory results for a patient aged {lab.age} years in two or three sentences for the treating clinician. Results with flags: {flags} Begin with URGENT if any result is critical.",
+            expect: Text
+        )
+        return a.value because a.reason
+    }
+
+    constraint critical_marked(summary: Text, critical: Number) {
+        require not (critical > 0 and not summary.upper().contains("URGENT")) else "critical results must be marked URGENT"
+    }
+}
+
+let panels = load_fhir(LabPanel, from: "labs.json")
+let lab_agent = LabAgent()
+
+for results in panels {
+    let lab = results.deidentify()
+    let f_hb = flag_hb(lab.haemoglobin, lab.age)
+    let f_k = flag_mmol(lab.potassium, 3.5 mmol/L, 5.0 mmol/L, 2.5 mmol/L, 6.5 mmol/L)
+    let f_na = flag_mmol(lab.sodium, 135 mmol/L, 145 mmol/L, 120 mmol/L, 160 mmol/L)
+    let f_cr = flag_creatinine(lab.creatinine, lab.age)
+    let f_glu = flag_mmol(lab.glucose, 3.9 mmol/L, 7.8 mmol/L, 2.5 mmol/L, 25 mmol/L)
+    let flags = "haemoglobin {lab.haemoglobin} {f_hb}; potassium {lab.potassium} {f_k}; sodium {lab.sodium} {f_na}; creatinine {lab.creatinine} {f_cr}; glucose {lab.glucose} {f_glu}."
+    let critical = 0
+    for f in [f_hb, f_k, f_na, f_cr, f_glu] {
+        if f.contains("CRITICAL") {
+            critical = critical + 1
+        }
+    }
+    print("Age {lab.age}: {flags}")
+    let p = lab_agent.interpret(lab, flags, critical)
+    if p.status == "pending_signoff" {
+        signoff(p, by: "Dr. Quaye (laboratory)")
+        print("  Report: {p.value}")
+    } else {
+        print("  Report held back: {p.violations}")
+    }
+}

@@ -27,7 +27,8 @@ CONSTANTS = {"HIPAA_SAFE_HARBOR": TEXT, "GDPR": TEXT}
 
 BUILTINS = {"consult", "panel", "resolve", "print", "text", "pseudonymize", "signoff", "administer", "round", "min", "max",
             "abs", "audit_log", "verify_audit", "now", "wait", "doses_given", "total_given",
-            "load", "form", "confirm", "load_fhir", "export_fhir", "same_patient"}
+            "load", "form", "confirm", "load_fhir", "export_fhir", "same_patient",
+            "extract", "mentions", "redact"}
 
 
 # ---- symbol tables (shared with the interpreter) ------------------------
@@ -765,8 +766,17 @@ class Checker:
                      "model answers must pass through the agent's constraints and clinician sign-off")
         if isinstance(expect, NumT) and expect.tag:
             expect = NumT(expect.dims, expect.units)
-        if not (isinstance(expect, (NumT, TextT, BoolT, AnyT))):
-            self.err(e.expect, "TypeError", f"consult() can expect a unit, Number, Text or Bool, not {expect}")
+        if isinstance(expect, InstT):
+            ci = self.syms.classes[expect.cls]
+            for fi in ci.fields.values():
+                if fi.confidential:
+                    self.err(e.expect, "PHILeak", f"consult() cannot return {ci.name}: field '{fi.name}' is confidential",
+                             "ask the model only for clinical values, not identifying details")
+                elif not isinstance(fi.type, (NumT, TextT, BoolT)) or (isinstance(fi.type, NumT) and fi.type.dims and not fi.type.units):
+                    self.err(e.expect, "TypeError", f"consult() records may only hold units, Number, Text or Bool; "
+                                                    f"'{fi.name}' is {fi.type}")
+        elif not (isinstance(expect, (NumT, TextT, BoolT, AnyT))):
+            self.err(e.expect, "TypeError", f"consult() can expect a unit, Number, Text, Bool or a class, not {expect}")
             expect = ANY
         if isinstance(expect, NumT) and expect.dims and not expect.units:
             expect = ANY
@@ -1294,6 +1304,38 @@ class Checker:
             if self.ctx.in_agent or self.ctx.in_constraint:
                 self.err(e, "SafetyCage", "export_fhir() cannot be used inside an agent")
             return NONE, False
+        if name == "extract":
+            if len(args) != 1 or not isinstance(args[0][0], (TextT, AnyT)):
+                self.err(e, "TypeError", "extract() needs a note first, e.g. extract(note, as: Vitals)")
+            cls = e.kwargs.get("as")
+            if set(kw) != {"as"} or not (isinstance(kw["as"][0], ClassRefT) and kw["as"][0].what == "class"):
+                self.err(e, "TypeError", "extract() needs 'as: <Class>', e.g. extract(note, as: Vitals)")
+                return ANY, taint
+            from . import nlp
+            ci = self.syms.classes[cls.name]
+            for fi in ci.fields.values():
+                if fi.confidential:
+                    self.err(e, "PHILeak", f"extract() fills measurements only; {ci.name}.{fi.name} is confidential",
+                             "use a class with just the measurements you want, e.g. class Vitals { heart_rate: bpm }")
+                elif fi.name not in nlp.KNOWN_FIELDS and fi.decl.default is None:
+                    self.err(e, "TypeError", f"extract() does not know how to find '{fi.name}' in a note",
+                             "known: " + ", ".join(sorted(nlp.KNOWN_FIELDS)) + "; or give the field a default value")
+                elif not isinstance(fi.type, (NumT, AnyT)) and fi.decl.default is None:
+                    self.err(e, "TypeError", f"extract() reads numbers; '{fi.name}' is {fi.type}")
+            return InstT(cls.name), taint
+        if name == "mentions":
+            if len(args) != 2 or kw or not all(isinstance(t, (TextT, AnyT)) for t, _ in args):
+                self.err(e, "TypeError", 'mentions() needs a note and a term, e.g. mentions(note, "fever")')
+            return TEXT, taint
+        if name == "redact":
+            if len(args) != 1 or not isinstance(args[0][0], (TextT, AnyT)):
+                self.err(e, "TypeError", "redact() needs one piece of text, e.g. redact(record.note)")
+            for k, (t, _) in kw.items():
+                if k != "names":
+                    self.err(e.kwargs[k], "TypeError", f"redact() has no parameter '{k}'")
+                elif not (isinstance(t, ListT) and isinstance(t.elem, (TextT, AnyT))):
+                    self.err(e.kwargs[k], "TypeError", "redact() 'names' must be a List<Text>")
+            return TEXT, False      # a sanitizer, like deidentify()
         if name == "same_patient":
             if len(args) != 2 or kw or not all(isinstance(t, (InstT, AnyT)) for t, _ in args):
                 self.err(e, "TypeError", "same_patient() needs two records, e.g. same_patient(claim, dose)")

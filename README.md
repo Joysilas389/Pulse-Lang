@@ -1,4 +1,4 @@
-# Pulse (v0.7 prototype)
+# Pulse (v0.8 prototype)
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
 
@@ -77,6 +77,9 @@ safety stop, such as a physiological limit or an unsigned proposal, exits with c
 | Agents that look things up (v0.6) | `consult(..., tools: [formulary, max_daily])`: Claude can call your deterministic actions; tools can never receive patient records |
 | FHIR hospital records (v0.7) | `load_fhir(Child, from: "ward.json")` reads Patients and their latest Observations (LOINC codes, UCUM units such as lb and °F converted); `export_fhir(to: "doses.json")` saves given doses as MedicationAdministration (`examples/fever/ward_fhir.pulse`) |
 | Insurance claims audit (v0.7) | Claims load from FHIR with money units (`GHS`, `USD`, ... never mix); an agent reviews each claim with a tariff tool, and rules block paying for medicine never recorded as given (`examples/claims/`) |
+| Medical language (v0.8) | `redact(note)` removes names, phones, dates and IDs from free text; `extract(note, as: Vitals)` reads "T 38.9C, HR 140, SpO2 91%" into unit-checked fields; `mentions(note, "fever")` knows "no fever" means absent |
+| AI reads notes into records (v0.8) | `consult("Read: {note}", expect: Findings)` returns a whole checked object, and constraints can compare it with Pulse's own reading |
+| Beyond medication (v0.8) | `examples/clinic/`: ETAT triage from nurses' notes, lab results from FHIR with critical-value rules, and a diagnosis team where Records, Paediatrics, Infectious Diseases and Laboratory agents work together |
 | App screen (v0.6) | `form(Child)` and `confirm(p, role: "Nurse")`, run in the terminal or as a phone web page with `pulse app file.pulse` (`examples/fever/fever_app.pulse`) |
 | Friendly errors | "did you mean" hints for names, fields, units and types; `pulse explain <ErrorKind>` |
 

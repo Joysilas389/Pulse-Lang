@@ -1,0 +1,6 @@
+[
+  {"value": "URGENT: haemoglobin 6.4 g/dL is critically low for a 4-year-old, consistent with severe anaemia; consider transfusion and look for malaria or sickle cell disease. Other results are normal.",
+   "reason": "Haemoglobin below 7 g/dL in a child is a critical value; other results are within range."},
+  {"value": "Potassium 6.8 mmol/L with creatinine 310 umol/L suggests acute kidney injury with hyperkalaemia; mild hyponatraemia and raised glucose.",
+   "reason": "Hyperkalaemia and raised creatinine point to kidney injury."}
+]
