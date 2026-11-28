@@ -175,6 +175,11 @@ pub fn call(vm: &mut Vm, name: &str, args: Vec<Value>, kw: &[(String, Value)], p
             Ok(Value::None)
         }
         "refer" | "handover" => {
+            if let Value::Obj(o) = &args[0] {
+                if o.rid.borrow().is_none() && vm.store_open {
+                    return mk_err("DataError", format!("save() the record before {name}(): the referral points to its id"), pos);
+                }
+            }
             let pid = vm.patient_id(&args[0]);
             let src = match kwarg(kw, "from") {
                 Some(v) => vm.enum_name(v),
@@ -191,18 +196,16 @@ pub fn call(vm: &mut Vm, name: &str, args: Vec<Value>, kw: &[(String, Value)], p
                 ("sent_by", Value::text(&who)), ("handled_by", Value::text("")), ("note", Value::text("")),
                 ("sent", Value::Date(today)),
             ])?;
-            let rid = format!("Referral/{}", vm.referrals.len() + 1);
-            if let Value::Obj(o) = &r {
-                *o.rid.borrow_mut() = Some(Rc::from(rid.as_str()));
-            }
-            vm.referrals.push(r.clone());
+            vm.keep_referral(&r, pos)?;
+            let rid = Vm::rid_of(&r);
             vm.record(name, vec![("referral", Py::Str(rid)), ("patient", Py::Str(pid)), ("from", Py::Str(src)),
                 ("to", Py::Str(to))], pos);
             Ok(r)
         }
         "inbox" => {
             let dept = vm.enum_name(&args[0]);
-            let out: Vec<Value> = vm.referrals.iter()
+            let all = vm.all_referrals(pos)?;
+            let out: Vec<Value> = all.iter()
                 .filter(|r| vm.ftext(r, "to") == dept && matches!(vm.ftext(r, "status").as_str(), "open" | "accepted"))
                 .cloned().collect();
             Ok(Value::list(out))
@@ -229,13 +232,14 @@ pub fn call(vm: &mut Vm, name: &str, args: Vec<Value>, kw: &[(String, Value)], p
             if let Some(n) = kwarg(kw, "note") {
                 vm.set(&r, "note", n.clone());
             }
+            vm.keep_referral(&r, pos)?;
             vm.record(name, vec![("referral", Py::Str(Vm::rid_of(&r))), ("department", Py::Str(to))], pos);
             Ok(Value::None)
         }
         "responsible" => {
             let pid = vm.patient_id(&args[0]);
             let mut owner = String::new();
-            for r in &vm.referrals {
+            for r in &vm.all_referrals(pos)? {
                 if vm.ftext(r, "patient") == pid && vm.ftext(r, "kind") == "handover"
                     && matches!(vm.ftext(r, "status").as_str(), "accepted" | "done") {
                     owner = vm.ftext(r, "to");

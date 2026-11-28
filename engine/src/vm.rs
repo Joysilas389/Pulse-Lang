@@ -96,14 +96,22 @@ pub struct Vm {
     pub emit_depth: usize,
     pub alerts: Vec<Value>,
     pub referrals: Vec<Value>,
+    pub store_open: bool,
+    /// The time of the last FHIR bundle of patients loaded (clock zero for export_fhir).
+    pub fhir_base: Option<String>,
+    /// When the run started: whole seconds since 1970 (UTC), as in Python.
+    pub started: f64,
 }
 
 /// A dose that was given: which agent action proposed it, for whom, how much, and when.
 pub struct Dose {
     pub source: String,
     pub patient: Option<u64>,
+    pub rid: Option<String>,
     pub value: Value,
     pub time: f64,
+    pub by: Option<String>,
+    pub trace: Option<String>,
 }
 
 impl Vm {
@@ -112,7 +120,8 @@ impl Vm {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
         Vm { p, globals: vec![Value::None; n], stack: Vec::with_capacity(1024), out, silent: false, rng: Rng::new(seed), limits: HashMap::new(), depth: 0, clock: 0.0, audit: Default::default(),
              uid: 0, last_trace: Value::None, violations: None, current: None, history: vec![],
-             event_values: vec![], emit_depth: 0, alerts: vec![], referrals: vec![] }
+             event_values: vec![], emit_depth: 0, alerts: vec![], referrals: vec![], store_open: false, fhir_base: None,
+             started: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as f64).unwrap_or(0.0) }
     }
 
     pub fn next_uid(&mut self) -> u64 {
@@ -161,6 +170,7 @@ impl Vm {
             Value::Code(_, c) => c.to_string(),
             Value::Queue(q) => format!("Queue[{}]", q.borrow().iter().map(|e| self.fmt(&e.value)).collect::<Vec<_>>().join(", ")),
             Value::Agent(a) => format!("<agent {}>", self.p.agents[*a as usize].name),
+            Value::Answer(a) => format!("ModelAnswer({}, reason: \"{}\")", self.fmt(&a.0), a.1),
             Value::Proposal(p) => {
                 let p = p.borrow();
                 let mut s = format!("Proposal({}, status: {}, because: \"{}\"", self.fmt(&p.value), p.status, self.trace_str(&p.trace));
@@ -226,6 +236,7 @@ impl Vm {
             (Value::Code(a, b), Value::Code(c, d)) => a == c && b == d,
             (Value::Queue(x), Value::Queue(y)) => Rc::ptr_eq(x, y),
             (Value::Agent(x), Value::Agent(y)) => x == y,
+            (Value::Answer(x), Value::Answer(y)) => Rc::ptr_eq(x, y),
             (Value::Proposal(x), Value::Proposal(y)) => Rc::ptr_eq(x, y),
             _ => false,
         }
@@ -729,6 +740,11 @@ impl Vm {
                         }
                     }
                     Op::SetTrace => self.last_trace = self.stack.pop().unwrap(),
+                    Op::Consult(id, pos) => {
+                        let prompt = self.stack.pop().unwrap();
+                        let v = self.consult(id, prompt, pos)?;
+                        self.stack.push(v);
+                    }
                     Op::Emit(ev, pos) => {
                         let v = self.stack.pop().unwrap();
                         self.emit_event(ev, v, pos)?;
@@ -751,14 +767,15 @@ impl Vm {
                             return Err(e);
                         }
                     };
-                    match &self.p.funcs[fid as usize].handlers[h as usize] {
+                    let handler = self.p.funcs[fid as usize].handlers[h as usize].clone();
+                    match &handler {
                         Handler::Catch { ip: hip, var } => {
                             if !CATCHABLE.contains(&e.kind.as_str()) {
                                 continue;
                             }
                             self.stack.truncate(depth);
                             let line = self.line_of(e.pos);
-                            self.audit.record("error_caught", vec![("kind", crate::audit::Py::s(&e.kind)), ("line", crate::audit::Py::Int(line))]);
+                            self.audit_rec("error_caught", vec![("kind", crate::audit::Py::s(&e.kind)), ("line", crate::audit::Py::Int(line))]);
                             if let Some(v) = var {
                                 locals[*v as usize] = Value::Text(Rc::from(e.msg.as_str()));
                             }
@@ -791,7 +808,7 @@ impl Vm {
                             }
                             self.stack.truncate(depth);
                             let line = self.line_of(*pos);
-                            self.audit.record("expected_error", vec![("kind", crate::audit::Py::s(&e.kind)), ("line", crate::audit::Py::Int(line))]);
+                            self.audit_rec("expected_error", vec![("kind", crate::audit::Py::s(&e.kind)), ("line", crate::audit::Py::Int(line))]);
                             ip = *hip as usize;
                             break;
                         }
@@ -863,6 +880,10 @@ impl Vm {
                 "system" => Ok(Value::Text(sys.clone())),
                 "display" => Ok(Value::text(&self.p.describe(sys, code))),
                 _ => internal("code member"),
+            },
+            Value::Answer(a) => match n.as_str() {
+                "value" => Ok(a.0.clone()),
+                _ => Ok(Value::text(&a.1)),
             },
             Value::Proposal(p) => {
                 let p = p.borrow();
@@ -1005,7 +1026,20 @@ impl Vm {
 
     pub fn record(&mut self, event: &str, mut detail: Vec<(&str, crate::audit::Py)>, pos: u32) {
         detail.push(("line", crate::audit::Py::Int(self.line_of(pos))));
+        self.audit_rec(event, detail);
+    }
+
+    /// Add an audit entry; with records() open, the database keeps a copy too.
+    pub fn audit_rec(&mut self, event: &str, detail: Vec<(&str, crate::audit::Py)>) {
         self.audit.record(event, detail);
+        if self.store_open {
+            let mut body = self.audit.last_body();
+            if self.p.user.is_some() {
+                body.insert("user".into(), serde_json::json!(self.who()));
+            }
+            let req = serde_json::json!({"op": "store", "method": "append_audit", "args": [body]});
+            let _ = self.host(req, u32::MAX);
+        }
     }
 
     pub fn file_of(&self, pos: u32) -> String {
@@ -1039,6 +1073,9 @@ impl Vm {
         }
         if let Some(m) = marker {
             return crate::read::call(self, &name, &m, args, pos);
+        }
+        if crate::services::NAMES.contains(&&*name) {
+            return crate::services::call(self, &name, args, &kw, pos);
         }
         if crate::events::NAMES.contains(&&*name) {
             return crate::events::call(self, &name, args, &kw, pos);

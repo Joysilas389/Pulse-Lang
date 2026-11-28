@@ -12,13 +12,15 @@ mod builtins;
 mod compile;
 mod events;
 mod extra;
+mod host;
+mod services;
 mod nlp;
 mod read;
 mod value;
 mod vm;
 
 use std::collections::HashSet;
-use std::io::{Read, Write};
+use std::io::{BufRead, Write};
 
 fn reachable(p: &compile::Program, roots: &[u32]) -> HashSet<u32> {
     let mut seen = HashSet::new();
@@ -79,8 +81,9 @@ fn report(msg: &str) {
 
 fn real_main() -> i32 {
     let mode = std::env::args().nth(1).unwrap_or_else(|| "run".into());
+    // the program is the first line; in host mode the host's answers follow it
     let mut input = String::new();
-    if std::io::stdin().read_to_string(&mut input).is_err() {
+    if std::io::stdin().lock().read_line(&mut input).is_err() {
         eprintln!("pulse-engine: cannot read the program");
         return 1;
     }

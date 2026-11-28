@@ -260,8 +260,13 @@ pub fn call(vm: &mut Vm, name: &str, args: Vec<Value>, kw: Vec<(String, Value)>,
             let level = kwarg(&kw, "level").map(|v| vm.fmt(v)).unwrap_or_else(|| "info".into());
             let msg = vm.fmt(&args[0]);
             vm.record("log", vec![("level", Py::Str(level.clone())), ("message", Py::Str(msg.clone()))], pos);
-            let _ = vm.out.flush();
-            eprintln!("[{}] {}", level.to_uppercase(), msg);
+            if vm.p.host {
+                // through the host, so it stays in order with the program's output
+                let _ = writeln!(vm.out, "{}[{}] {}", crate::host::LOG_MARK, level.to_uppercase(), msg.replace('\n', "\n\u{1d}"));
+            } else {
+                let _ = vm.out.flush();
+                eprintln!("[{}] {}", level.to_uppercase(), msg);
+            }
             Ok(Value::None)
         }
         "to_json" => {

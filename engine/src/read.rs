@@ -178,11 +178,20 @@ fn new_obj(vm: &mut Vm, cid: usize, fields: Vec<Option<Value>>, deid: bool) -> V
 }
 
 /// An object from text values (a CSV row), with every check a literal gets.
-fn build_from_text(vm: &mut Vm, cid: usize, texts: &[(String, Option<String>)], place: &str, pos: u32) -> R<Value> {
+pub fn build_from_text(vm: &mut Vm, cid: usize, texts: &[(String, Option<String>)], place: &str, pos: u32) -> R<Value> {
+    build_ready(vm, cid, texts, &[], place, pos)
+}
+
+/// build_from_text, with some fields already made (the items of a FHIR Claim).
+pub fn build_ready(vm: &mut Vm, cid: usize, texts: &[(String, Option<String>)], ready: &[(String, Value)], place: &str, pos: u32) -> R<Value> {
     let n = vm.p.classes[cid].fields.len();
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
         let fname = vm.p.classes[cid].fields[i].name.clone();
+        if let Some((_, v)) = ready.iter().find(|r| r.0 == fname) {
+            out.push(Some(v.clone()));
+            continue;
+        }
         let ty = vm.p.classes[cid].fields[i].ty.clone();
         let raw = texts.iter().find(|x| x.0 == fname).and_then(|x| x.1.clone());
         let v = match raw {
@@ -455,6 +464,9 @@ pub fn call(vm: &mut Vm, name: &str, marker: &str, args: Vec<Value>, pos: u32) -
     let text_arg = |v: &Value| match v { Value::Text(t) => t.to_string(), _ => String::new() };
     if let Some(cid) = marker.strip_prefix("#class") {
         let cid: usize = cid.parse().unwrap_or(0);
+        if name == "find" || name == "find_by_id" || name == "form" || name == "load_fhir" {
+            return crate::services::class_call(vm, name, cid, args, pos);
+        }
         if name == "extract" {
             let text = text_arg(&args[0]);
             let texts: Vec<(String, Option<String>)> = vm.p.classes[cid].fields.iter()

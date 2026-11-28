@@ -48,14 +48,42 @@ def _error(text: str) -> PulseError:
     return PulseError(d["kind"], d["message"], d["line"], d["col"], d.get("hint"), file=d.get("file") or None)
 
 
-def run(prog, syms, exe: str, out=None, user: dict | None = None) -> None:
+def run(prog, syms, exe: str, out=None, user: dict | None = None, model=None, ask=None) -> None:
     """Run the main code. Output goes to `out` (a function taking one line) or to stdout.
-    Raises Unsupported (nothing ran) or PulseError (a runtime error)."""
-    data = export(prog, syms, user).encode()
+    `model` answers consult() and `ask` answers form()/confirm() (defaults as in the Python
+    engine). Raises Unsupported (nothing ran) or PulseError (a runtime error)."""
+    info: dict = {}
+    data = export(prog, syms, user, info).encode() + b"\n"
     fd, report = tempfile.mkstemp(prefix="pulse-engine-", suffix=".txt")
     os.close(fd)
     try:
-        if out is None:
+        if info["host"]:
+            # the engine asks this process for AI answers, forms, records and web requests
+            from .host import Host
+            sys.stdout.flush()
+            proc = subprocess.Popen([exe, "run", report], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            proc.stdin.write(data)
+            proc.stdin.flush()
+            host = Host(syms, info["consults"], proc, out=out, model=model, ask=ask, user=user)
+            ok = False
+            try:
+                host.serve()
+                ok = True
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+                if not ok:
+                    proc.kill()
+                proc.wait()
+                store = host.it.store
+                if store is not None:       # one run is one transaction, as in the Python engine
+                    store.commit() if ok and proc.returncode == 0 else store.rollback()
+                    host.it.store = None
+            r = proc
+            stdout = None
+        elif out is None:
             sys.stdout.flush()
             sys.stderr.flush()
             r = subprocess.run([exe, "run", report], input=data)   # the program's output goes straight through
@@ -82,7 +110,7 @@ def run(prog, syms, exe: str, out=None, user: dict | None = None) -> None:
 
 def run_tests(prog, syms, exe: str) -> list:
     """Run the test blocks. Returns [(name, None | PulseError)]; raises Unsupported."""
-    r = subprocess.run([exe, "test"], input=export(prog, syms).encode(), capture_output=True)
+    r = subprocess.run([exe, "test"], input=export(prog, syms).encode() + b"\n", capture_output=True)
     if r.returncode == 3:
         raise Unsupported(r.stderr.decode().strip().removeprefix("unsupported: "))
     if r.returncode != 0:

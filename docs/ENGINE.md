@@ -1,4 +1,4 @@
-# The Rust engine (Pulse 2.0)
+# The Rust engine (Pulse 2.0, everything since 2.2)
 
 Pulse 2.0 can run programs on a bytecode virtual machine written in Rust. It is much faster
 than the Python engine on loops, recursion and number work: a benchmark of loops, recursion
@@ -30,33 +30,56 @@ runtime errors (kind, message, line) are the same on both engines.
 3. The virtual machine runs the bytecode with Pulse's own random number generator, the same
    number printing and the same unit conversion as the Python engine.
 
+## Everything runs on Rust (Pulse 2.2)
+
+Since Pulse 2.2 the Rust engine runs every part of the language: numbers with units, text,
+lists, maps, sets, queues, records, inheritance, enums, functions, methods, lambdas, every
+loop, `switch`, `try`/`catch`/`finally` (including `return` and `break` out of a `finally`),
+tests, dates, clinical codes, JSON, files, HL7 v2, CSV and FHIR, and also:
+
+- **agents and the safety cage**: proposals, constraints, `review` and `panel`, `resolve`,
+  `signoff` (with `signoff by` roles and the signed-in user), `administer`, and dose history
+  (`doses_given`, `total_given`, `given_doses`);
+- **the audit log**: the same entries and the same SHA-256 hash chain, so `audit_log()` and
+  `verify_audit()` print exactly what the Python engine prints;
+- **events and departments**: `on`/`emit`, `alert`, `refer`, `handover`, `inbox`, `accept`,
+  `decline`, `complete` and `responsible`;
+- **text tools**: `redact`, `mentions` and `extract`, with the same rules as before.
+
+`tools/engine_check.py` runs 188 programs (every guide example, every program in
+`examples/`, every library's tests) on both engines: all 188 give the same output and
+errors, and none falls back to Python.
+
+## The host bridge: the outside world
+
+Some things are not part of the language but of the world around it: the AI model behind
+`consult()`, the person who answers `form()`, `choose()`, `pick()` and `confirm()`, the records
+database (`records`, `save`, `find`, `find_by_id`, `versions_of`), FHIR files (`load_fhir`,
+`export_fhir`) and web requests (`http_get`, `http_post`).
+
+For those the Rust engine asks Python, which already has the Claude client, the terminal
+questions, SQLite/PostgreSQL with encryption and the FHIR reader. The engine sends one
+request line, Python does only the outside call and answers, and the engine carries on.
+Everything around the call (checks, messages, the audit entry, the record's limits) still
+happens in Rust. If the AI calls one of your functions as a tool, Python asks the engine to
+run it. `pulse/host.py` and `engine/src/host.rs` describe the exact lines.
+
+So `--mock answers.json` and `--user` work on the Rust engine too, and a records file
+written on one engine opens on the other. Your API key and `PULSE_DB_KEY` stay in the
+environment of the Python process, as before; they never travel to the engine.
+
 ## When Python runs it instead
 
-The Rust engine does not run everything yet. Before running anything, it checks whether the
-program (including any library code it can reach) uses something it does not have. If it
-does, it says so and the Python engine runs the program instead. So nothing is half-run,
-and you never get different results:
+If a future feature reaches the Rust engine before it learns it, the engine says so before
+running anything and the Python engine runs the program instead, so nothing is half-run:
 
 ```
-pulse: the Rust engine does not run AgentDecl yet; using the Python engine
+pulse: the Rust engine does not run SomethingNew yet; using the Python engine
 ```
 
-Runs on the Rust engine: numbers with units, text, lists, maps, sets, queues, records,
-inheritance, enums, functions, methods, lambdas, every loop, `switch`, `try`/`catch`/
-`finally`, `assert`, tests, dates, clinical codes (ICD-10, ICD-11, LOINC, SNOMED CT),
-JSON output, text files, HL7 v2 fields, `pseudonymize`, `random_seed`/`random_int`/`shuffle`,
-and reading data with `load` (CSV), `from_json` and `read_json`, `now()` and `wait()`.
-
-Runs on Python: agents and the safety cage at run time (proposals, reviews, sign-off,
-`administer`), `consult()`, `records()`/`save`/`find`, departments, events (`on`/`emit`),
-`form`/`confirm`/`choose`/`pick`, `redact`/`mentions`/`extract`, HTTP and `audit_log()`.
-
-The safety cage stays on Python on purpose. It is the part of Pulse that decides whether a
-dose may be given, so it has one implementation that is reviewed and tested, not two that
-could drift apart. These programs spend their time waiting for an AI model, a database or a
-person, not computing, so a faster engine would not make them noticeably quicker.
-
-29 of the 30 libraries in the registry run their tests on the Rust engine.
+`pulse app`, `pulse serve`, `pulse call` and `pulse repl` still use the Python engine, and so
+do `test` blocks that ask a person or open records. They give the same results; they are
+just not sped up yet.
 
 ## Building it
 

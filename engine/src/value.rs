@@ -41,6 +41,8 @@ pub enum Value {
     Code(Rc<str>, Rc<str>),
     Agent(u32),
     Proposal(Rc<RefCell<Proposal>>),
+    /// consult(): the model's answer, its reason, and the model's name.
+    Answer(Rc<(Value, String, String)>),
 }
 
 /// What an agent proposes; it waits inside the safety cage until a clinician signs it off.
@@ -119,6 +121,7 @@ impl Value {
             Value::Code(a, b) => Key::Code(a.clone(), b.clone()),
             Value::Agent(a) => Key::Other(*a as usize),
             Value::Proposal(p) => Key::Other(Rc::as_ptr(p) as *const u8 as usize),
+            Value::Answer(a) => Key::Other(Rc::as_ptr(a) as *const u8 as usize),
         }
     }
 }

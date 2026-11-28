@@ -444,6 +444,15 @@ class Interpreter:
                 return inst
         return d
 
+    def ask_at(self, e, kind: str, spec: dict):
+        """self.ask(), with an error from the asker placed at the call that asked."""
+        try:
+            return self.ask(kind, spec)
+        except PulseError as err:
+            if not err.diag.line:
+                err.diag.line, err.diag.col, err.diag.file = e.line, e.col, getattr(e, "file", None)
+            raise
+
     def need_store(self, e, what: str):
         if self.store is None:
             self.fail(e, "DataError", f"{what} needs saved records: call records(\"ward.db\") first")
@@ -1584,7 +1593,7 @@ class Interpreter:
                 return self.load_fhir(e, ci, self.eval(e.kwargs["from"], env))
             while True:
                 try:
-                    texts = self.ask("form", {"class": ci.name, "fields": field_specs(ci)})
+                    texts = self.ask_at(e, "form", {"class": ci.name, "fields": field_specs(ci)})
                 except EOFError:
                     self.fail(e, "DataError", f"form {ci.name}: no more input")
                 try:
@@ -1683,7 +1692,7 @@ class Interpreter:
             question, options = args
             if not options:
                 self.fail(e, "DataError", "choose() needs at least one option")
-            ans = self.ask("choose", {"question": question, "options": list(options), "user": self.user})
+            ans = self.ask_at(e, "choose", {"question": question, "options": list(options), "user": self.user})
             if ans not in options:
                 self.fail(e, "DataError", f"'{ans}' is not one of the options")
             return ans
@@ -1693,7 +1702,7 @@ class Interpreter:
             if not items:
                 self.fail(e, "DataError", "nothing to pick from: the list is empty")
             labels = [fmt(it.fields.get(fname)) for it in items]
-            ans = self.ask("pick", {"question": kw.get("question", "Choose one"), "options": labels,
+            ans = self.ask_at(e, "pick", {"question": kw.get("question", "Choose one"), "options": labels,
                                     "user": self.user})
             try:
                 i = int(ans)
@@ -1817,7 +1826,7 @@ class Interpreter:
                 self.record("refused", {"source": p.source, "reason": f"role {role} may not sign off", "line": e.line})
                 return False
             try:
-                ans = self.ask("confirm", {"role": role, "proposal": fmt(p), "value": fmt(p.value),
+                ans = self.ask_at(e, "confirm", {"role": role, "proposal": fmt(p), "value": fmt(p.value),
                                            "trace": p.trace or "", "user": self.user})
             except EOFError:
                 self.fail(e, "SafetyCage", "confirm(): no answer was given, so nothing is approved")

@@ -20,9 +20,16 @@ from .units import UNITS
 FORMAT = 1
 
 
+# Built-ins that reach outside the program; the Rust engine asks the Python host for them.
+HOST_FUNCS = {"records", "save", "find", "find_by_id", "versions_of", "http_get", "http_post",
+              "choose", "pick", "confirm", "form"}
+
+
 class Exporter:
     def __init__(self, syms):
         self.syms = syms
+        self.consults: list = []      # Consult nodes by id, for the host
+        self.host = False             # does the program need the host bridge?
         self.resolver = Checker()
         self.resolver.syms = syms
 
@@ -94,7 +101,13 @@ class Exporter:
             out["cases"] = [[self.node(labels), self.node(body)] for labels, body in n.cases]
         if isinstance(n, A.Lambda):
             out["params"] = [p[0] for p in n.params]
+        if isinstance(n, A.Consult):
+            out["id"] = len(self.consults)
+            self.consults.append(n)
+            self.host = True
         if isinstance(n, A.Call):
+            if isinstance(n.func, A.Name) and n.func.name in HOST_FUNCS:
+                self.host = True
             out["kwargs"] = [[k, self.node(v)] for k, v in n.kwargs.items()]
             hint = getattr(n, "unit_hint", None)
             if hint:
@@ -211,7 +224,13 @@ class Exporter:
         }
 
 
-def export(prog, syms, user: dict | None = None) -> str:
-    data = Exporter(syms).program(prog)
+def export(prog, syms, user: dict | None = None, info: dict | None = None) -> str:
+    """The program as one line of JSON. `info`, if given, receives "consults" (the Consult
+    nodes by id) and "host" (whether the program needs the host bridge)."""
+    ex = Exporter(syms)
+    data = ex.program(prog)
     data["user"] = user
+    data["host"] = ex.host
+    if info is not None:
+        info["consults"], info["host"] = ex.consults, ex.host
     return json.dumps(data, separators=(",", ":"))

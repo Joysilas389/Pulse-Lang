@@ -54,11 +54,16 @@ try { echo [1][5]; } catch (e) { echo e; }
         self.assertEqual(rust(src), ["caught bad", "done", "index 5 out of range for list of length 1"])
 
     def test_unsupported_runs_nothing(self):
-        prog, syms, _ = compile_source('echo "a";\necho http_get("http://localhost:9/x");\n', "t.pulse")
-        out = []
-        with self.assertRaises(Unsupported):
-            run(prog, syms, EXE, out=out.append)
-        self.assertEqual(out, [])
+        # an engine that meets something it cannot run says so before running anything
+        import json
+        from pulse.export import export
+        prog, syms, _ = compile_source('echo "a";\n', "t.pulse")
+        data = json.loads(export(prog, syms))
+        data["unsupported"] = ["SomethingNew"]
+        r = subprocess.run([EXE, "run"], input=(json.dumps(data) + "\n").encode(), capture_output=True)
+        self.assertEqual(r.returncode, 3)
+        self.assertEqual(r.stdout, b"")
+        self.assertIn(b"unsupported: SomethingNew", r.stderr)
 
     def test_tests_mode(self):
         prog, syms, _ = compile_source('test "ok" { assert 1 + 1 == 2; }\ntest "bad" { assert 1 == 2; }\n', "t.pulse")

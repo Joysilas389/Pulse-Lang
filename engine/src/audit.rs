@@ -20,6 +20,17 @@ impl Py {
         Py::Str(v.to_string())
     }
 
+    pub fn to_json(&self) -> serde_json::Value {
+        match self {
+            Py::None => serde_json::Value::Null,
+            Py::Bool(b) => serde_json::json!(b),
+            Py::Int(i) => serde_json::json!(i),
+            Py::Float(f) => serde_json::json!(f),
+            Py::Str(s) => serde_json::json!(s),
+            Py::List(l) => serde_json::Value::Array(l.iter().map(|x| x.to_json()).collect()),
+        }
+    }
+
     /// Python's str() of the value.
     pub fn py_str(&self) -> String {
         match self {
@@ -149,6 +160,19 @@ impl Audit {
         fields.push(("prev".into(), Py::Str(prev.clone())));
         let hash = hash_of(&prev, &fields);
         self.entries.push(Entry { fields, hash });
+    }
+
+    /// The last entry as the records database keeps it (without seq, prev and hash).
+    pub fn last_body(&self) -> serde_json::Map<String, serde_json::Value> {
+        let mut m = serde_json::Map::new();
+        if let Some(e) = self.entries.last() {
+            for (k, v) in &e.fields {
+                if !["seq", "prev", "hash"].contains(&k.as_str()) {
+                    m.insert(k.clone(), v.to_json());
+                }
+            }
+        }
+        m
     }
 
     pub fn verify(&self) -> bool {

@@ -71,8 +71,10 @@ pub enum Op {
     Object,
     SetTrace,
     Emit(u32, u32),
+    Consult(u32, u32),
 }
 
+#[derive(Clone)]
 pub enum Handler {
     Catch { ip: u32, var: Option<u16> },
     Finally { ip: u32, slot: u16 },
@@ -172,6 +174,8 @@ pub struct Program {
     pub user_dept: String,
     pub events: Vec<(String, Vec<EventHandler>)>,
     pub departments: HashMap<String, Vec<String>>,
+    pub host: bool,
+    pub func_ids: HashMap<String, u32>,
 }
 
 impl Program {
@@ -201,6 +205,8 @@ pub const BUILTINS: &[&str] = &[
     "panel", "resolve", "signoff", "administer", "doses_given", "total_given",
     "mentions", "redact", "extract",
     "alert", "clear_alert", "alerts", "refer", "handover", "inbox", "accept", "decline", "complete", "responsible",
+    "records", "save", "find", "find_by_id", "versions_of", "id_of", "has_consent", "same_patient", "given_doses",
+    "http_get", "http_post", "choose", "pick", "confirm", "form", "load_fhir", "export_fhir",
 ];
 
 struct Loop {
@@ -217,6 +223,8 @@ struct FnState {
     handlers: Vec<Handler>,
     handler_depth: usize,
     finally_depth: usize,
+    /// enclosing 'finally' blocks: (handler depth outside the try, the block), innermost last
+    finals: Vec<(usize, J)>,
     owner: Option<String>,
     calls: Vec<u32>,
     unsupported: Vec<String>,
@@ -233,6 +241,7 @@ impl FnState {
             handlers: vec![],
             handler_depth: 0,
             finally_depth: 0,
+            finals: vec![],
             owner,
             calls: vec![],
             unsupported: vec![],
@@ -291,6 +300,8 @@ impl<'a> Compiler<'a> {
                 user_dept: String::new(),
                 events: vec![],
                 departments: HashMap::new(),
+                host: false,
+                func_ids: HashMap::new(),
             },
             st: vec![],
             func_ids: HashMap::new(),
@@ -428,6 +439,7 @@ impl<'a> Compiler<'a> {
 
     pub fn compile(mut self) -> Program {
         let j = self.j;
+        self.p.host = j["host"].as_bool().unwrap_or(false);
         for item in j["unsupported"].as_array().into_iter().flatten() {
             self.p.unsupported_items.push(item.as_str().unwrap_or("").to_string());
         }
@@ -574,6 +586,7 @@ impl<'a> Compiler<'a> {
         for (id, f, owner) in pending {
             self.function(id, f, owner);
         }
+        self.p.func_ids = self.func_ids.clone();
         for (id, m, aname) in agent_pending {
             self.function_with(id, m, Some(aname.clone()), true);
             let aid = self.p.agent_ids[&aname] as usize;
@@ -858,13 +871,7 @@ impl<'a> Compiler<'a> {
                         return;
                     }
                 };
-                if st.finally_depth > 0 && st.handler_depth > lp_handlers {
-                    self.unsupported("break or continue inside try with finally");
-                    return;
-                }
-                for _ in lp_handlers..st.handler_depth {
-                    self.emit(Op::TryPop);
-                }
+                self.leave(lp_handlers);
                 let j = self.emit(Op::Jump(0));
                 let lp = self.st.last_mut().unwrap().loops.last_mut().unwrap();
                 if s(n, "t") == "Break" {
@@ -873,11 +880,37 @@ impl<'a> Compiler<'a> {
                     lp.continues.push(j);
                 }
             }
-            "Return" => {
-                if self.st.last().unwrap().finally_depth > 0 {
-                    self.unsupported("return inside try with finally");
-                    return;
+            "Return" if !self.st.last().unwrap().finals.is_empty() => {
+                // keep the value (and reason), run the finally blocks, then return
+                if n["expr"].is_null() {
+                    self.emit(Op::Nil);
+                } else {
+                    self.expr(&n["expr"]);
                 }
+                let val = self.new_slot();
+                self.emit(Op::Store(val));
+                let agent = self.st.last().unwrap().agent;
+                let why = self.new_slot();
+                if agent {
+                    if n["because"].is_null() {
+                        self.emit(Op::Nil);
+                    } else {
+                        self.expr(&n["because"]);
+                    }
+                    self.emit(Op::Store(why));
+                } else if !n["because"].is_null() {
+                    self.expr(&n["because"]);
+                    self.emit(Op::Pop);
+                }
+                self.leave(0);
+                self.emit(Op::Load(val));
+                if agent {
+                    self.emit(Op::Load(why));
+                    self.emit(Op::SetTrace);
+                }
+                self.emit(Op::Return);
+            }
+            "Return" => {
                 if n["expr"].is_null() {
                     self.emit(Op::Nil);
                 } else {
@@ -991,6 +1024,40 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// Leave try blocks down to a handler depth (for return, break, continue): run the
+    /// finally blocks on the way out, each outside its own try, and drop the handlers.
+    fn leave(&mut self, down_to: usize) {
+        let (saved_depth, saved_fd, finals) = {
+            let st = self.st.last().unwrap();
+            (st.handler_depth, st.finally_depth, st.finals.clone())
+        };
+        let mut depth = saved_depth;
+        for k in (0..finals.len()).rev() {
+            let (d, body) = &finals[k];
+            if *d < down_to {
+                break;
+            }
+            for _ in *d..depth {
+                self.emit(Op::TryPop);
+            }
+            depth = *d;
+            {
+                let st = self.st.last_mut().unwrap();
+                st.handler_depth = *d;
+                st.finally_depth = k;
+                st.finals.truncate(k);
+            }
+            self.block(body);
+        }
+        for _ in down_to..depth {
+            self.emit(Op::TryPop);
+        }
+        let st = self.st.last_mut().unwrap();
+        st.handler_depth = saved_depth;
+        st.finally_depth = saved_fd;
+        st.finals = finals;
+    }
+
     fn enter_loop(&mut self) {
         let depth = self.st.last().unwrap().handler_depth;
         self.st.last_mut().unwrap().loops.push(Loop { breaks: vec![], continues: vec![], handlers: depth });
@@ -1012,6 +1079,7 @@ impl<'a> Compiler<'a> {
             self.st.last_mut().unwrap().handlers.push(Handler::Finally { ip: 0, slot: err_slot });
             self.emit(Op::TryPush(fin_h));
             let st = self.st.last_mut().unwrap();
+            st.finals.push((st.handler_depth, n["final"].clone()));
             st.handler_depth += 1;
             st.finally_depth += 1;
         }
@@ -1047,6 +1115,7 @@ impl<'a> Compiler<'a> {
                 let st = self.st.last_mut().unwrap();
                 st.handler_depth -= 1;
                 st.finally_depth -= 1;
+                st.finals.pop();
             }
             self.emit(Op::TryPop);
             self.block(&n["final"]);
@@ -1194,6 +1263,16 @@ impl<'a> Compiler<'a> {
             }
             "Call" => self.call(n),
             "Lambda" => self.lambda(n),
+            "Consult" => {
+                self.expr(&n["prompt"]);
+                // the AI may call the program's functions as tools
+                let tools: Vec<u32> = n["tools"].as_array().into_iter().flatten()
+                    .filter_map(|t| self.func_ids.get(s(t, "name")).copied()).collect();
+                self.st.last_mut().unwrap().calls.extend(tools);
+                let id = n["id"].as_u64().unwrap_or(0) as u32;
+                let p = self.pos(n);
+                self.emit(Op::Consult(id, p));
+            }
             other => self.unsupported(other),
         }
     }
@@ -1372,7 +1451,7 @@ impl<'a> Compiler<'a> {
                     let cs = self.callsite(fid, &name, np, kw, n);
                     self.st.last_mut().unwrap().calls.push(fid);
                     self.emit(Op::Call(cs));
-                } else if name == "load" || name == "from_json" || name == "read_json" || name == "extract" {
+                } else if ["load", "from_json", "read_json", "extract", "find", "find_by_id", "form", "load_fhir"].contains(&name.as_str()) {
                     self.reader_call(&name, n);
                 } else if let Some(bid) = BUILTINS.iter().position(|b| *b == name) {
                     let (np, kw) = self.args(n);
@@ -1405,7 +1484,7 @@ impl<'a> Compiler<'a> {
         let args = n["args"].as_array().cloned().unwrap_or_default();
         let kwargs: Vec<(String, J)> = n["kwargs"].as_array().into_iter().flatten()
             .map(|p| (p[0].as_str().unwrap_or("").to_string(), p[1].clone())).collect();
-        let marker = if name == "load" || name == "extract" {
+        let marker = if name != "from_json" && name != "read_json" {
             let cname = if name == "extract" {
                 kwargs.iter().find(|k| k.0 == "as").map(|k| s(&k.1, "name").to_string()).unwrap_or_default()
             } else {
@@ -1425,14 +1504,15 @@ impl<'a> Compiler<'a> {
             }
         };
         let mut npos = 0;
-        if name == "load" {
+        if name == "load" || name == "load_fhir" {
             match kwargs.iter().find(|k| k.0 == "from") {
                 Some((_, e)) => self.expr(e),
                 None => return self.unsupported("load() without from:"),
             }
             npos = 1;
         } else {
-            for a in &args {
+            let skip = if ["find", "find_by_id", "form"].contains(&name) { 1 } else { 0 };
+            for a in args.iter().skip(skip) {
                 self.expr(a);
                 npos += 1;
             }

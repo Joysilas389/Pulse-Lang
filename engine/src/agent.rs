@@ -293,13 +293,25 @@ impl Vm {
             (pm.value.clone(), pm.signed_by.clone(), patient)
         };
         let clock = *self.clock();
-        self.history.push(Dose { source: source.clone(), patient, value: value.clone(), time: clock });
+        let trace_s = match &p.borrow().trace { Value::None => None, t => Some(self.fmt(t)) };
+        let prid = p.borrow().inputs.iter().find_map(|(_, v)| if let Value::Obj(o) = v { Some(o.rid.borrow().as_ref().map(|r| r.to_string())) } else { None }).flatten();
+        self.history.push(Dose { source: source.clone(), patient, rid: prid.clone(), value: value.clone(), time: clock, by: by.clone(), trace: trace_s });
+        if self.store_open {
+            let (x, units) = match &value {
+                Value::Num(x, u) => (*x, self.to_store(&Value::Num(*x, u.clone()))["u"].clone()),
+                _ => (0.0, serde_json::json!({})),
+            };
+            let trace = p.borrow().trace.clone();
+            let req = serde_json::json!({"op": "store", "method": "add_dose", "args": [
+                source, prid, x, units, self.started + clock, by, match trace { Value::None => serde_json::Value::Null, t => serde_json::json!(self.fmt(&t)) }]});
+            self.host(req, pos)?;
+        }
         let vs = self.fmt(&value);
         let mut detail = vec![("source", Py::Str(source)), ("value", Py::Str(vs.clone())), ("line", Py::Int(self.line_of(pos)))];
         if clock != 0.0 {
             detail.push(("at", Py::Str(self.hours(clock))));
         }
-        self.audit.record("administer", detail);
+        self.audit_rec("administer", detail);
         let when = if clock != 0.0 { format!(" at {}", self.hours(clock)) } else { String::new() };
         let by = by.map(|b| b).unwrap_or_else(|| "None".into());
         self.print(&format!("ADMINISTERED {vs} (signed off by {by}){when}"));
@@ -311,10 +323,17 @@ impl Vm {
             Some((s, _)) => s.clone(),
             None => return mk_err("InternalError", "dose history outside a constraint".into(), pos),
         };
-        let uid = match patient { Value::Obj(o) => Some(o.uid), _ => None };
+        let (uid, rid) = match patient {
+            Value::Obj(o) => (Some(o.uid), o.rid.borrow().as_ref().map(|r| r.to_string())),
+            _ => (None, None),
+        };
         let w = match within { Value::Num(x, u) => self.si(*x, u), _ => 0.0 };
         let start = *self.clock() - w;
-        Ok(self.history.iter().filter(|h| h.source == source && h.patient == uid && h.time > start)
+        let same = |h: &Dose| match (&rid, &h.rid) {
+            (Some(a), Some(b)) => a == b,
+            _ => h.patient == uid,
+        };
+        Ok(self.history.iter().filter(|h| h.source == source && same(h) && h.time > start)
             .map(|h| h.value.clone()).collect())
     }
 }
