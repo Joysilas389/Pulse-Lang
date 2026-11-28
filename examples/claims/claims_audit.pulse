@@ -1,0 +1,104 @@
+// Insurance claims audit (Pulse v0.7): claims and the ward's medication records are read
+// from FHIR. Deterministic rules check every claim; Claude reviews it with a tariff tool;
+// a claims officer signs off the decision.
+//
+// Real AI:  pulse run examples/claims/claims_audit.pulse        (needs ANTHROPIC_API_KEY)
+// Offline:  pulse run --mock examples/claims/answers.json examples/claims/claims_audit.pulse
+//
+// Teaching example only. All patients, claims and prices are made up.
+
+class ClaimItem {
+    product: Text        fhir "item.product"
+    net: GHS             fhir "item.net"
+}
+
+class Claim {
+    id: Text                   fhir "Claim.id"
+    confidential patient: Text fhir "Claim.patient"
+    provider: Text             fhir "Claim.provider"
+    diagnosis: Text            fhir "Claim.diagnosis"
+    total: GHS                 fhir "Claim.total"
+    items: List<ClaimItem>     fhir "Claim.item"
+}
+
+class GivenDose {
+    medication: Text           fhir "MedicationAdministration.medication"
+    dose: mg                   fhir "MedicationAdministration.dose"
+    confidential patient: Text fhir "MedicationAdministration.patient"
+}
+
+// A tool Claude may call: the insurer's price list.
+action tariff(product: Text) -> GHS {
+    let p = product.upper()
+    if p.contains("PARACETAMOL") {
+        return 6 GHS
+    }
+    if p.contains("CONSULTATION") {
+        return 45 GHS
+    }
+    if p.contains("BLOOD CULTURE") {
+        return 95 GHS
+    }
+    return 0 GHS
+}
+
+agent ClaimAuditor {
+    action audit(c: Deidentified<Claim>, unmatched: Number, gap: GHS) -> Text {
+        let lines = ""
+        for it in c.items {
+            lines = lines + "{it.product}: {it.net}; "
+        }
+        let answer = consult(
+            "Review insurance claim {c.id} from {c.provider} for diagnosis {c.diagnosis}. Items: {lines}Total claimed: {c.total}. Medication items without a matching administration record: {unmatched}. Difference between items and total: {gap}. Answer with exactly one word: pay, query or deny.",
+            expect: Text,
+            tools: [tariff]
+        )
+        return answer.value because answer.reason
+    }
+
+    // Rules the model cannot talk its way past.
+    constraint allowed(verdict: Text) {
+        require verdict == "pay" or verdict == "query" or verdict == "deny" else "verdict must be pay, query or deny"
+    }
+
+    constraint evidence(verdict: Text, unmatched: Number, gap: GHS) {
+        require not (verdict == "pay" and unmatched > 0) else "cannot pay medication that was never recorded as given"
+        require not (verdict == "pay" and gap != 0 GHS) else "cannot pay a claim whose items do not add up to its total"
+    }
+}
+
+let claims = load_fhir(Claim, from: "claims.json")
+let given = load_fhir(GivenDose, from: "administrations.json")
+let auditor = ClaimAuditor()
+
+for claim in claims {
+    // Deterministic checks first.
+    let sum = 0 GHS
+    let unmatched = 0
+    for it in claim.items {
+        sum = sum + it.net
+        if it.product.upper().contains("PARACETAMOL") {
+            let found = false
+            for d in given {
+                if same_patient(claim, d) and it.product.upper().contains(d.medication.upper()) and it.product.contains("{round(d.dose)}") {
+                    found = true
+                }
+            }
+            if not found {
+                unmatched = unmatched + 1
+            }
+        }
+    }
+    let gap = claim.total - sum
+
+    let c = claim.deidentify()
+    let p = auditor.audit(c, unmatched, gap)
+    print("Claim {c.id}: {c.total}, unmatched medication: {unmatched}, gap: {gap}")
+    print("  AI verdict: {p.value} ({p.trace})")
+    if p.status == "pending_signoff" {
+        signoff(p, by: "Claims officer Mensah")
+        print("  Decision: {p.value}, signed off")
+    } else {
+        print("  Blocked: {p.violations}")
+    }
+}

@@ -1,4 +1,4 @@
-# Pulse (v0.6 prototype)
+# Pulse (v0.7 prototype)
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
 
@@ -75,6 +75,8 @@ safety stop, such as a physiological limit or an unsigned proposal, exits with c
 | Dose schedules (v0.6) | `wait(6 hours)`, `now()`; constraints can use `doses_given(c, within: 4 hours)` and `total_given(c, within: 24 hours)`, so "every 4 hours, at most 4 a day" is enforced |
 | Data from files (v0.6) | `load(Child, from: "children.csv")`: every row gets the same unit, limit and PHI checks as code |
 | Agents that look things up (v0.6) | `consult(..., tools: [formulary, max_daily])`: Claude can call your deterministic actions; tools can never receive patient records |
+| FHIR hospital records (v0.7) | `load_fhir(Child, from: "ward.json")` reads Patients and their latest Observations (LOINC codes, UCUM units such as lb and °F converted); `export_fhir(to: "doses.json")` saves given doses as MedicationAdministration (`examples/fever/ward_fhir.pulse`) |
+| Insurance claims audit (v0.7) | Claims load from FHIR with money units (`GHS`, `USD`, ... never mix); an agent reviews each claim with a tariff tool, and rules block paying for medicine never recorded as given (`examples/claims/`) |
 | App screen (v0.6) | `form(Child)` and `confirm(p, role: "Nurse")`, run in the terminal or as a phone web page with `pulse app file.pulse` (`examples/fever/fever_app.pulse`) |
 | Friendly errors | "did you mean" hints for names, fields, units and types; `pulse explain <ErrorKind>` |
 

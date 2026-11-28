@@ -1,0 +1,77 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "timestamp": "2026-11-28T08:05:00+00:00",
+  "entry": [
+    {
+      "fullUrl": "urn:pulse:medadmin:1",
+      "resource": {
+        "resourceType": "MedicationAdministration",
+        "id": "pulse-dose-1",
+        "status": "completed",
+        "medicationCodeableConcept": {
+          "text": "paracetamol"
+        },
+        "subject": {
+          "reference": "Patient/p1"
+        },
+        "effectiveDateTime": "2026-11-28T08:00:00+00:00",
+        "performer": [
+          {
+            "actor": {
+              "display": "Nurse Akua"
+            }
+          }
+        ],
+        "note": [
+          {
+            "text": "Proposed by FeverAgent.propose_paracetamol: Ward formulary: 15 mg/kg x 16 kg = 240 mg."
+          }
+        ],
+        "dosage": {
+          "dose": {
+            "value": 240.0,
+            "unit": "mg",
+            "system": "http://unitsofmeasure.org",
+            "code": "mg"
+          }
+        }
+      }
+    },
+    {
+      "fullUrl": "urn:pulse:medadmin:2",
+      "resource": {
+        "resourceType": "MedicationAdministration",
+        "id": "pulse-dose-2",
+        "status": "completed",
+        "medicationCodeableConcept": {
+          "text": "paracetamol"
+        },
+        "subject": {
+          "reference": "Patient/p3"
+        },
+        "effectiveDateTime": "2026-11-28T08:00:00+00:00",
+        "performer": [
+          {
+            "actor": {
+              "display": "Nurse Akua"
+            }
+          }
+        ],
+        "note": [
+          {
+            "text": "Proposed by FeverAgent.propose_paracetamol: Ward formulary: 15 mg/kg x 12 kg = 180 mg."
+          }
+        ],
+        "dosage": {
+          "dose": {
+            "value": 180.0,
+            "unit": "mg",
+            "system": "http://unitsofmeasure.org",
+            "code": "mg"
+          }
+        }
+      }
+    }
+  ]
+}

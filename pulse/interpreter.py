@@ -28,6 +28,7 @@ class Instance:
     fields: dict
     deid: bool = False
     uid: int = 0          # same patient before and after deidentify(); used by dose history
+    ref: str | None = None  # FHIR reference such as "Patient/p1", kept out of the fields (and so out of prints)
 
 
 class NeedInput(Exception):
@@ -222,6 +223,9 @@ class Interpreter:
         self.history: list[dict] = []       # administered doses: source, patient, value, time
         self.next_uid = 1
         self.current: tuple | None = None   # (source, dose units) while a constraint runs
+        from datetime import datetime, timezone
+        self.started_at = datetime.now(timezone.utc).replace(microsecond=0)
+        self.fhir_base = None                # clock zero for FHIR export: the bundle time, if one was loaded
         self.model = model          # provider for consult(); created on first use
         self.out = out
         self.resolver = Checker()
@@ -271,15 +275,21 @@ class Interpreter:
             self.fail(node, "PhysiologicalLimit",
                       f"{ci.name}.{fname} = {fmt(value)} is outside the allowed range {fmt(lo)} .. {fmt(hi)}")
 
+    def pseudonym(self, text: str) -> str:
+        return "anon-" + hmac.new(self.pseudo_key, text.encode(), hashlib.sha256).hexdigest()[:10]
+
     def new_instance(self, ci: ClassInfo, fields: dict) -> Instance:
         inst = Instance(ci, fields, uid=self.next_uid)
         self.next_uid += 1
         return inst
 
-    def build_from_text(self, node, ci: ClassInfo, texts: dict, where: str) -> Instance:
+    def build_from_text(self, node, ci: ClassInfo, texts: dict, where: str, ready: dict | None = None) -> Instance:
         """Make an object from text values (a CSV row or a form), with every check a literal gets."""
         fields = {}
         for fname, fi in ci.fields.items():
+            if ready and fname in ready:
+                fields[fname] = ready[fname]
+                continue
             raw = texts.get(fname)
             if raw is None or str(raw).strip() == "":
                 if fi.decl.default is None:
@@ -322,11 +332,80 @@ class Interpreter:
         return out
 
     @staticmethod
-    def patient_of(p) -> int | None:
+    def patient_of(p) -> "Instance | None":
         for v in p.inputs.values():
             if isinstance(v, Instance):
-                return v.uid
+                return v
         return None
+
+    def load_fhir(self, e: A.Call, ci: ClassInfo, path: str) -> list:
+        from . import fhir as F
+        base = os.path.dirname(getattr(e, "file", None) or "")
+        full = path if os.path.isabs(path) else os.path.join(base, path)
+        try:
+            bundle = F.read_bundle(full)
+        except OSError as err:
+            self.fail(e, "DataError", f"cannot read {path}: {err.strerror}")
+        except F.FhirError as err:
+            self.fail(e, "DataError", str(err))
+        sources = {n: F.source_of(fi) for n, fi in ci.fields.items()}
+        kind = F.resource_kind(sources.values())
+        out = []
+        try:
+            if kind == "Patient":
+                for res in bundle.of_type("Patient"):
+                    texts = {n: (bundle.patient_value(res, src) if src.startswith("Patient.")
+                                 else bundle.observation_value(res, src))
+                             for n, src in sources.items() if src}
+                    obj = self.build_from_text(e, ci, texts, f"{bundle.name} Patient/{res.get('id')}")
+                    obj.ref = f"Patient/{res.get('id')}"
+                    out.append(obj)
+                self.fhir_base = bundle.as_of
+            elif kind == "Claim":
+                for res in bundle.of_type("Claim"):
+                    where = f"{bundle.name} Claim/{res.get('id')}"
+                    texts, ready = {}, {}
+                    for n, src in sources.items():
+                        if src == "Claim.item":
+                            item_ci = self.syms.classes[ci.fields[n].type.elem.cls]
+                            item_src = {k: F.source_of(f) for k, f in item_ci.fields.items()}
+                            items = []
+                            for j, it in enumerate(bundle.claim_value(res, src), start=1):
+                                t = {k: bundle.item_value(it, sp) for k, sp in item_src.items() if sp}
+                                items.append(self.build_from_text(e, item_ci, t, f"{where} item {j}"))
+                            ready[n] = items
+                        elif src:
+                            texts[n] = bundle.claim_value(res, src)
+                    obj = self.build_from_text(e, ci, texts, where, ready)
+                    obj.ref = bundle.claim_value(res, "Claim.patient") or None
+                    out.append(obj)
+            else:
+                for res in bundle.of_type("MedicationAdministration"):
+                    texts = {n: bundle.medadmin_value(res, src) for n, src in sources.items() if src}
+                    obj = self.build_from_text(e, ci, texts, f"{bundle.name} MedicationAdministration/{res.get('id')}")
+                    obj.ref = bundle.medadmin_value(res, "MedicationAdministration.patient") or None
+                    out.append(obj)
+        except F.FhirError as err:
+            self.fail(e, "DataError", f"{bundle.name}: {err}")
+        self.record("load_fhir", {"class": ci.name, "file": bundle.name, "resource": kind,
+                                  "records": len(out), "line": e.line})
+        return out
+
+    def export_fhir(self, e: A.Call, path: str) -> None:
+        from datetime import datetime, timezone
+        from . import fhir as F
+        base = os.path.dirname(getattr(e, "file", None) or "")
+        full = path if os.path.isabs(path) else os.path.join(base, path)
+        start = self.fhir_base or self.started_at
+        bundle = F.administrations_bundle(self.history, start)
+        try:
+            with open(full, "w", encoding="utf-8") as fh:
+                json.dump(bundle, fh, indent=2)
+                fh.write("\n")
+        except OSError as err:
+            self.fail(e, "DataError", f"cannot write {path}: {err.strerror}")
+        self.record("export_fhir", {"file": os.path.basename(path), "doses": len(self.history), "line": e.line})
+        self.out(f"Saved {len(self.history)} given dose(s) as FHIR to {os.path.basename(path)}")
 
     def given(self, patient: Instance, within: Quantity) -> list:
         source, _ = self.current
@@ -523,7 +602,7 @@ class Interpreter:
                     kept = {k: v for k, v in obj.fields.items() if not obj.cls.fields[k].confidential}
                     std = self.eval(e.kwargs["standard"], env) if "standard" in e.kwargs else "HIPAA_SAFE_HARBOR"
                     self.record("deidentify", {"object": obj.cls.name, "standard": std, "line": e.line})
-                    return Instance(obj.cls, kept, deid=True, uid=obj.uid)
+                    return Instance(obj.cls, kept, deid=True, uid=obj.uid, ref=obj.ref)
                 return self.invoke(obj.cls.methods[name], e, env, obj)[0]
             if isinstance(obj, AgentObj):
                 return self.call_agent(obj, obj.info.methods[name], e, env)
@@ -577,10 +656,12 @@ class Interpreter:
         raise AssertionError(type(f))
 
     def builtin(self, n, e: A.Call, env):
-        if n in ("load", "form"):        # first argument is a class name, not a value
+        if n in ("load", "load_fhir", "form"):        # first argument is a class name, not a value
             ci = self.syms.classes[e.args[0].name]
             if n == "load":
                 return self.load_csv(e, ci, self.eval(e.kwargs["from"], env))
+            if n == "load_fhir":
+                return self.load_fhir(e, ci, self.eval(e.kwargs["from"], env))
             while True:
                 try:
                     texts = self.ask("form", {"class": ci.name, "fields": field_specs(ci)})
@@ -603,8 +684,14 @@ class Interpreter:
         if n == "text":
             return fmt(args[0])
         if n == "pseudonymize":
-            digest = hmac.new(self.pseudo_key, fmt(args[0]).encode(), hashlib.sha256).hexdigest()
-            return "anon-" + digest[:10]
+            return self.pseudonym(fmt(args[0]))
+        if n == "same_patient":
+            a, b = args
+            if a.ref and b.ref:
+                return a.ref == b.ref
+            return a.uid == b.uid
+        if n == "export_fhir":
+            return self.export_fhir(e, kw["to"])
         if n == "panel":
             return self.panel(e, args[0], args[1:])
         if n == "resolve":
@@ -638,8 +725,11 @@ class Interpreter:
                 self.fail(e, "SafetyCage", f"proposal from {p.source} is '{p.status}'; "
                                            "it needs clinician signoff() before it can be administered")
             p.status = "administered"
-            self.history.append({"source": p.source, "patient": self.patient_of(p), "value": p.value,
-                                 "time": self.clock})
+            who = self.patient_of(p)
+            self.history.append({"source": p.source, "patient": who.uid if who else None, "value": p.value,
+                                 "time": self.clock, "ref": who.ref if who else None,
+                                 "anon": ("patient " + self.pseudonym(str(who.uid))) if who else None,
+                                 "by": p.signed_by, "trace": p.trace})
             detail = {"source": p.source, "value": fmt(p.value), "line": e.line}
             if self.clock:
                 detail["at"] = self.hours(self.clock)

@@ -115,10 +115,20 @@ class Parser:
             lo = self.additive()
             self.sym("..")
             hi = self.additive()
-        if self.at_sym("="):
-            self.next()
-            default = self.expression()
-        return A.FieldDecl(t.line, t.col if not conf else name_tok.col, name_tok.value, ty, conf, lo, hi, default)
+        fhir = None
+        for _ in range(2):          # 'fhir "<code>"' and '= default', in either order
+            if self.tok.kind == "IDENT" and self.tok.value == "fhir" and fhir is None:
+                self.next()
+                code = self.tok
+                if code.kind != "STRING":
+                    raise PulseError("SyntaxError", 'write the FHIR source as text, e.g. fhir "29463-7" or fhir "Patient.name"',
+                                     code.line, code.col)
+                self.next()
+                fhir = code.value
+            elif self.at_sym("=") and default is None:
+                self.next()
+                default = self.expression()
+        return A.FieldDecl(t.line, t.col if not conf else name_tok.col, name_tok.value, ty, conf, lo, hi, default, fhir)
 
     def params(self) -> list[A.Param]:
         self.sym("(")

@@ -39,7 +39,11 @@ UNITS: dict[str, tuple[float, dict[str, int]]] = {
     "IU": (1.0, {IU: 1}), "degC": (1.0, {TEMP: 1}), "percent": (0.01, {}),
     # counts, so that rates read naturally: 22 breaths/min, 110 beats/min (= 110 bpm)
     "breaths": (1.0, {}), "beats": (1.0, {}),
+    # money: each currency is its own dimension, so cedis never silently mix with dollars
+    "GHS": (1.0, {"GHS": 1}), "USD": (1.0, {"USD": 1}), "EUR": (1.0, {"EUR": 1}),
+    "GBP": (1.0, {"GBP": 1}), "NGN": (1.0, {"NGN": 1}), "KES": (1.0, {"KES": 1}),
 }
+CURRENCIES = ("GHS", "USD", "EUR", "GBP", "NGN", "KES")
 
 # Friendly names for common dimension vectors (used in error messages).
 _DIM_NAMES = {
@@ -58,6 +62,7 @@ _DIM_NAMES = {
     ((LENGTH, -2), (MASS, 1)): "mass/area",
     ((IU, 1),): "biological activity",
     ((TEMP, 1),): "temperature",
+    **{((c, 1),): f"money ({c})" for c in ("GHS", "USD", "EUR", "GBP", "NGN", "KES")},
 }
 
 Dims = tuple  # canonical sorted tuple of (base, exp)

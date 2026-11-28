@@ -1,0 +1,31 @@
+// Fever ward round from hospital records (Pulse v0.7): the children and their latest
+// observations come from a FHIR Bundle, and the doses given are saved back as FHIR.
+//
+// Real AI:  pulse run examples/fever/ward_fhir.pulse        (needs ANTHROPIC_API_KEY)
+// Offline:  pulse run --mock examples/fever/ward_fhir_answers.json examples/fever/ward_fhir.pulse
+//
+// Teaching example only: not validated for clinical use. All patients are made up.
+
+import "lib_fever.pulse"
+
+// Child's fields say where they come from in FHIR (see lib_fever.pulse):
+// name and age from the Patient record, weight and temperature from Observations.
+let children = load_fhir(Child, from: "ward_fhir.json")
+let helper = FeverAgent()
+
+for child in children {
+    let c = child.deidentify()
+    if c.temperature < 38 degC {
+        print("age {c.age}: no fever ({round(c.temperature, 1)})")
+        continue
+    }
+    let p = helper.propose_paracetamol(c)
+    if p.status == "pending_signoff" {
+        signoff(p, by: "Nurse Akua")
+        administer(p)
+    } else {
+        print("age {c.age}: not given: {p.violations}")
+    }
+}
+
+export_fhir(to: "given_doses.json")

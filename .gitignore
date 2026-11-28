@@ -4,3 +4,4 @@ __pycache__/
 build/
 dist/
 .venv/
+examples/fever/given_doses.json

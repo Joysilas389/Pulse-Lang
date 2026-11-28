@@ -59,6 +59,7 @@ class FieldDecl(Node):
     limit_lo: Any = None
     limit_hi: Any = None
     default: Any = None
+    fhir: str | None = None      # where load_fhir() reads it: a LOINC code or "Patient.<field>"
 
 
 @dataclass

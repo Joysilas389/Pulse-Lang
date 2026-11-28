@@ -1,0 +1,265 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "timestamp": "2026-11-28T08:00:00Z",
+  "entry": [
+    {
+      "fullUrl": "urn:uuid:patient-1",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "p1",
+        "identifier": [
+          {
+            "system": "urn:example:mrn",
+            "value": "KBTH-1001"
+          }
+        ],
+        "name": [
+          {
+            "given": [
+              "Abena"
+            ],
+            "family": "Owusu"
+          }
+        ],
+        "gender": "female",
+        "birthDate": "2022-06-10"
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:patient-2",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "p2",
+        "identifier": [
+          {
+            "system": "urn:example:mrn",
+            "value": "KBTH-1002"
+          }
+        ],
+        "name": [
+          {
+            "given": [
+              "Kofi"
+            ],
+            "family": "Mensah"
+          }
+        ],
+        "gender": "male",
+        "birthDate": "2020-03-02"
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:patient-3",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "p3",
+        "identifier": [
+          {
+            "system": "urn:example:mrn",
+            "value": "KBTH-1003"
+          }
+        ],
+        "name": [
+          {
+            "given": [
+              "Esi"
+            ],
+            "family": "Boateng"
+          }
+        ],
+        "gender": "female",
+        "birthDate": "2024-05-20"
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:obs-1",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "o1",
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "29463-7",
+              "display": "Body weight"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "Patient/p1"
+        },
+        "effectiveDateTime": "2026-11-27T09:00:00Z",
+        "valueQuantity": {
+          "value": 16,
+          "unit": "kg",
+          "system": "http://unitsofmeasure.org",
+          "code": "kg"
+        }
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:obs-2",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "o2",
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "8310-5",
+              "display": "Body temperature"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "Patient/p1"
+        },
+        "effectiveDateTime": "2026-11-28T02:00:00Z",
+        "valueQuantity": {
+          "value": 37.8,
+          "unit": "C",
+          "system": "http://unitsofmeasure.org",
+          "code": "Cel"
+        }
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:obs-3",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "o3",
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "8310-5",
+              "display": "Body temperature"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "Patient/p1"
+        },
+        "effectiveDateTime": "2026-11-28T07:30:00Z",
+        "valueQuantity": {
+          "value": 38.9,
+          "unit": "C",
+          "system": "http://unitsofmeasure.org",
+          "code": "Cel"
+        }
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:obs-4",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "o4",
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "29463-7",
+              "display": "Body weight"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "Patient/p2"
+        },
+        "effectiveDateTime": "2026-11-27T09:00:00Z",
+        "valueQuantity": {
+          "value": 44.1,
+          "unit": "lb",
+          "system": "http://unitsofmeasure.org",
+          "code": "[lb_av]"
+        }
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:obs-5",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "o5",
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "8310-5",
+              "display": "Body temperature"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "Patient/p2"
+        },
+        "effectiveDateTime": "2026-11-28T07:40:00Z",
+        "valueQuantity": {
+          "value": 99.3,
+          "unit": "F",
+          "system": "http://unitsofmeasure.org",
+          "code": "[degF]"
+        }
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:obs-6",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "o6",
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "29463-7",
+              "display": "Body weight"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "Patient/p3"
+        },
+        "effectiveDateTime": "2026-11-27T09:00:00Z",
+        "valueQuantity": {
+          "value": 12,
+          "unit": "kg",
+          "system": "http://unitsofmeasure.org",
+          "code": "kg"
+        }
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:obs-7",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "o7",
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "8310-5",
+              "display": "Body temperature"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "Patient/p3"
+        },
+        "effectiveDateTime": "2026-11-28T07:45:00Z",
+        "valueQuantity": {
+          "value": 39.4,
+          "unit": "C",
+          "system": "http://unitsofmeasure.org",
+          "code": "Cel"
+        }
+      }
+    }
+  ]
+}
