@@ -956,6 +956,15 @@ program with a throwaway file folder and database, no web or AI calls, nobody to
   (imports `epi`). `growth` 1.1.0 and `genomics` 1.1.0 now import `stats`. The dependency graph of
   the latest library versions must have no cycles.
 
+## 9r. Version 2.0 additions
+
+* `pulse run --engine rust` and `pulse test --engine rust` run a checked program on the Rust
+  bytecode engine (`engine/`, see `docs/ENGINE.md`). All compile-time checks are unchanged and
+  still run first. Output and runtime errors must be identical on both engines
+  (`tools/engine_check.py`). A program that uses something the Rust engine does not run yet is
+  run by the Python engine instead, before anything has run.
+* Map keys that are numbers keep Python's text form when printed (`{1.0: a}`) on both engines.
+
 ## 10. Privacy: PHI taint
 
 A value is **tainted** (contains PHI) if it comes from:

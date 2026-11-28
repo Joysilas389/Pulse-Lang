@@ -1,0 +1,130 @@
+"""Export a checked program for the Rust engine (v2.0).
+
+The Python front end (lexer, parser, checker) stays in charge of every compile-time
+guarantee: units, PHI taint and the safety cage. Only a program that passed all of
+them is exported. The export is plain JSON: every AST node becomes an object with
+"t" (the node's class name), its fields, and the facts the checker worked out that
+the engine needs at run time (resolved number types, enum values, unit hints).
+"""
+from __future__ import annotations
+
+import dataclasses
+import json
+
+from . import ast as A
+from .checker import Checker, METHOD_ALIASES
+from .types import NumT
+from .codes import NAMES
+from .units import UNITS
+
+FORMAT = 1
+
+
+class Exporter:
+    def __init__(self, syms):
+        self.syms = syms
+        self.resolver = Checker()
+        self.resolver.syms = syms
+
+    def num_type(self, t):
+        """A resolved number type as {"units": [[name, exp], ...], "tag": ...}, else None."""
+        if isinstance(t, NumT):
+            return {"units": [[n, e] for n, e in t.units.items()], "tag": t.tag}
+        return None
+
+    def typeref(self, tr):
+        try:
+            t = self.resolver.resolve(tr)
+        except Exception:   # noqa: BLE001 - a type the engine never needs at run time
+            return {"t": "Type", "name": str(tr), "num": None}
+        return {"t": "Type", "name": str(tr), "num": self.num_type(t)}
+
+    def node(self, n):
+        if n is None or isinstance(n, (bool, int, float, str)):
+            return n
+        if isinstance(n, (list, tuple)):
+            return [self.node(x) for x in n]
+        if isinstance(n, dict):
+            return {str(k): self.node(v) for k, v in n.items()}
+        if isinstance(n, A.TypeRef):
+            return self.typeref(n)
+        if not dataclasses.is_dataclass(n):
+            return str(n)
+        out = {"t": type(n).__name__}
+        for f in dataclasses.fields(n):
+            if f.name == "doc":
+                continue
+            out[f.name] = self.node(getattr(n, f.name))
+        if isinstance(n, A.Num) and n.units:
+            out["units"] = [[u, e] for u, e in n.units.items()]
+        if isinstance(n, A.UnitConv):
+            out["units"] = [[u, e] for u, e in n.units.items()]
+        if isinstance(n, A.MapLit):
+            out["entries"] = [[self.node(k), self.node(v)] for k, v in n.entries]
+        if isinstance(n, A.Switch):
+            out["cases"] = [[self.node(labels), self.node(body)] for labels, body in n.cases]
+        if isinstance(n, A.Lambda):
+            out["params"] = [p[0] for p in n.params]
+        if isinstance(n, A.Call):
+            out["kwargs"] = [[k, self.node(v)] for k, v in n.kwargs.items()]
+            hint = getattr(n, "unit_hint", None)
+            if hint:
+                out["unit_hint"] = [[u, e] for u, e in hint.items()]
+            if isinstance(n.func, A.Member):
+                out["method"] = METHOD_ALIASES.get(n.func.name, n.func.name)
+        ev = getattr(n, "enum_value", None)
+        if ev is not None:
+            out["enum_value"] = list(ev)
+        f = getattr(n, "file", None)
+        if f:
+            out["file"] = f
+        return out
+
+    def method(self, mi):
+        return {"name": mi.name, "owner": mi.owner,
+                "params": [{"name": pname, "num": self.num_type(ptype), "default": self.node(p.default)}
+                           for (pname, ptype), p in zip(mi.params, mi.decl.params)],
+                "ret": self.num_type(mi.ret),
+                "body": self.node(mi.decl.body), "line": mi.decl.line,
+                "file": getattr(mi.decl, "file", None)}
+
+    def program(self, prog) -> dict:
+        s = self.syms
+        classes = {}
+        for name, ci in s.classes.items():
+            classes[name] = {
+                "parent": ci.parent,
+                "fields": [{"name": fn, "confidential": fi.confidential, "num": self.num_type(fi.type),
+                            "default": self.node(fi.decl.default),
+                            "lo": self.node(fi.decl.limit_lo), "hi": self.node(fi.decl.limit_hi)}
+                           for fn, fi in ci.fields.items()],
+                "methods": {mn: self.method(mi) for mn, mi in ci.methods.items()},
+            }
+        consts, main, unsupported = [], [], []
+        for item in prog.items:
+            if isinstance(item, A.Let) and item.const:
+                consts.append(self.node(item))
+            elif isinstance(item, (A.ClassDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport,
+                                   A.EnumDecl, A.TestDecl, A.ProtocolDecl)):
+                continue
+            elif isinstance(item, (A.AgentDecl, A.DepartmentDecl, A.OnDecl, A.ConstraintDecl)):
+                unsupported.append(type(item).__name__)
+            else:
+                main.append(self.node(item))
+        return {
+            "format": FORMAT,
+            "units": {n: [scale, dims] for n, (scale, dims) in UNITS.items()},
+            "classes": classes,
+            "functions": {n: self.method(mi) for n, mi in s.functions.items()},
+            "enums": {n: list(et.values) for n, et in s.enums.items()},
+            "nominals": {n: self.num_type(t) for n, t in s.nominals.items()},
+            "consts": consts,
+            "main": main,
+            "tests": [{"name": t.name, "body": self.node(t.body), "line": t.line} for t in s.tests],
+            "unsupported": unsupported,
+            "codes": {sysname: dict(table) for sysname, table in NAMES.items()},
+        }
+
+
+def export(prog, syms) -> str:
+    return json.dumps(Exporter(syms).program(prog), separators=(",", ":"))

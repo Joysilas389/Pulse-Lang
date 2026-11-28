@@ -334,12 +334,12 @@ class ArgonServer(unittest.TestCase):
         self.call("term/write", {"id": tid, "data": "pulse version\n"})
         text, since = "", 0
         deadline = time.time() + 15
-        while time.time() < deadline and "pulse 1." not in text:
+        while time.time() < deadline and "pulse 2." not in text:
             st, r = self.call("term/read", {"id": tid, "since": since})
             text += r["data"]
             since = r["next"]
         self.call("term/close", {"id": tid})
-        self.assertIn("pulse 1.", text)
+        self.assertIn("pulse 2.", text)
 
 
     @unittest.skipIf(os.name == "nt", "pty terminal is for Linux, Termux and macOS")
