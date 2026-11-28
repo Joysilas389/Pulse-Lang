@@ -267,6 +267,11 @@ encrypted: true)` encrypts every record with the passphrase in `PULSE_DB_KEY`, a
 `import ehr;` gives ready-made Patient, Encounter, Problem, Allergy, LabResult and other
 record types.
 
+Several computers sharing one database: `records("postgres://pulse@db.clinic.local/clinic",
+encrypted: true)`. The password comes from `PULSE_DB_PASSWORD` (a password in the code does
+not compile), connections to other computers must use TLS, and names are encrypted before
+they reach the server. See `docs/POSTGRES.md`.
+
 ## 17. Web and other languages
 
 ```pulse

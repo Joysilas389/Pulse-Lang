@@ -1611,6 +1611,15 @@ class Checker:
                 self.err(node, "RegexError", f"'{node.value}' is not a valid pattern: {err.msg}",
                          "escape special characters with a backslash, e.g. \\. for a dot")
 
+    def check_secret_url(self, node, env_name: str) -> None:
+        """A password written inside a web or database address is refused (SecretInCode)."""
+        if not isinstance(node, A.Str):
+            return
+        import re as _re
+        if _re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/@\s]*:[^/@\s]*@", node.value):
+            self.err(node, "SecretInCode", "a password is written in this address",
+                     f"remove it and set {env_name} in the terminal: anyone who can read the code could read it")
+
     def v17_call(self, e: A.Call, name: str, args, kw, taint):
         """format, random, log, http and HL7 (v1.7). Returns (type, taint)."""
         caged = self.ctx.in_agent or self.ctx.in_constraint
@@ -1673,6 +1682,7 @@ class Checker:
                      'http_post("https://lab.example/api/orders", body: to_json(order))'
                 self.err(e, "TypeError", f"{name}() takes a URL{' and body:' if name == 'http_post' else ''}, e.g. {ex}")
                 return TEXT, False
+            self.check_secret_url(e.args[0], "a header such as Authorization from a file or environment")
             if "body" in kw and not is_text(kw["body"][0]):
                 self.err(e.kwargs["body"], "TypeError", "body: must be Text; use to_json(x) for objects")
             if "headers" in kw and not isinstance(kw["headers"][0], (MapT, AnyT)):
@@ -2361,6 +2371,16 @@ class Checker:
             if len(args) != 1 or set(kw) - {"encrypted"} or not isinstance(args[0][0], TextT) or \
                     ("encrypted" in kw and not isinstance(kw["encrypted"][0], (BoolT, AnyT))):
                 self.err(e, "TypeError", 'records() needs a file name, e.g. records("ward.db") or records("ward.db", encrypted: true)')
+            elif isinstance(e.args[0], A.Str):
+                self.check_secret_url(e.args[0], "PULSE_DB_PASSWORD")
+                target = e.args[0].value
+                if target.startswith(("postgres://", "postgresql://")):
+                    from .store import StoreError, parse_pg_url
+                    try:
+                        parse_pg_url(target)
+                    except StoreError as err:
+                        if "password" not in str(err):
+                            self.err(e.args[0], "DataError", str(err))
             return NONE, False
         if name in ("set", "queue"):
             if kw or len(args) > (1 if name == "set" else 0):
