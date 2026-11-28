@@ -1,0 +1,159 @@
+"""`pulse serve` and `pulse call`: Pulse 'api function's for PHP, Java or any other language.
+
+    POST /api/<name>    body: a JSON object of the function's parameters
+                        reply: {"ok": true, "result": ...}
+                           or  {"ok": false, "error": "<Kind>", "message": "...", "line": n}
+    GET  /api           a list of the api functions, their parameters and the roles they need
+
+Staff sign in on each request with the headers X-Pulse-User and X-Pulse-Pin (or HTTP Basic
+auth with the name and PIN), checked against the --staff CSV file used by `pulse app`.
+An api function declared 'for "Doctor", "Nurse"' answers only those roles.
+
+Requests are handled one at a time, and each call is one transaction on the saved records.
+The server listens on 127.0.0.1 unless told otherwise. It speaks plain HTTP: put it behind
+HTTPS (for example a reverse proxy) before any data leaves the machine.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+from .errors import PulseError
+from .interpreter import Interpreter
+
+MAX_BODY = 1_000_000
+
+# HTTP status for each error kind; anything else is 400.
+STATUS = {"NameError": 404, "Unauthorized": 401, "Forbidden": 403, "ModelError": 502,
+          "PhysiologicalLimit": 422, "SafetyViolation": 422, "SafetyCage": 422, "LoopLimit": 422}
+
+
+class NoPerson:
+    """An api call has nobody to ask: form(), confirm(), choose() and pick() fail."""
+    retry = False
+
+    def __call__(self, kind, spec):
+        raise PulseError("DataError", f"this call tried to ask a person ({kind}); api calls cannot")
+
+
+def make_interpreter(prog, syms, model, out=None) -> Interpreter:
+    """Run the program's top level once (e.g. records("ward.db")), then keep it for api calls."""
+    interp = Interpreter(syms, out=out or (lambda s: print(s, flush=True)), model=model, ask=NoPerson())
+    interp.run(prog)
+    return interp
+
+
+def authorize(interp: Interpreter, name: str, staff: dict | None, user_name: str | None, pin: str | None):
+    """The signed-in user for this call, or a PulseError (Unauthorized / Forbidden)."""
+    from .app import check_pin
+    mi = interp.syms.functions.get(name)
+    if mi is None or not mi.decl.api:
+        raise PulseError("NameError", f"there is no api function '{name}'",
+                         hint="GET /api lists them")
+    user = None
+    if user_name:
+        entry = (staff or {}).get(user_name.strip().lower())
+        if entry is None or not check_pin(entry, pin or ""):
+            raise PulseError("Unauthorized", "name or PIN not recognised")
+        user = {"name": entry["name"], "role": entry["role"]}
+    roles = mi.decl.api_roles
+    if roles:
+        if user is None:
+            raise PulseError("Unauthorized", f"'{name}' needs a signed-in {' or '.join(roles)}",
+                             hint="send the headers X-Pulse-User and X-Pulse-Pin")
+        if user["role"] not in roles:
+            raise PulseError("Forbidden", f"'{name}' is only for {' or '.join(roles)}, not {user['role']}")
+    return user
+
+
+def error_reply(err: PulseError) -> tuple[int, dict]:
+    d = err.diag
+    body = {"ok": False, "error": d.kind, "message": d.message}
+    if d.line:
+        body["line"] = d.line
+    if d.hint:
+        body["hint"] = d.hint
+    return STATUS.get(d.kind, 400), body
+
+
+def handle(interp, staff, name: str, raw: bytes, user_name=None, pin=None) -> tuple[int, dict]:
+    try:
+        user = authorize(interp, name, staff, user_name, pin)
+        try:
+            data = json.loads(raw.decode("utf-8") or "{}")
+        except (ValueError, UnicodeDecodeError) as err:
+            raise PulseError("DataError", f"the request body is not valid JSON: {err}")
+        result = interp.call_api(name, data, user)
+        return 200, {"ok": True, "result": result}
+    except PulseError as err:
+        return error_reply(err)
+    except Exception as err:            # a bug in Pulse itself: say so without details
+        print(f"  internal error in {name}: {type(err).__name__}: {err}", file=sys.stderr, flush=True)
+        return 500, {"ok": False, "error": "InternalError", "message": "Pulse failed unexpectedly; see the server log"}
+
+
+def credentials(headers) -> tuple[str | None, str | None]:
+    user, pin = headers.get("X-Pulse-User"), headers.get("X-Pulse-Pin")
+    auth = headers.get("Authorization") or ""
+    if not user and auth.startswith("Basic "):
+        try:
+            user, _, pin = base64.b64decode(auth[6:]).decode("utf-8").partition(":")
+        except (ValueError, UnicodeDecodeError):
+            pass
+    return user, pin
+
+
+def make_handler(interp, staff):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "Pulse"
+
+        def log_message(self, *args):
+            pass
+
+        def reply(self, code: int, body: dict):
+            data = (json.dumps(body, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            if self.path.rstrip("/") in ("", "/api"):
+                return self.reply(200, {"ok": True, "pulse_api": interp.api_functions()})
+            self.reply(404, {"ok": False, "error": "NameError", "message": "not found; GET /api lists the functions"})
+
+        def do_POST(self):
+            if not self.path.startswith("/api/"):
+                return self.reply(404, {"ok": False, "error": "NameError", "message": "use POST /api/<function>"})
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > MAX_BODY:
+                return self.reply(413, {"ok": False, "error": "DataError", "message": "request body too large"})
+            name = self.path[len("/api/"):].split("?")[0]
+            user, pin = credentials(self.headers)
+            code, body = handle(interp, staff, name, self.rfile.read(length), user, pin)
+            print(f"  POST /api/{name} -> {code}" + (f" ({user})" if user and code != 401 else ""), flush=True)
+            self.reply(code, body)
+
+    return Handler
+
+
+def serve(interp, staff, host: str = "127.0.0.1", port: int = 8080) -> None:
+    funcs = interp.api_functions()
+    server = HTTPServer((host, port), make_handler(interp, staff))
+    shown = "127.0.0.1" if host in ("0.0.0.0", "") else host
+    print(f"Pulse API running at http://{shown}:{port}/api  ({len(funcs)} function(s))")
+    for f in funcs:
+        roles = f"  [for {', '.join(f['roles'])}]" if f["roles"] else ""
+        params = ", ".join(f"{k}: {v}" for k, v in f["params"].items())
+        print(f"  POST {f['url']}  ({params}) -> {f['returns']}{roles}")
+    print("Press Ctrl+C to stop.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    finally:
+        server.server_close()

@@ -1,0 +1,82 @@
+// Pulse as a JSON web service for PHP, Java or any other language (Pulse v1.2).
+//
+//   pulse serve examples/api/fever_api.pulse --staff examples/api/staff.csv
+//       then call it from PHP (client.php), Java (Client.java) or curl:
+//   curl -s -X POST http://127.0.0.1:8080/api/fever_check -d '{"child": {"age": 4, "weight": 16, "temperature": 39.2}}'
+//
+//   pulse call examples/api/fever_api.pulse max_daily '{"weight": "16 kg"}'
+//       one call without a server (PHP: shell_exec, Java: ProcessBuilder)
+//
+// Every input is checked like Pulse code: units, limits, missing fields. Confidential
+// data only goes to signed-in staff, and a dose is only recorded when a Nurse or Doctor
+// signs it off.
+// Teaching example only: not validated for clinical use.
+
+class Child {
+    confidential String name = "";
+    int age;
+    kg weight limit 2 kg .. 80 kg;
+    degC temperature limit 30 degC .. 45 degC;
+}
+
+agent FeverAgent {
+    function propose(Deidentified<Child> c): mg {
+        mg dose = floor(c.weight * 15 mg/kg / 10 mg) * 10 mg;
+        return dose because "paracetamol 15 mg/kg, rounded down to 10 mg";
+    }
+    constraint perDose(mg dose, Deidentified<Child> c) {
+        require dose <= c.weight * 15 mg/kg else "more than 15 mg/kg";
+        require dose <= 1 g else "more than 1 g";
+    }
+    constraint schedule(mg dose, Deidentified<Child> c) {
+        require doses_given(c, within: 4 hours) == 0 else "the last dose was less than 4 hours ago";
+    }
+    signoff by "Nurse", "Doctor"
+}
+
+class FeverReply {
+    bool fever;
+    mg dose;
+    String status;
+    String reason;
+}
+
+records("fever_api.db");
+
+// Anyone may ask: no names go in or out.
+api function max_daily(kg weight): mg {
+    return weight * 60 mg/kg;
+}
+
+api function fever_check(Deidentified<Child> child): FeverReply {
+    var p = new FeverAgent().propose(child);
+    return new FeverReply(fever: child.temperature >= 38 degC, dose: p.value,
+                          status: p.status, reason: p.trace);
+}
+
+// Staff only: admits a child and returns the record number.
+api function admit(Child child): Text for "Nurse", "Doctor" {
+    save(child);
+    return id_of(child);
+}
+
+// Staff only: the chart holds the child's name, so Pulse insists on sign-in.
+api function chart(String id): Child for "Nurse", "Doctor" {
+    foreach (find(Child) as $c) {
+        if (id_of(c) == id) {
+            return c;
+        }
+    }
+    throw "no child with id " + id;
+}
+
+// A Nurse or Doctor gives the dose: they sign it off as themselves.
+api function give(String id): Proposal<mg> for "Nurse", "Doctor" {
+    Child c = chart(id);
+    var p = new FeverAgent().propose(c.deidentify());
+    if (p.status == "pending_signoff") {
+        signoff(p);
+        administer(p);
+    }
+    return p;
+}

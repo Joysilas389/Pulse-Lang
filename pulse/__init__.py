@@ -9,7 +9,7 @@ from .errors import CompileErrors, Diagnostic, PulseError
 from .interpreter import Interpreter
 from .parser import parse
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 _DECLS = (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport)
 
@@ -98,7 +98,7 @@ def compile_source(src: str, path: str | None = None, sources: dict | None = Non
     return prog, syms, warnings
 
 
-def run_source(src: str, out=print, path: str | None = None):
+def run_source(src: str, out=print, path: str | None = None, user: dict | None = None):
     prog, syms, warnings = compile_source(src, path)
-    Interpreter(syms, out).run(prog)
+    Interpreter(syms, out, user=user).run(prog)
     return warnings

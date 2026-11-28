@@ -1,4 +1,4 @@
-# Pulse (v1.1 prototype)
+# Pulse (v1.2 prototype)
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
 
@@ -34,6 +34,13 @@ Settings: `PULSE_MODEL` (default `claude-opus-5-5`), `PULSE_EFFORT` (default `me
 If a safety classifier declines a request, the API retries it on a fallback model automatically.
 
 ## Use
+
+Call Pulse from PHP or Java:
+
+```sh
+pulse serve examples/api/fever_api.pulse --staff examples/api/staff.csv
+php examples/api/client.php        # in a second terminal
+```
 
 ```sh
 pulse new my_agent                     # start a project with a starter program
@@ -88,6 +95,7 @@ safety stop, such as a physiological limit or an unsigned proposal, exits with c
 | Java / PHP style (v1.0) | `int x = 5;`, `function f(Child $c): mg { }`, `String name;` fields, `&&` `\|\|` `!`, `for (int i = 0; i < n; i++)`, `foreach ($xs as $x)`, `x++`, `x += 1`, `c ? a : b`, `new`, `this`, `null`, `echo`, `elseif`, optional `;`. Old style still works, and both can be mixed (`examples/java_style/fever_ward.pulse`) |
 | try / catch / throw (v1.0) | Handle data and model errors; safety stops can never be caught |
 | Everyday tools (v1.1) | Text (`trim`, `split`, `replace`, `substring`, ...), list (`sort`, `insert`, `slice`, `join`, ...) and map tools; `sum`, `range`, `sqrt`, `pow`, `number()`; files with `read_text`/`write_text`; JSON with `to_json`, `from_json(text, as: List<Child>)`, `read_json`, `write_json`, unit- and limit-checked (`examples/tools/handover.pulse`) |
+| Works with PHP and Java (v1.2) | `api function chart(String id): Child for "Doctor" { }`; `pulse serve` answers JSON over HTTP, `pulse call` runs one call from a script; inputs unit- and limit-checked, names only to signed-in staff (`examples/api/`, with `client.php` and `Client.java`) |
 | App screen (v0.6) | `form(Child)` and `confirm(p, role: "Nurse")`, run in the terminal or as a phone web page with `pulse app file.pulse` (`examples/fever/fever_app.pulse`) |
 | Friendly errors | "did you mean" hints for names, fields, units and types; `pulse explain <ErrorKind>` |
 
