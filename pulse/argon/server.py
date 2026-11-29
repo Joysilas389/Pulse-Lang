@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, urlsplit
 from .. import __version__, compile_source
 from ..errors import CompileErrors, PulseError
 from .agent import AgentMixin
+from .assist import AssistMixin
 from .ide import ApiProblem, DebugMixin, GitMixin, NavMixin
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -154,7 +155,7 @@ def clean_shell() -> list:
 
 
 # ---- the IDE backend -----------------------------------------------------------------
-class Argon(NavMixin, DebugMixin, GitMixin, AgentMixin):
+class Argon(NavMixin, DebugMixin, GitMixin, AgentMixin, AssistMixin):
     def __init__(self, root: str):
         self.root = os.path.realpath(root)
         self.token = secrets.token_urlsafe(24)
@@ -551,7 +552,7 @@ def make_handler(app: Argon):
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-                             "connect-src 'self'; frame-ancestors 'none'")
+                             "connect-src 'self'; frame-src http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'")
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
             self.end_headers()
@@ -711,7 +712,27 @@ def make_handler(app: Argon):
                 return app.agent_models(d.get("provider", ""))
             if route == "agent/start":
                 return app.agent_start(d.get("provider", ""), d.get("model", ""), d.get("mode", "review"),
-                                       d.get("task", ""))
+                                       d.get("task", ""), d.get("budget"))
+            if route == "agent/budget":
+                return app.agent_budget(d.get("id", ""), d.get("budget"))
+            if route == "ai/edit":
+                return app.ai_edit(d.get("path", ""), d.get("text", ""), d.get("start", 0), d.get("end", 0),
+                                   d.get("instruction", ""), d.get("provider", ""), d.get("model", ""))
+            if route == "ai/complete":
+                return app.ai_complete(d.get("path", ""), d.get("text", ""), d.get("offset", 0),
+                                       d.get("provider", ""), d.get("model", ""))
+            if route == "ai/usage":
+                return app.ai_usage()
+            if route == "preview/start":
+                return app.preview_start(d.get("path", ""), d.get("mode", "app"))
+            if route == "preview/stop":
+                return app.preview_stop()
+            if route == "preview/status":
+                return app.preview_status()
+            if route == "preview/list":
+                return app.preview_list()
+            if route == "preview/call":
+                return app.preview_call(d.get("function", ""), d.get("args") or {}, d.get("user", ""), d.get("pin", ""))
             if route == "agent/send":
                 return app.agent_send(d.get("id", ""), d.get("text", ""))
             if route == "agent/poll":
@@ -786,6 +807,7 @@ def main(folder: str = ".", port: int = 7700, open_browser: bool = True) -> int:
     finally:
         for t in app.terminals.values():
             t.close()
+        app.preview_stop()
         shutil.rmtree(app.bin, ignore_errors=True)
     return 0
 

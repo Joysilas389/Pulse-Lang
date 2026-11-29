@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "pulse-engine"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "indexmap",
  "libm",

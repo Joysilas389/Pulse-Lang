@@ -3,6 +3,22 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9t).
 
+## v2.6
+
+- **AI in the editor.** Select code and press Ctrl+K (or **✦ AI**) to ask for a change; Pulse
+  checks the whole file with the change before you see it, asks the model again if it brought
+  new errors, and you accept or reject the diff. Suggestions as you type, in grey, taken with
+  Tab (or a button on phones); off until you switch them on.
+- **Preview.** Run the open file as a real web page (`pulse app`) or API (`pulse serve`)
+  beside the code, fill in its forms or call its functions. The agent can preview too: it
+  starts the real server in its private copy, with no AI keys, and uses it like a person.
+- **Spending.** Every model call is counted. Each agent shows its dollars and tokens, stops at
+  a spending limit you set ($1 by default) and asks before going on. Prices for Claude are
+  built in; set `PULSE_AGENT_PRICE` for other services.
+- **pulse agent.** The coding agent in the terminal, without a browser: approvals, review of
+  each changed file, follow-ups and the spending limit.
+- The Agent Manager shows `code` in the agents' last words properly.
+
 ## v2.5
 
 - **Agent Manager.** Run up to 8 coding agents at once, each in its own private copy of the

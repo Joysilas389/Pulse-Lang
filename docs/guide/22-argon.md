@@ -79,6 +79,15 @@ and more) sits above the keyboard, because those are awkward to type on a phone.
 | Ctrl+/ | comment or uncomment the selected lines |
 | Ctrl+F | find and replace |
 | Tab / Shift+Tab | indent / unindent |
+| Ctrl+K | Ask AI to change the selected code |
+
+**AI in the editor.** Select some code and press Ctrl+K (or **✦ AI**), then say what to
+change. Pulse checks the result before you see it, and you accept or reject the diff. You
+can also switch on AI suggestions as you type: grey text that Tab accepts. Both need a
+model key set in the terminal, and each call costs a little; Argon shows how much.
+
+**Preview** runs a program that asks with `form` or has `api function`s as a real web page
+or API beside the code, so you can try it as your users will.
 
 ## The simulator: see changes as you code
 

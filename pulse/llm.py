@@ -42,6 +42,7 @@ class Turn:
     text: str
     calls: list = field(default_factory=list)
     stop: str = "end"            # end | tools | length | refusal
+    usage: dict = field(default_factory=dict)   # input, output, cache_read, cache_write (tokens)
 
 
 @dataclass
@@ -73,6 +74,50 @@ PROVIDERS = {
     "custom": {"label": "Other OpenAI-compatible service", "kind": "openai", "key": "PULSE_AGENT_API_KEY",
                "base_env": "PULSE_AGENT_BASE_URL", "key_optional": True},
 }
+
+
+# ---- what a model costs ----------------------------------------------------------------------
+# US dollars per million tokens: (input, output, cache read, cache write). Anthropic's list prices;
+# other services vary, so set PULSE_AGENT_PRICE="input,output" (dollars per million) to count them.
+PRICES = {
+    "claude-opus-5-5": (4.00, 20.00, 0.20, 5.00),
+    "claude-sonnet-5-5": (2.00, 10.00, 0.10, 2.50),
+    "claude-haiku-5-5": (0.10, 0.50, 0.01, 0.125),
+    "claude-fable-5-2": (8.00, 40.00, 0.20, 10.00),
+}
+# Claude models that accept the server-side fallback beta (a declined request is retried on another model)
+FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-5"}
+
+
+def price_of(provider: str, model: str):
+    """(input, output, cache_read, cache_write) dollars per million tokens, or None if unknown."""
+    if provider in ("ollama", "lmstudio", "script"):
+        return (0.0, 0.0, 0.0, 0.0)
+    if model in PRICES:
+        return PRICES[model]
+    raw = os.environ.get("PULSE_AGENT_PRICE", "")
+    try:
+        i, o = (float(x) for x in raw.split(",")[:2])
+        return (i, o, i, i)
+    except ValueError:
+        return None
+
+
+def cost_of(usage: dict, price) -> float | None:
+    if price is None:
+        return None
+    return (usage.get("input", 0) * price[0] + usage.get("output", 0) * price[1]
+            + usage.get("cache_read", 0) * price[2] + usage.get("cache_write", 0) * price[3]) / 1_000_000
+
+
+def plain_conversation(provider: str, model: str | None, system: str, quick: bool = False):
+    """(conversation without tools, model name): for the editor's AI edits and suggestions."""
+    prov = make_provider(provider, model)
+    if isinstance(prov, ClaudeProvider):
+        conv = prov.conversation(system, [], effort="low" if quick else "medium", max_tokens=2048 if quick else 16000)
+    else:
+        conv = prov.conversation(system, [])
+    return conv, getattr(prov, "model", "") or (model or "")
 
 
 def provider_info() -> list:
@@ -186,7 +231,7 @@ class ClaudeProvider:
         self.model = model
         self.label = "Claude " + model
 
-    def conversation(self, system: str, tools: list):
+    def conversation(self, system: str, tools: list, effort: str = "high", max_tokens: int = 16000):
         try:
             import anthropic
         except ImportError:
@@ -198,12 +243,13 @@ class ClaudeProvider:
             client = anthropic.Anthropic()
         except anthropic.AnthropicError as e:
             raise LLMError(f"could not start the Anthropic client: {type(e).__name__}")
-        return ClaudeConversation(client, self.model, system, tools)
+        return ClaudeConversation(client, self.model, system, tools, effort, max_tokens)
 
 
 class ClaudeConversation:
-    def __init__(self, client, model: str, system: str, tools: list):
+    def __init__(self, client, model: str, system: str, tools: list, effort: str = "high", max_tokens: int = 16000):
         self.client, self.model = client, model
+        self.effort, self.max_tokens = effort, max_tokens
         # the system prompt and tools never change during a session, so they are cached
         self.system = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
         self.tools = [{"name": t.name, "description": t.description, "input_schema": t.params} for t in tools]
@@ -220,13 +266,18 @@ class ClaudeConversation:
     def step(self) -> Turn:
         import anthropic
         try:
+            extra = {}
+            if self.model in FALLBACK_MODELS:
+                # if a safety classifier declines, retry on a fallback model
+                extra = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+            if self.tools:
+                extra["tools"] = self.tools
             r = self.client.beta.messages.create(
-                model=self.model, max_tokens=16000,
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",          # if a safety classifier declines, retry on a fallback model
-                system=self.system, tools=self.tools, messages=self.messages,
-                output_config={"effort": "high"},
+                model=self.model, max_tokens=self.max_tokens,
+                system=self.system, messages=self.messages,
+                output_config={"effort": self.effort},
                 cache_control={"type": "ephemeral"},
+                **extra,
             )
         except anthropic.AuthenticationError:
             raise LLMError("the API key was rejected. Check ANTHROPIC_API_KEY")
@@ -247,7 +298,11 @@ class ClaudeConversation:
         text = "\n".join(b.text for b in r.content if getattr(b, "type", "") == "text").strip()
         calls = [ToolCall(b.id, b.name, dict(b.input or {})) for b in r.content if getattr(b, "type", "") == "tool_use"]
         stop = {"tool_use": "tools", "max_tokens": "length", "refusal": "refusal"}.get(r.stop_reason, "end")
-        return Turn(text, calls, stop)
+        u = getattr(r, "usage", None)
+        usage = {"input": getattr(u, "input_tokens", 0) or 0, "output": getattr(u, "output_tokens", 0) or 0,
+                 "cache_read": getattr(u, "cache_read_input_tokens", 0) or 0,
+                 "cache_write": getattr(u, "cache_creation_input_tokens", 0) or 0} if u is not None else {}
+        return Turn(text, calls, stop, usage)
 
 
 # ---- OpenAI-compatible services (and Ollama / LM Studio) ------------------------------------
@@ -275,8 +330,10 @@ class OpenAIConversation:
             self.messages.append({"role": "tool", "tool_call_id": cid, "content": ("ERROR: " if err else "") + text})
 
     def step(self) -> Turn:
-        data = _http_json(self.p.base + "/chat/completions",
-                          {"model": self.p.model, "messages": self.messages, "tools": self.tools}, self.p.key)
+        body = {"model": self.p.model, "messages": self.messages}
+        if self.tools:
+            body["tools"] = self.tools
+        data = _http_json(self.p.base + "/chat/completions", body, self.p.key)
         try:
             choice = data["choices"][0]
             msg = choice["message"]
@@ -298,7 +355,11 @@ class OpenAIConversation:
         self.messages.append(keep)
         reason = choice.get("finish_reason")
         stop = "tools" if calls else {"length": "length", "content_filter": "refusal"}.get(reason, "end")
-        return Turn((msg.get("content") or "").strip(), calls, stop)
+        u = data.get("usage") or {}
+        cached = ((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0) if isinstance(u, dict) else 0
+        usage = {"input": max(0, (u.get("prompt_tokens") or 0) - cached), "output": u.get("completion_tokens") or 0,
+                 "cache_read": cached} if isinstance(u, dict) and u else {}
+        return Turn((msg.get("content") or "").strip(), calls, stop, usage)
 
 
 # ---- scripted answers (tests and demos without a model) ------------------------------------
@@ -314,6 +375,7 @@ class ScriptedProvider:
             raise LLMError(f"cannot read the script {path}: {e}")
 
     def conversation(self, system: str, tools: list):
+        self.last_system = system
         return ScriptedConversation(list(self.turns))
 
 
@@ -333,4 +395,4 @@ class ScriptedConversation:
             return Turn("(the script has no more answers)", [], "end")
         t = self.turns.pop(0)
         calls = [ToolCall(f"c{len(self.seen)}_{i}", c["name"], c.get("args", {})) for i, c in enumerate(t.get("calls", []))]
-        return Turn(t.get("text", ""), calls, "tools" if calls else "end")
+        return Turn(t.get("text", ""), calls, "tools" if calls else "end", dict(t.get("usage") or {}))
