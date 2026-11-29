@@ -1,7 +1,7 @@
 # Pulse
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
-![version](https://img.shields.io/badge/version-2.3.0-blue)
+![version](https://img.shields.io/badge/version-2.4.0-blue)
 ![licence](https://img.shields.io/badge/licence-Apache--2.0-green)
 
 **Pulse is a programming language for clinical software and medical AI agents.**
@@ -96,7 +96,7 @@ sh install.sh
 pulse version
 ```
 
-On every system, `pulse version` should print `pulse 2.3.0`. If `pulse` is not found, use
+On every system, `pulse version` should print `pulse 2.4.0`. If `pulse` is not found, use
 `python -m pulse` instead (on Windows: `py -m pulse`). It works everywhere and does the same
 thing.
 
@@ -183,7 +183,7 @@ argon                             # the Pulse IDE in your browser
 - **Clinical data**: CSV, JSON, FHIR R4, HL7 v2, ICD-10, ICD-11, LOINC and SNOMED CT codes, clinical text tools.
 - **Saved records** in SQLite or PostgreSQL, with optional encryption.
 - **Hospital workflows**: departments, referrals, handovers, events and alerts.
-- **Tools**: a formatter, a REPL, a test runner, a debugger, an IDE (Argon) with go to definition, rename, quick fixes and Git, a language server and VS Code extension (`docs/EDITORS.md`), and a web service mode for PHP and Java.
+- **Tools**: a formatter, a REPL, a test runner, a debugger, an IDE (Argon) with an AI coding agent for any model (`docs/AGENT.md`), go to definition, rename, quick fixes and Git, a language server and VS Code extension (`docs/EDITORS.md`), and a web service mode for PHP and Java.
 - **Two engines**: a Python interpreter and a Rust virtual machine that give identical results.
 - **Familiar syntax**: Pulse style, Java style and PHP style can be mixed.
 

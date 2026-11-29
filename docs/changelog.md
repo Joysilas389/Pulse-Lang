@@ -3,6 +3,24 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9t).
 
+## v2.4
+
+- **Coding agent in Argon.** An AI agent that writes Pulse, and only Pulse, in a private copy
+  of the project. Every file it writes is checked by Pulse at once; it runs tests, the safe
+  simulator and the debugger; it keeps a plan you can comment on; you accept or reject each
+  changed file as a diff, or let it apply changes that pass every check; it ends with a
+  walkthrough (`docs/AGENT.md`).
+- **Any model.** Claude (through the Anthropic SDK), OpenAI, Gemini, OpenRouter, Groq,
+  DeepSeek, Mistral, Together, any OpenAI-compatible address, and models on your own device
+  with Ollama or LM Studio. Keys are read from the environment only and never reach the page.
+- **The life of a library.** `pulse lib new` makes a starter library, `pulse lib check` checks
+  it (compiles, declares only, tests pass), `pulse publish` adds a version to a registry, and
+  `pulse retire` stops new installs of a version or a whole library, with a reason and a
+  replacement. Installs skip retired versions; `pulse libs` marks them. The agent can do all
+  of this, asking before it installs, uninstalls, publishes or retires.
+- **Project knowledge.** A `PULSE.md` (or `AGENTS.md`) in the project tells the agent your
+  rules at the start of every session.
+
 ## v2.3
 
 - **Go to definition, find uses and rename.** Pulse now knows what every name refers to,

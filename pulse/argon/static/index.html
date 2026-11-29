@@ -99,7 +99,7 @@
     <div class="splitter v" data-target="right"></div>
 
     <aside id="right" class="pane">
-      <div class="panel-head"><span>Simulator</span><span id="sim-status" class="status"></span></div>
+      <div class="panel-head"><span class="rtabs"><button data-right="sim" class="on">Simulator</button><button data-right="agent">Agent <span id="agent-badge" class="badge"></span></button></span><span id="sim-status" class="status"></span></div>
       <div class="subtabs" id="sim-tabs">
         <button data-sim="output" class="on">Output</button>
         <button data-sim="variables">Variables</button>
@@ -109,6 +109,30 @@
         <button data-sim="audit">Audit</button>
       </div>
       <div id="sim-body"><p class="muted">Open a Pulse file: it runs here safely as you type. Nothing real is written, saved or sent.</p></div>
+      <div id="agent-view" class="hidden">
+        <div id="agent-setup">
+          <p class="muted">The agent writes Pulse for you, checks every change with Pulse, tests it, and shows you each file to accept or reject. Your files change only when you accept.</p>
+          <label>Model service <select id="ag-provider"></select></label>
+          <div id="ag-keyhint" class="hint"></div>
+          <label>Model <input id="ag-model" list="ag-models" spellcheck="false" autocomplete="off" autocapitalize="off"></label>
+          <datalist id="ag-models"></datalist>
+          <label>Changes <select id="ag-mode">
+            <option value="review">I review every change</option>
+            <option value="auto">Apply changes that pass Pulse's checks</option>
+          </select></label>
+          <label>What should it build? <textarea id="ag-task" rows="4" placeholder="e.g. Write a library for paediatric paracetamol dosing by weight, with tests"></textarea></label>
+          <button id="ag-start" class="primary">Start</button>
+        </div>
+        <div id="agent-session" class="hidden">
+          <div class="ag-head"><span id="ag-label"></span><span class="spacer"></span>
+            <button id="ag-review" class="mini" title="Review the changed files">Changes <span id="ag-count" class="badge"></span></button>
+            <button id="ag-stop" class="mini" title="Stop the agent">&#9632; Stop</button>
+            <button id="ag-new" class="mini" title="End this session and start a new one">New</button>
+          </div>
+          <div id="ag-feed"></div>
+          <div id="ag-line"><textarea id="ag-input" rows="2" placeholder="Reply, comment on the plan, or ask for more (Ctrl+Enter)"></textarea><button id="ag-send" class="primary">Send</button></div>
+        </div>
+      </div>
     </aside>
   </div>
 
@@ -174,6 +198,7 @@
     <button data-view="left">Files</button>
     <button data-view="center" class="on">Code</button>
     <button data-view="right">Simulator</button>
+    <button data-view="agent" id="nav-agent">Agent</button>
     <button data-view="bottom">Terminal</button>
   </nav>
 </div>
@@ -189,5 +214,6 @@
 <div id="ctxmenu" class="hidden" role="menu"></div>
 <script src="argon.js"></script>
 <script src="ide.js"></script>
+<script src="agent.js"></script>
 </body>
 </html>
