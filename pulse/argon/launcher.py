@@ -13,6 +13,7 @@ rights; everything goes into your own user folders.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -66,7 +67,7 @@ def prepare_folder(folder: str) -> str:
 
 # ---- one Argon per folder --------------------------------------------------------------------
 def state_path(root: str) -> str:
-    key = hashlib.sha256(os.path.normcase(os.path.abspath(root)).encode("utf-8")).hexdigest()[:16]
+    key = hashlib.sha256(os.path.normcase(os.path.realpath(os.path.abspath(root))).encode("utf-8")).hexdigest()[:16]
     return os.path.join(state_dir(), f"argon-{key}.json")
 
 
@@ -91,6 +92,13 @@ def clear_state(root: str, token: str | None = None) -> None:
         pass
 
 
+def same_folder(a: str, b: str) -> bool:
+    """True for two spellings of one folder (macOS /var vs /private/var, Windows short names)."""
+    def norm(p):
+        return os.path.normcase(os.path.realpath(os.path.abspath(p)))
+    return bool(a) and norm(a) == norm(b)
+
+
 def find_running(root: str) -> str | None:
     """The address of the Argon already open for this folder, or None."""
     try:
@@ -101,7 +109,7 @@ def find_running(root: str) -> str | None:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # never via a proxy
         with opener.open(req, timeout=3) as r:
             info = json.loads(r.read())
-        if os.path.normcase(info.get("root", "")) != os.path.normcase(os.path.abspath(root)):
+        if not same_folder(info.get("root", ""), root):
             return None
         return f"http://127.0.0.1:{int(st['port'])}/#token={st['token']}"
     except (OSError, ValueError, KeyError, TypeError):
@@ -249,12 +257,12 @@ def install(folder: str | None = None, sysname: str | None = None, out=print) ->
         ps = shutil.which("powershell") or shutil.which("pwsh")
         if not ps:
             raise OSError("PowerShell was not found, so the shortcut could not be made")
-        r = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "-"],
-                           input=windows_script(),
-                           capture_output=True, text=True, env=env, timeout=60)
-        if r.returncode != 0:
-            raise OSError("making the shortcut failed: " + (r.stderr.strip() or r.stdout.strip())[-500:])
+        encoded = base64.b64encode(windows_script().encode("utf-16-le")).decode("ascii")
+        r = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                            "-EncodedCommand", encoded], capture_output=True, text=True, env=env, timeout=120)
         made = [line.strip() for line in r.stdout.splitlines() if line.strip().endswith(".lnk")]
+        if r.returncode != 0 or not made:
+            raise OSError("making the shortcut failed: " + (r.stderr.strip() or r.stdout.strip() or "no output")[-500:])
     elif sysname == "Darwin":
         app = os.path.join(home(), "Applications", "Argon.app")
         contents = os.path.join(app, "Contents")

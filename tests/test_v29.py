@@ -164,6 +164,16 @@ class TestAppMode(Home):
         finally:
             launcher.open_window, server.IDLE_STOP = real_open, real_idle
 
+    @unittest.skipIf(os.name == "nt", "symlinks need extra rights on Windows")
+    def test_two_spellings_of_one_folder(self):
+        real = os.path.join(self.home, "real")
+        os.makedirs(real)
+        link = os.path.join(self.home, "link")
+        os.symlink(real, link)
+        self.assertTrue(launcher.same_folder(real, link))
+        self.assertEqual(launcher.state_path(real), launcher.state_path(link))
+        self.assertFalse(launcher.same_folder(real, self.home))
+
     def test_stale_state_is_ignored(self):
         folder = os.path.join(self.home, "proj")
         os.makedirs(folder)
