@@ -3,6 +3,31 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9v).
 
+## v2.14
+
+**Bug sweep.** Every example program was altered automatically tens of thousands of times
+(names swapped, numbers and units changed, symbols removed), and each result was checked and
+run on both engines. Everything found is fixed and has a test (`tests/test_bugsweep.py`):
+
+- A built-in function's name used without brackets (`echo doses_given;`) is now an error
+  before running; it used to crash with `KeyError`.
+- Class field defaults and `limit` bounds are checked like any other code (unknown names,
+  wrong units).
+- `private private` in a class no longer freezes the checker.
+- No more crashes in the checker on `date()` with nothing inside, a unit power such as
+  `m^0.3`, or overlapping open-ended `match` bands.
+- A function that calls itself too often stops with `RecursionLimit` at 200 nested calls on
+  both engines (Python used to crash), and `round(x, digits)` takes 0 to 15 digits.
+- Numbers are shown without float noise (`1000088 percent`, not `1e+06 percent`), in output
+  and in JSON, identically on both engines.
+- Text patterns follow one rule set on both engines: a `{` must start a count like `{2}`,
+  counts stop at 1000, and `$N` in `replace_all` must name a group that exists.
+- Invalid JSON gives the same message on both engines.
+- If Pulse itself ever fails, the message says it is a bug in Pulse, not a Python traceback.
+- Browser Argon: Run and Test show `test.pulse`, not the browser's inner folder; the "no
+  tests" message shows a test you can copy.
+- The coding friend explains the new messages (built-in names, recursion, patterns).
+
 ## v2.13
 
 **The coding friend**: help with every error, in plain words, in Argon and the terminal.

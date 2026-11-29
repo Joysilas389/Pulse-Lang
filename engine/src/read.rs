@@ -505,7 +505,7 @@ pub fn call(vm: &mut Vm, name: &str, marker: &str, args: Vec<Value>, pos: u32) -
     }
     let data: J = match serde_json::from_str(&src) {
         Ok(d) => d,
-        Err(e) => return mk_err("DataError", format!("not valid JSON: {e}"), pos),
+        Err(_) => return mk_err("DataError", "not valid JSON: check the brackets, quotes, commas and numbers".into(), pos),
     };
     match from_plain(vm, &data, &t, "value")? {
         Ok(v) => {

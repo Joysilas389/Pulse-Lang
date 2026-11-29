@@ -120,7 +120,8 @@ class Parser:
         hidden = False
         while self.tok.kind == "IDENT" and self.tok.value in ("public", "private", "protected") \
                 and self.peek().kind in ("IDENT", "KEYWORD"):
-            hidden = hidden or self.next().value != "public"
+            word = self.next().value          # always move on (a second 'private' used to loop forever)
+            hidden = hidden or word != "public"
         return hidden
 
     def follows_list(self) -> list:
@@ -720,7 +721,11 @@ class Parser:
                 if self.at_sym("-"):
                     self.next()
                     neg = True
-                exp = int(self.expect("NUMBER", what="exponent").value)
+                et = self.expect("NUMBER", what="exponent")
+                if float(et.value) != int(float(et.value)):
+                    raise PulseError("SyntaxError", f"a unit's power must be a whole number, not {et.value}",
+                                     et.line, et.col, "e.g. m^2 or s^-1")
+                exp = int(float(et.value))
                 exp = -exp if neg else exp
             units[u.value] = units.get(u.value, 0) + sign * exp
             if self.at_sym("/") or self.at_sym("*"):

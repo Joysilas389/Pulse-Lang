@@ -117,6 +117,18 @@ KINDS = {
         "A program that runs forever would freeze the ward system.",
         "Make sure the loop's condition becomes false.",
         "while (n > 0) { echo n; }", "while (n > 0) { echo n; n -= 1; }"),
+    "RecursionLimit": (
+        "A function called itself too many times",
+        "A function that keeps calling itself never finishes; Pulse stops it after 200 nested calls.",
+        "Give the function a case that returns without calling itself, and make each call get closer to it.",
+        "function Number f(Number n) { return f(n); }",
+        "function Number f(Number n) {\n    if (n <= 0) { return 0; }\n    return 1 + f(n - 1);\n}"),
+    "RegexError": (
+        "The text pattern can't be read",
+        "A pattern that means different things to different tools could match the wrong codes.",
+        "Escape special characters with a backslash (\\. for a dot, \\{ for a brace), close every [ and (, "
+        "and write counts like {2} or {1,3}.",
+        "'J18.9{x}'", "'J18\\.9'"),
     "TraceError": (
         "A requirement or hazard isn't covered",
         "Safety standards ask that every requirement has code and a test, and every hazard a control.",
@@ -291,7 +303,14 @@ def explain(source: str, kind: str, message: str, line: int = 0, col: int = 0, h
                     fixes.append(_fix(f"Change '{word}' to '{m2.group(1)}'",
                                       [(line, i + 1, i + 1 + len(word), m2.group(1))], source))
                     what = f"'{word}' isn't defined. You probably meant '{m2.group(1)}'."
-        if word and not fixes:
+        if word and not fixes and "built-in function" in msg:
+            title = "This is the name of one of Pulse's own functions"
+            what = (f"'{word}' is a function Pulse already has, not a variable, so it has no value on its own. "
+                    f"Use it with brackets, {word}(...), or give your own value a different name.")
+            why = "A function and a value are different things; mixing them up would print or use nonsense."
+            expected = f"Call it as {word}(...), or declare your own variable first, e.g. var my_{word} = ...;"
+            wrong, right = f"echo {word};", f"var my_{word} = 3;\necho my_{word};"
+        elif word and not fixes:
             what = (f"'{word}' isn't defined anywhere above this line. Declare it first, for example "
                     f"var {word} = ...; or check the spelling.")
 

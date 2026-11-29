@@ -104,6 +104,11 @@ class TypeRules:
         """A literal regular expression is checked when the program is compiled."""
         if isinstance(node, A.Str):
             import re as _re
+            from ..patterns import bad_message, pattern_problem
+            why = pattern_problem(node.value)
+            if why:
+                self.err(node, "RegexError", bad_message(node.value, why))
+                return
             try:
                 _re.compile(node.value)
             except _re.error as err:

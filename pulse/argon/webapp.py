@@ -80,7 +80,8 @@ class WebArgon(Argon):
                 saved_in = sys.stdin
                 sys.stdin = io.StringIO("")          # a program that asks in the terminal gets no answer
                 try:
-                    code = cli.main([what, "--engine", "python", p] if what == "test" else [what, p]) or 0
+                    name = os.path.basename(p)        # messages say "test.pulse:3", not the browser's inner path
+                    code = cli.main([what, "--engine", "python", name] if what == "test" else [what, name]) or 0
                 except SystemExit as e:
                     code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
                 except Exception as e:  # noqa: BLE001  (shown in the Run window, like a crash in the terminal)

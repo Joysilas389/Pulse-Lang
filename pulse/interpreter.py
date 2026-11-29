@@ -189,6 +189,7 @@ class Proposal:
 
 
 MAX_LOOP_ITERATIONS = 10_000_000
+MAX_CALL_DEPTH = 200          # the same limit as the Rust engine (engine/src/vm.rs)
 
 
 # Errors a 'try { } catch (e) { }' block may handle. Safety stops (limits, the safety cage,
@@ -699,6 +700,11 @@ class Interpreter:
                 self.consts[item.name] = v
 
     def run(self, prog: A.Program) -> None:
+        import sys as _sys
+        # room for MAX_CALL_DEPTH nested Pulse calls (each is several Python frames); the browser
+        # build keeps its own lower limit, and a deeper program still stops with RecursionLimit
+        if _sys.platform != "emscripten" and _sys.getrecursionlimit() < 8000:
+            _sys.setrecursionlimit(8000)
         env = Env()
         self.top_env = env
         self.frames[0][1] = env
@@ -888,6 +894,21 @@ class Interpreter:
 
     # ---- calls -------------------------------------------------------
     def invoke(self, mi: MethodInfo, call: A.Call, env, self_val=None, bound: dict | None = None, values=None):
+        depth = getattr(self, "_depth", 0)
+        if depth >= MAX_CALL_DEPTH:
+            self.fail(call, "RecursionLimit", "too many nested calls",
+                      "a function that calls itself needs a case that stops")
+        self._depth = depth + 1
+        try:
+            return self._invoke(mi, call, env, self_val, bound, values)
+        except RecursionError:
+            # same kind and message as the Rust engine
+            raise PulseError("RecursionLimit", "too many nested calls", call.line, call.col,
+                             "a function that calls itself needs a case that stops", file=getattr(call, "file", None))
+        finally:
+            self._depth = depth
+
+    def _invoke(self, mi: MethodInfo, call: A.Call, env, self_val=None, bound: dict | None = None, values=None):
         if values is not None:
             args, kwargs = values
         else:
@@ -1176,15 +1197,22 @@ class Interpreter:
                 return obj == ""
             if name in ("matches", "find_all", "replace_all"):
                 import re as _re
+                from .patterns import bad_message, pattern_problem, replacement_problem
+                why = pattern_problem(args[0])
+                if why:
+                    self.fail(e, "DataError", bad_message(args[0], why))
                 try:
                     pat = _re.compile(args[0])
                 except _re.error as err:
-                    self.fail(e, "DataError", f"'{args[0]}' is not a valid pattern: {err.msg}")
+                    self.fail(e, "DataError", bad_message(args[0]), err.msg)
                 if name == "matches":
                     return pat.fullmatch(obj) is not None
                 if name == "find_all":
                     return [m.group(0) for m in pat.finditer(obj)]
                 # $1 in the replacement means the first group, as in Java and PHP
+                why = replacement_problem(args[1], pat.groups)
+                if why:
+                    self.fail(e, "DataError", why)
                 repl = _re.sub(r"\$(\d+)", r"\\g<\1>", args[1].replace("\\", "\\\\"))
                 try:
                     return pat.sub(repl, obj)
@@ -1432,7 +1460,7 @@ class Interpreter:
             try:
                 data = json.loads(src)
             except ValueError as err:
-                self.fail(e, "DataError", f"not valid JSON: {err}")
+                self.fail(e, "DataError", "not valid JSON: check the brackets, quotes, commas and numbers", str(err))
             try:
                 v = S.from_plain(self, data, t)
             except ValueError as err:
@@ -1903,8 +1931,10 @@ class Interpreter:
             return False
         if n == "round":
             q: Quantity = args[0]
-            digits = int(args[1].value) if len(args) > 1 else 0
-            return Quantity(round_half_up(q.value, digits), dict(q.units), q.tag)
+            dv = args[1].value if len(args) > 1 else 0
+            if not (0 <= dv <= 15) or dv != int(dv):
+                self.fail(e, "ArithmeticError", "round() keeps 0 to 15 decimal places")
+            return Quantity(round_half_up(q.value, int(dv)), dict(q.units), q.tag)
         if n in ("floor", "ceil"):
             import math
             q = args[0]
@@ -1964,7 +1994,7 @@ class Interpreter:
                     return self.consts[e.name]
                 if e.name in ("HIPAA_SAFE_HARBOR", "GDPR"):
                     return e.name
-                raise
+                self.fail(e, "NameError", f"'{e.name}' has no value here: it is not a variable")
         if isinstance(e, A.SelfRef):
             return env.get("self")
         if isinstance(e, A.ListLit):

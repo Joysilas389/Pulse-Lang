@@ -142,7 +142,8 @@ class MatchRules:
             if a[2] > b[0] or (a[2] == b[0] and a[3] and b[1]):
                 at = b[0] if a[2] >= b[0] else a[2]
                 both = max(a[0], b[0])
-                self.err(b[4], "BandOverlap", f"{band(b)} overlaps {band(a)}: both match {show(both)}",
+                shown = show(both) if both != float("-inf") else "values below " + show(min(a[2], b[2]))
+                self.err(b[4], "BandOverlap", f"{band(b)} overlaps {band(a)}: both match {shown}",
                          "each value must belong to exactly one band; end one band where the next starts, "
                          "e.g. 9 ..< 12 then 12 .. 20")
                 return

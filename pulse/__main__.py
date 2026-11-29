@@ -165,6 +165,18 @@ def cmd_run(path: str, check_only: bool, mock: str | None = None,
         sys.stdout.flush()
         print(e.diag.render(src, path, sources).replace(" error ", " runtime error ", 1), file=sys.stderr)
         return 2
+    except RecursionError:
+        sys.stdout.flush()
+        print(f"{path}: runtime error [LoopLimit] functions called each other too deeply (a function that "
+              "calls itself without a way to stop?)", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        raise
+    except Exception as e:  # noqa: BLE001  (a bug in Pulse itself: say so plainly instead of a traceback)
+        sys.stdout.flush()
+        print(f"{path}: internal error [InternalError] Pulse itself failed here ({type(e).__name__}: {e}). "
+              "This is a bug in Pulse, not in your program: please report it with the file.", file=sys.stderr)
+        return 3
     return 0
 
 
@@ -287,7 +299,9 @@ def cmd_test(path: str, mock, engine: str = "auto") -> int:
         return 1
     prog, syms, src, sources = compiled
     if not syms.tests:
-        print(f'{path}: no tests. Add one, e.g.  test "dose for 16 kg" {{ assert max_dose(16 kg) == 240 mg; }}')
+        print(f'{path}: no tests yet. A test checks that your code gives the right answer. Add one, for example:\n'
+              f'    test "weights add up" {{\n        assert 2 kg + 500 g == 2.5 kg;\n    }}\n'
+              f'then press Test again. Run (not Test) runs the program itself.')
         return 1
     model = _model(mock)
     if model is False:

@@ -30,6 +30,9 @@ def to_plain(v):
     if isinstance(v, date):
         return v.isoformat()
     if isinstance(v, Quantity):
+        if math.isfinite(v.value) and v.value != 0:
+            # 15 significant digits: drops float noise (7.000000000000001 is 7), as the Rust engine does
+            v = Quantity(float(f"{v.value:.15g}"), v.units, v.tag)
         if not v.units:
             return int(v.value) if float(v.value).is_integer() and abs(v.value) < 2 ** 53 else v.value
         num = int(v.value) if float(v.value).is_integer() else v.value

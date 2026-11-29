@@ -31,7 +31,7 @@ class RustEngine(unittest.TestCase):
         self.assertEqual(out, ["1.8 kg", "2.5", "3", "-3", "true", "{1.0: a}", "dose: 12.5 mg", "1.235e+06"])
 
     def test_classes_methods_and_lambdas(self):
-        src = '''class Child { name: Text; confidential String nhis; weight: Number = 12 kg;
+        src = '''class Child { name: Text; confidential String nhis; weight: kg = 12 kg;
             action label() -> Text { return self.name + " " + text(self.weight); } }
 var c = Child(name: "Ama", nhis: "X1");
 echo c.deidentify();

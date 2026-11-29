@@ -56,6 +56,7 @@ class CoreRules:
             for m in ci.decl.methods:
                 self.check_method(ci.methods[m.name], InstT(ci.name))
             self.check_invariants(ci)
+            self.check_field_values(ci)
         for fn in self.syms.functions.values():
             self.check_method(fn, None)
             if fn.decl.api:
@@ -78,6 +79,31 @@ class CoreRules:
             self.block(t.body)
             self.scopes = saved
         return self.diags, self.syms
+
+    def check_field_values(self, ci) -> None:
+        """A field's default and its limit bounds are expressions too: check their names,
+        types and units like any other code."""
+        saved = self.scopes
+        self.scopes = [{}]
+        try:
+            for fi in ci.fields.values():
+                fd = fi.decl
+                if fd not in ci.decl.fields:
+                    continue                      # inherited: checked with its own class
+                if fd.default is not None:
+                    dt, dtaint = self.expr(fd.default)
+                    if not self.assignable(fi.type, dt):
+                        self.mismatch(fd.default, fi.type, dt, f"default of '{fi.name}'")
+                    if dtaint:
+                        self.err(fd.default, "PHILeak", "a default value cannot contain confidential data")
+                for bound in (fd.limit_lo, fd.limit_hi):
+                    if bound is None:
+                        continue
+                    bt, _ = self.expr(bound)
+                    if not self.assignable(fi.type, bt):
+                        self.mismatch(bound, fi.type, bt, f"limit of '{fi.name}'")
+        finally:
+            self.scopes = saved
 
     # ---- scopes -------------------------------------------------------------
     def push(self) -> None:
