@@ -31,10 +31,14 @@ somewhere else, set **Pulse: Command** in Settings, for example `C:\Python312\py
 
 ## Install
 
-From a `.vsix` file: in VS Code open the Extensions view, click `...` at the top, choose
-**Install from VSIX...** and pick `pulse-lang-2.3.0.vsix` from the Pulse repository's
-`editors/vscode` folder. Or in a terminal:
+From a `.vsix` file: download `pulse-lang-<version>.vsix` from the
+[Releases page](https://github.com/Joysilas389/Pulse-Lang/releases) (the `SHA256SUMS.txt`
+next to it lets you check the download). In VS Code open the Extensions view, click `...` at
+the top, choose **Install from VSIX...** and pick the file. Or in a terminal:
 
 ```sh
-code --install-extension editors/vscode/pulse-lang-2.3.0.vsix
+code --install-extension pulse-lang-2.3.0.vsix
 ```
+
+To build it yourself instead: `cd editors/vscode && npm ci --omit=dev`, then
+`python tools/build_vsix.py` from the repository folder.

@@ -3,6 +3,20 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9u).
 
+## v2.8.1
+
+Fixes from an outside review of the code:
+
+- **Argon refuses other websites.** Besides the secret token and the localhost check, an API
+  request made by a web page must now come from Argon's own page (its `Origin`), so another
+  site can't use Argon even if it somehow learnt the token. Tests check that such requests
+  get `403`.
+- **Stricter engine check.** CI now runs `engine_check --strict`: a program the Rust engine
+  can't run fails the build, as well as any difference between the engines (333 of 333
+  agree today). [The engine page](ENGINE.md#parity-matrix) has a table of what runs where.
+- **No binaries in Git.** The old VS Code extension file is gone from the repository. A
+  release workflow builds it and attaches it, with its SHA-256, to each GitHub Release.
+
 ## v2.8
 
 Pages built with [Bootstrap 5](https://getbootstrap.com/):

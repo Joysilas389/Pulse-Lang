@@ -2,6 +2,7 @@
 
     python tools/engine_check.py            # summary
     python tools/engine_check.py -v         # also list each difference and fallback
+    python tools/engine_check.py --strict   # also fail when the Rust engine can't run a program (CI)
 
 Sources: the runnable examples in docs/guide, every .pulse file in examples/, and the
 test blocks of every library in registry/. For each program both engines must give the
@@ -67,6 +68,7 @@ def compare(label, src, path, exe, stats, verbose):
     try:
         prog, syms, _ = compile_source(src, path)
     except (CompileErrors, PulseError):
+        stats["skipped"] += 1        # rejected before running: both engines share one checker
         return
     if syms.tests and not any(True for _ in prog.items if type(_).__name__ not in
                               ("ClassDecl", "ActionDecl", "TestDecl", "Import", "FileImport", "EnumDecl",
@@ -84,6 +86,7 @@ def compare(label, src, path, exe, stats, verbose):
         py_out, py_err = py_run(prog, syms)
         if py_err is not None and py_err.diag.kind in ("ModelError", "PythonCrash", "DataError") and \
                 "input" in py_err.diag.message:
+            stats["skipped"] += 1    # needs a person typing answers
             return
         restore(dbs)        # both engines start from the same records files
         rs_out = []
@@ -113,11 +116,12 @@ def compare(label, src, path, exe, stats, verbose):
 
 def main():
     verbose = "-v" in sys.argv
+    strict = "--strict" in sys.argv
     exe = find_engine()
     if exe is None:
         print("the Rust engine is not built: cd engine && cargo build --release")
         return 1
-    stats = {"same": 0, "differ": 0, "fallback": 0, "why": collections.Counter()}
+    stats = {"same": 0, "differ": 0, "fallback": 0, "skipped": 0, "why": collections.Counter()}
     old_cwd = os.getcwd()
     # guide examples
     docs = [f for d in ("get-started", "guide", "reference", "api")
@@ -166,12 +170,15 @@ def main():
             os.environ["PULSE_REGISTRY"] = old
     total = stats["same"] + stats["differ"] + stats["fallback"]
     print(f"{total} programs: {stats['same']} same on both engines, {stats['differ']} differ, "
-          f"{stats['fallback']} fall back to Python")
+          f"{stats['fallback']} fall back to Python"
+          f" ({stats['skipped']} more not run: they fail the checker or need typed answers)")
     if verbose and stats["why"]:
         print("fallback reasons:")
         for why, n in stats["why"].most_common():
             print(f"  {n:4}  {why}")
-    return 1 if stats["differ"] else 0
+    if strict and stats["fallback"]:
+        print("--strict: every program must run on the Rust engine")
+    return 1 if stats["differ"] or (strict and stats["fallback"]) else 0
 
 
 if __name__ == "__main__":

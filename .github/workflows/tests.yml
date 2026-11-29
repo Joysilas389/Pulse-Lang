@@ -38,8 +38,8 @@ jobs:
           python-version: "3.12"
       - name: Build the Rust engine
         run: cd engine && cargo build --release
-      - name: Both engines agree
-        run: python tools/engine_check.py -v
+      - name: Both engines agree, and Rust runs every program (no fallbacks)
+        run: python tools/engine_check.py -v --strict
       - name: Engine tests
         run: python -m unittest tests.test_engine tests.test_v22 -v
       - name: The guide's examples on the Rust engine (the default once it is built)

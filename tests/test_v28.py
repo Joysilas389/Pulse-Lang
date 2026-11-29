@@ -188,5 +188,31 @@ class TestArgonPreviewPanel(unittest.TestCase):
         self.assertRegex(js, re.escape('st.url.replace(/\\/api$/, "/")'))
 
 
+class TestAuditFixes(unittest.TestCase):
+    """v2.8.1: from an outside review."""
+
+    def read(self, *parts):
+        with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_ci_fails_when_rust_cannot_run_a_program(self):
+        self.assertIn("engine_check.py -v --strict", self.read(".github", "workflows", "tests.yml"))
+        self.assertIn('strict and stats["fallback"]', self.read("tools", "engine_check.py"))
+
+    def test_no_extension_binary_in_git(self):
+        import subprocess
+        if not os.path.isdir(os.path.join(ROOT, ".git")):
+            self.skipTest("not a git checkout")
+        tracked = subprocess.run(["git", "ls-files", "*.vsix"], cwd=ROOT, capture_output=True, text=True).stdout
+        self.assertEqual(tracked.strip(), "")
+        self.assertIn("*.vsix", self.read(".gitignore").split())
+        rel = self.read(".github", "workflows", "release.yml")
+        self.assertIn("python tools/build_vsix.py", rel)
+        self.assertIn("SHA256SUMS", rel)
+
+    def test_parity_matrix_documented(self):
+        self.assertIn("## Parity matrix", self.read("docs", "ENGINE.md"))
+
+
 if __name__ == "__main__":
     unittest.main()

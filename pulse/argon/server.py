@@ -5,6 +5,8 @@ Security:
   * every API call needs the secret token printed at start-up (other web pages you
     visit cannot guess it, so they cannot use the terminal or files);
   * the Host header must be localhost/127.0.0.1 (stops DNS-rebinding tricks);
+  * a request a web page makes must come from Argon's own page (the Origin header), so
+    other websites can't call the API even if they learnt the token;
   * files can only be read or written inside the project folder.
 """
 from __future__ import annotations
@@ -565,6 +567,15 @@ def make_handler(app: Argon):
             host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
             return host in ("127.0.0.1", "localhost", "::1")
 
+        def _origin_ok(self) -> bool:
+            # browsers name the page that made a request; only Argon's own page may call the API
+            origin = self.headers.get("Origin")
+            if origin is None:
+                return True                # not from a web page (curl, tests, the agent CLI)
+            u = urlsplit(origin)
+            return (u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost", "::1")
+                    and u.netloc == (self.headers.get("Host") or ""))
+
         def _authorized(self) -> bool:
             return secrets.compare_digest(self.headers.get("X-Argon-Token", ""), app.token)
 
@@ -594,6 +605,8 @@ def make_handler(app: Argon):
                 if method != "GET":
                     return self._send(405, b"", "text/plain")
                 return self._static(url.path)
+            if not self._origin_ok():
+                return self._json(403, {"error": "Argon only answers its own page, not other websites"})
             if not self._authorized():
                 return self._json(401, {"error": "missing or wrong Argon token: open the address Argon printed"})
             q = {k: v[-1] for k, v in parse_qs(url.query).items()}
