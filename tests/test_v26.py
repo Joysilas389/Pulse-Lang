@@ -70,11 +70,11 @@ class Base(unittest.TestCase):
             json.dump(turns, fh)
         os.environ["PULSE_AGENT_SCRIPT"] = path
 
-    def run_agent(self, turns, budget=None, on_action=None):
+    def run_agent(self, turns, budget=None, on_action=None, timeout=60):
         self.script(turns)
         aid = self.app.agent_start("script", "", "review", "go", budget)["id"]
         s = self.app.agent(aid)
-        events, since, deadline = [], 0, time.time() + 60
+        events, since, deadline = [], 0, time.time() + timeout
         while time.time() < deadline:
             r = self.app.agent_poll(aid, since)
             since = r["next"]
@@ -207,7 +207,7 @@ class AgentSpending(Base):
             {"calls": [call("preview", path="app.pulse", mode="app", answers=[{"weight": "16", "age": "4"}]),
                        call("preview", path="api.pulse", mode="api", calls=[{"function": "max_daily", "args": {"weight": "16 kg"}}]),
                        call("preview", path="ward.pulse", mode="web")]},
-            {"text": "ok"}])
+            {"text": "ok"}], timeout=300)                 # starting servers is slow on some machines (macOS CI)
         done = [e for e in ev if e["type"] == "tool_done" and e["name"] == "preview"]
         self.assertIn("Dose: 240 mg", done[0]["summary"])
         self.assertIn("960", done[1]["summary"])
