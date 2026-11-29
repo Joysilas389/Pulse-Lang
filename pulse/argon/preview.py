@@ -48,6 +48,9 @@ class Preview:
         args = [sys.executable, "-m", "pulse", "app" if mode == "app" else "serve", full, "--port", str(self.port)]
         if mock:
             args += ["--mock", mock]
+        staff = os.path.join(os.path.dirname(full), "staff.csv")
+        if os.path.isfile(staff):   # the usual place for the staff list: staff-only pages and functions work
+            args += ["--staff", staff]
         self.log = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")   # never fills up a pipe
         self.proc = subprocess.Popen(args, cwd=os.path.dirname(full), env=env, stdin=subprocess.DEVNULL,
                                      stdout=self.log, stderr=subprocess.STDOUT)

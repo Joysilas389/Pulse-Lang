@@ -103,9 +103,12 @@ web app on this device and shows it beside the code:
 - **Web page**, for programs that ask with `form`, `choose`, `pick` or `confirm`: the page
   `pulse app` serves, which you can fill in right there. **Open** shows it in its own
   browser tab.
-- **API functions**, for programs with `api function`s: the functions `pulse serve` offers,
-  each with a box per input and a **Call** button that shows the JSON reply. Functions that
-  need a role ask for a staff name and PIN.
+- **API functions**, for programs with `api function`s: the page `pulse serve` shows a
+  browser, with a card per function, a box per input and a **Call** button that shows the
+  JSON reply. Functions that need a role ask for a staff name and PIN. If a `staff.csv`
+  sits next to the file, the preview uses it.
+
+Both are Bootstrap 5 pages, the same ones your users will see.
 
 Argon picks the right kind from the code. After an edit, save and press **Restart**. The
 preview listens on this device only and stops when you press **Stop** or close Argon. Unlike

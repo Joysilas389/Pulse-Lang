@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from .errors import PulseError
 from .interpreter import Interpreter
+from .web import CSP, foot, head, static_file
 
 MAX_BODY = 1_000_000
 
@@ -105,7 +106,23 @@ def credentials(headers) -> tuple[str | None, str | None]:
     return user, pin
 
 
-def make_handler(interp, staff):
+def explorer_page(title: str) -> str:
+    out = head(title, "Pulse API")
+    out.append("<div class='d-flex flex-wrap align-items-baseline gap-2 mb-1'><h1 class='h4 m-0'>API functions</h1>"
+               "<span id='count' class='badge rounded-pill text-bg-secondary'></span></div>"
+               "<p class='text-body-secondary small'>Programs call these with <code>POST /api/&lt;function&gt;</code> and a "
+               "JSON body; <code>GET /api</code> lists them. Every input is checked like Pulse code, units included.</p>"
+               "<div id='signin' class='card border-0 shadow-sm mb-3 d-none'><div class='card-body'>"
+               "<div class='fw-semibold mb-2'>Staff sign-in <span class='text-body-secondary small fw-normal'>"
+               "(for functions that need a role)</span></div><div class='row g-2'>"
+               "<div class='col-sm'><input id='user' class='form-control' placeholder='Name' autocomplete='username'></div>"
+               "<div class='col-sm'><input id='pin' class='form-control' type='password' placeholder='PIN' "
+               "inputmode='numeric' autocomplete='current-password'></div></div></div></div>"
+               "<div id='functions'></div>")
+    return "".join(out) + foot("/static/pulse-api.js")
+
+
+def make_handler(interp, staff, title: str = "Pulse API"):
     class Handler(BaseHTTPRequestHandler):
         server_version = "Pulse"
 
@@ -121,7 +138,24 @@ def make_handler(interp, staff):
             self.end_headers()
             self.wfile.write(data)
 
+        def page(self, code: int, data: bytes, ctype: str, cache: str = "no-store"):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", cache)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            if ctype.startswith("text/html"):
+                self.send_header("Content-Security-Policy", CSP)
+            self.end_headers()
+            self.wfile.write(data)
+
         def do_GET(self):
+            asset = static_file(self.path)
+            if asset is not None:
+                return self.page(200, asset[0], asset[1], "max-age=86400")
+            # a browser opening the address gets a page to try every function; programs get JSON
+            if self.path.rstrip("/") == "" and "text/html" in (self.headers.get("Accept") or ""):
+                return self.page(200, explorer_page(title).encode("utf-8"), "text/html; charset=utf-8")
             if self.path.rstrip("/") in ("", "/api"):
                 return self.reply(200, {"ok": True, "pulse_api": interp.api_functions()})
             self.reply(404, {"ok": False, "error": "NameError", "message": "not found; GET /api lists the functions"})
@@ -141,11 +175,12 @@ def make_handler(interp, staff):
     return Handler
 
 
-def serve(interp, staff, host: str = "127.0.0.1", port: int = 8080) -> None:
+def serve(interp, staff, host: str = "127.0.0.1", port: int = 8080, title: str = "Pulse API") -> None:
     funcs = interp.api_functions()
-    server = HTTPServer((host, port), make_handler(interp, staff))
+    server = HTTPServer((host, port), make_handler(interp, staff, title))
     shown = "127.0.0.1" if host in ("0.0.0.0", "") else host
     print(f"Pulse API running at http://{shown}:{port}/api  ({len(funcs)} function(s))")
+    print(f"Open http://{shown}:{port}/ in a browser to try them.")
     for f in funcs:
         roles = f"  [for {', '.join(f['roles'])}]" if f["roles"] else ""
         params = ", ".join(f"{k}: {v}" for k, v in f["params"].items())

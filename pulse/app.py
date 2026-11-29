@@ -12,13 +12,13 @@ listens on 127.0.0.1 (this device only) unless --host says otherwise.
 """
 from __future__ import annotations
 
-import html
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs
 
 from .errors import PulseError
 from .interpreter import Interpreter, NeedInput
+from .web import CSP, esc, foot, head, static_file
 
 
 class CachingProvider:
@@ -102,96 +102,99 @@ class Session:
         return lines, None, None
 
 
-CSS = """
-body{font-family:system-ui,sans-serif;max-width:640px;margin:0 auto;padding:16px;background:#f6f7f9;color:#1d2330}
-h1{font-size:1.25rem;margin:0 0 12px} h2{font-size:1.05rem;margin:0 0 10px}
-.card{background:#fff;border:1px solid #dde1e7;border-radius:10px;padding:14px;margin-bottom:14px}
-pre{white-space:pre-wrap;word-break:break-word;margin:0;font-size:.85rem}
-label{display:block;margin:10px 0 4px;font-weight:600}
-input,select,textarea{width:100%;box-sizing:border-box;padding:10px;font-size:1rem;border:1px solid #c4cad3;border-radius:8px}
-.row{display:flex;gap:8px;align-items:center} .row input{flex:1} .unit{color:#5b6472;min-width:3em}
-button{padding:11px 16px;font-size:1rem;border-radius:8px;border:0;background:#2456c7;color:#fff;margin-top:12px}
-button.secondary{background:#e4e8ee;color:#1d2330} button.reject{background:#b3261e}
-.private{font-size:.75rem;background:#fde7e4;color:#8a1c12;padding:2px 6px;border-radius:6px;margin-left:6px}
-.error{border-color:#e6a19b;background:#fff5f4} .muted{color:#5b6472;font-size:.85rem}
-"""
-
-
-def esc(x) -> str:
-    return html.escape(str(x), quote=True)
-
-
 def page_start(title: str, user: dict | None = None) -> list:
-    out = [f"<!DOCTYPE html><html><head><meta charset='utf-8'>"
-           f"<meta name='viewport' content='width=device-width, initial-scale=1'>"
-           f"<title>{esc(title)}</title><style>{CSS}</style></head><body>",
-           f"<h1>Pulse app: {esc(title)}</h1>"]
-    if user:
-        out.append(f"<p class='muted'>Signed in as <b>{esc(user['name'])}</b> ({esc(user['role'])}) "
-                   "<form method='post' action='/logout' style='display:inline'>"
-                   "<button class='secondary' style='margin:0 0 0 8px;padding:4px 10px'>Sign out</button></form></p>")
-    return out
+    return head(title, "Pulse app", user, signout=bool(user))
 
 
 def render_login(title: str, error: str | None = None) -> str:
     out = page_start(title)
-    out.append("<div class='card'><h2>Sign in</h2>")
+    out.append("<div class='row justify-content-center'><div class='col-sm-9 col-md-7'>"
+               "<div class='card shadow-sm border-0'><div class='card-body p-4'>"
+               "<h1 class='h4 mb-1'>Sign in</h1><p class='text-body-secondary small mb-4'>"
+               "Use the name and PIN from your staff list.</p>")
     if error:
-        out.append(f"<p class='muted' style='color:#b3261e'>{esc(error)}</p>")
-    out.append("<form method='post' action='/login'><label for='name'>Name</label><input id='name' name='name' required>"
-               "<label for='pin'>PIN</label><input id='pin' name='pin' type='password' inputmode='numeric' required>"
-               "<button>Sign in</button></form></div></body></html>")
-    return "".join(out)
+        out.append(f"<div class='alert alert-danger py-2' role='alert'>{esc(error)}</div>")
+    out.append("<form method='post' action='/login'>"
+               "<div class='mb-3'><label class='form-label' for='name'>Name</label>"
+               "<input class='form-control form-control-lg' id='name' name='name' autocomplete='username' required></div>"
+               "<div class='mb-4'><label class='form-label' for='pin'>PIN</label>"
+               "<input class='form-control form-control-lg' id='pin' name='pin' type='password' inputmode='numeric' "
+               "autocomplete='current-password' required></div>"
+               "<button class='btn btn-primary btn-lg w-100'>Sign in</button></form>"
+               "</div></div></div></div>")
+    return "".join(out) + foot()
+
+
+def _field(f: dict) -> str:
+    name = esc(f["name"])
+    badge = (" <span class='badge text-bg-danger-subtle text-danger-emphasis border border-danger-subtle'>"
+             "private</span>") if f["confidential"] else ""
+    opt = " <span class='text-body-secondary small fw-normal'>(optional)</span>" if f["optional"] else ""
+    label = f"<label for='f_{name}' class='form-label fw-semibold'>{name}{badge}{opt}</label>"
+    if f["kind"] == "bool":
+        ctl = (f"<select class='form-select form-select-lg' id='f_{name}' name='f_{name}'>"
+               "<option value=''>Choose...</option><option>yes</option><option>no</option></select>")
+    else:
+        mode = "decimal" if f["kind"] in ("quantity", "number") else "text"
+        req = "" if f["optional"] else " required"
+        ctl = (f"<input class='form-control form-control-lg' id='f_{name}' name='f_{name}' inputmode='{mode}' "
+               f"autocomplete='off'{req}>")
+        if f["unit"]:
+            ctl = f"<div class='input-group input-group-lg'>{ctl}<span class='input-group-text unit'>{esc(f['unit'])}</span></div>"
+    hint = ("<div class='form-text'>Kept confidential: never printed or sent without permission.</div>"
+            if f["confidential"] else "")
+    return f"<div class='mb-3'>{label}{ctl}{hint}</div>"
 
 
 def render(title: str, lines: list, need, error, user: dict | None = None) -> str:
     out = page_start(title, user)
     if lines:
-        out.append("<div class='card'><h2>Output</h2><pre>" + esc("\n".join(lines)) + "</pre></div>")
+        out.append("<div class='card shadow-sm border-0 mb-4'><div class='card-header bg-body fw-semibold'>Output</div>"
+                   "<div class='card-body'><pre class='output'>" + esc("\n".join(lines)) + "</pre></div></div>")
     if error:
-        out.append("<div class='card error'><h2>Stopped by Pulse</h2><pre>" + esc(error) + "</pre>"
-                   "<form method='post' action='/back'><button class='secondary'>Go back and change my last answer</button></form></div>")
+        out.append("<div class='alert alert-danger shadow-sm' role='alert'><h2 class='h5 alert-heading'>Stopped by Pulse</h2>"
+                   "<pre class='output mb-3'>" + esc(error) + "</pre>"
+                   "<form method='post' action='/back' class='m-0'><button class='btn btn-outline-danger'>"
+                   "Go back and change my last answer</button></form></div>")
     elif need is not None and need.kind == "form":
         spec = need.spec
-        out.append(f"<div class='card'><h2>New {esc(spec['class'])}</h2><form method='post' action='/answer'>"
+        out.append(f"<div class='card shadow-sm border-0 mb-4'><div class='card-body p-4'>"
+                   f"<h2 class='h5 mb-3'>New {esc(spec['class'])}</h2><form method='post' action='/answer'>"
                    "<input type='hidden' name='kind' value='form'>")
-        for f in spec["fields"]:
-            badge = "<span class='private'>private</span>" if f["confidential"] else ""
-            opt = " <span class='muted'>(optional)</span>" if f["optional"] else ""
-            out.append(f"<label for='f_{esc(f['name'])}'>{esc(f['name'])}{badge}{opt}</label>")
-            if f["kind"] == "bool":
-                out.append(f"<select id='f_{esc(f['name'])}' name='f_{esc(f['name'])}'>"
-                           "<option value=''></option><option>yes</option><option>no</option></select>")
-            else:
-                mode = "decimal" if f["kind"] in ("quantity", "number") else "text"
-                req = "" if f["optional"] else " required"
-                out.append(f"<div class='row'><input id='f_{esc(f['name'])}' name='f_{esc(f['name'])}' "
-                           f"inputmode='{mode}'{req}><span class='unit'>{esc(f['unit'])}</span></div>")
-        out.append("<button>Continue</button></form></div>")
+        out.extend(_field(f) for f in spec["fields"])
+        out.append("<button class='btn btn-primary btn-lg w-100 mt-2'>Continue</button></form></div></div>")
     elif need is not None and need.kind in ("choose", "pick"):
         spec = need.spec
-        out.append(f"<div class='card'><h2>{esc(spec['question'])}</h2><form method='post' action='/answer'>"
-                   f"<input type='hidden' name='kind' value='{need.kind}'>")
+        out.append(f"<div class='card shadow-sm border-0 mb-4'><div class='card-body p-4'>"
+                   f"<h2 class='h5 mb-3'>{esc(spec['question'])}</h2><form method='post' action='/answer'>"
+                   f"<input type='hidden' name='kind' value='{need.kind}'><div class='list-group'>")
         for i, o in enumerate(spec["options"]):
             value = o if need.kind == "choose" else str(i)
-            out.append(f"<button name='value' value='{esc(value)}' style='display:block;width:100%;text-align:left'>"
-                       f"{esc(o)}</button>")
-        out.append("</form></div>")
+            out.append(f"<button name='value' value='{esc(value)}' class='list-group-item list-group-item-action "
+                       f"d-flex justify-content-between align-items-center'>{esc(o)}"
+                       "<span class='text-body-secondary' aria-hidden='true'>&rsaquo;</span></button>")
+        out.append("</div></form></div></div>")
     elif need is not None and need.kind == "confirm":
         spec = need.spec
-        out.append(f"<div class='card'><h2>{esc(spec['role'])}: please review</h2>"
-                   f"<p><b>Proposed:</b> {esc(spec['value'])}</p><p><b>Reason:</b> {esc(spec['trace'])}</p>"
+        out.append(f"<div class='card shadow-sm border-warning mb-4'><div class='card-header text-bg-warning fw-semibold'>"
+                   f"{esc(spec['role'])}: please review</div><div class='card-body p-4'>"
+                   f"<dl class='row mb-3'><dt class='col-sm-3'>Proposed</dt><dd class='col-sm-9'>{esc(spec['value'])}</dd>"
+                   f"<dt class='col-sm-3'>Reason</dt><dd class='col-sm-9 mb-0'>{esc(spec['trace'])}</dd></dl>"
                    "<form method='post' action='/answer'><input type='hidden' name='kind' value='confirm'>"
-                   + ("" if spec.get("user") else "<label for='name'>Your name</label><input id='name' name='name' required>") +
-                   "<label for='note'>Note (needed if you reject)</label><textarea id='note' name='note' rows='2'></textarea>"
-                   "<div class='row'><button name='decision' value='approve'>Approve</button>"
-                   "<button class='reject' name='decision' value='reject'>Reject</button></div></form></div>")
+                   + ("" if spec.get("user") else
+                      "<div class='mb-3'><label class='form-label fw-semibold' for='name'>Your name</label>"
+                      "<input class='form-control form-control-lg' id='name' name='name' required></div>") +
+                   "<div class='mb-3'><label class='form-label fw-semibold' for='note'>Note "
+                   "<span class='text-body-secondary small fw-normal'>(needed if you reject)</span></label>"
+                   "<textarea class='form-control' id='note' name='note' rows='2'></textarea></div>"
+                   "<div class='d-flex gap-2'><button class='btn btn-success btn-lg flex-fill' name='decision' value='approve'>"
+                   "Approve</button><button class='btn btn-danger btn-lg flex-fill' name='decision' value='reject'>"
+                   "Reject</button></div></form></div></div>")
     else:
-        out.append("<div class='card'><h2>Finished</h2><p class='muted'>The program has run to the end. "
-                   "Anything it saved is now stored.</p></div>")
-    out.append("<form method='post' action='/reset'><button class='secondary'>Start a new task</button></form>")
-    out.append("</body></html>")
-    return "".join(out)
+        out.append("<div class='alert alert-success shadow-sm' role='status'><h2 class='h5 alert-heading'>Finished</h2>"
+                   "<p class='mb-0'>The program has run to the end. Anything it saved is now stored.</p></div>")
+    out.append("<form method='post' action='/reset'><button class='btn btn-outline-secondary'>Start a new task</button></form>")
+    return "".join(out) + foot()
 
 
 def load_staff(path: str) -> dict:
@@ -244,10 +247,22 @@ def make_handler(new_session, title: str, staff: dict | None):
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Security-Policy", CSP)
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(data)
 
         def do_GET(self):
+            asset = static_file(self.path)
+            if asset is not None:
+                self.send_response(200)
+                self.send_header("Content-Type", asset[1])
+                self.send_header("Content-Length", str(len(asset[0])))
+                self.send_header("Cache-Control", "max-age=86400")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(asset[0])
+                return
             if self.path not in ("/", "/index.html"):
                 return self.send(404, "not found")
             sid, session = self.session()

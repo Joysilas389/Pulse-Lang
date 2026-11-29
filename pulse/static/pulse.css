@@ -1,0 +1,12 @@
+/* Pulse's touches on top of Bootstrap 5 (pulse app and pulse serve pages). */
+:root { --pulse: #0e9384; --pulse-dark: #0b7a6e; }
+.bg-pulse { background: linear-gradient(90deg, var(--pulse-dark), var(--pulse)); }
+.btn-primary { --bs-btn-bg: var(--pulse); --bs-btn-border-color: var(--pulse); --bs-btn-hover-bg: var(--pulse-dark);
+  --bs-btn-hover-border-color: var(--pulse-dark); --bs-btn-active-bg: var(--pulse-dark); --bs-btn-active-border-color: var(--pulse-dark);
+  --bs-btn-disabled-bg: var(--pulse); --bs-btn-disabled-border-color: var(--pulse); }
+.form-control:focus, .form-select:focus { border-color: var(--pulse); box-shadow: 0 0 0 .25rem rgba(14, 147, 132, .2); }
+.output { white-space: pre-wrap; word-break: break-word; font-size: .9rem; margin: 0; }
+.list-group-item-action { padding-top: .9rem; padding-bottom: .9rem; }
+.unit { min-width: 4.2rem; justify-content: center; }
+main { max-width: 760px; }
+.api-reply { white-space: pre-wrap; word-break: break-word; font-size: .85rem; max-height: 22rem; overflow: auto; }

@@ -104,6 +104,17 @@ System.out.println(reply.body());
 `GET /api` lists every api function and its parameters. Complete PHP and Java clients
 are in `examples/api/`.
 
+### Trying the functions in a browser
+
+Open `http://127.0.0.1:8080` in a browser and you get a page that lists every api
+function as a card: one box per input with its unit beside it, a **Call** button, and the
+JSON reply underneath (green when it worked, red when Pulse refused). Functions limited to
+roles show who may call them, and the page asks for a staff name and PIN once. An input
+that is a record, such as a `Child`, takes a JSON object: `{"age": 4, "weight": 16}`.
+
+Programs still get JSON from the same address: the page is only sent to browsers, and
+`GET /api` always answers with JSON.
+
 ## Patient data needs sign-in and roles
 
 An api function whose answer can contain confidential data must say which roles may

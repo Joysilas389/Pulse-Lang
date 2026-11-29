@@ -188,53 +188,15 @@
     P.st = st;
     const on = !!st.running;
     $("#pv-info").classList.remove("bad");
-    $("#pv-stop").disabled = !on; $("#pv-open").disabled = !on; $("#pv-reload").disabled = !on || st.mode !== "app";
+    $("#pv-stop").disabled = !on; $("#pv-open").disabled = !on; $("#pv-reload").disabled = !on;
     $("#pv-start").innerHTML = on ? "&#8635; Restart" : "&#9654; Preview";
-    $("#pv-frame").classList.toggle("hidden", !on || st.mode !== "app");
-    $("#pv-api").classList.toggle("hidden", !on || st.mode !== "api");
+    $("#pv-frame").classList.toggle("hidden", !on);
     if (!on) { $("#pv-frame").src = "about:blank"; $("#pv-info").textContent = "Stopped."; return; }
     $("#pv-info").textContent = `${st.path} is running at ${st.url} (this device only). Edit, save and press Restart to see changes.`;
-    if (st.mode === "app") $("#pv-frame").src = st.url;
-    else renderApi();
+    // both kinds are real Bootstrap pages served by Pulse: the app itself, or the API explorer
+    $("#pv-frame").src = page(st);
   }
-  async function renderApi() {
-    const box = $("#pv-api"); box.innerHTML = "";
-    let fns = [];
-    try { fns = (await api("preview/list", {})).functions || []; } catch (e) { box.append(el("p", { class: "bad", text: e.message })); return; }
-    if (!fns.length) { box.append(el("p", { class: "muted", text: "This file has no api functions. Mark a function `api` to offer it here, or preview it as a web page." })); return; }
-    for (const f of fns) {
-      const inputs = {};
-      const card = el("div", { class: "pv-fn" }, el("div", { class: "pv-sig" }, el("b", { text: `POST ${f.url}` }), el("span", { class: "muted", text: ` → ${f.returns}` }),
-        f.roles && f.roles.length ? el("span", { class: "phi", text: ` for ${f.roles.join(", ")}` }) : null));
-      for (const [name, type] of Object.entries(f.params || {})) {
-        inputs[name] = el("input", { placeholder: type, spellcheck: "false", autocomplete: "off", autocapitalize: "off" });
-        card.append(el("label", {}, `${name} `, inputs[name]));
-      }
-      let user, pin;
-      if (f.roles && f.roles.length) {
-        user = el("input", { placeholder: "staff name" }); pin = el("input", { placeholder: "PIN", type: "password" });
-        card.append(el("div", { class: "row" }, user, pin));
-      }
-      const res = el("pre", { class: "pv-reply hidden" });
-      const btn = el("button", { class: "primary mini", text: "Call" });
-      btn.addEventListener("click", async () => {
-        const args = {};
-        for (const [k, i] of Object.entries(inputs)) {
-          const v = i.value.trim(); if (v === "") continue;
-          args[k] = /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v === "true" ? true : v === "false" ? false : v;
-        }
-        btn.disabled = true;
-        try {
-          const r = await api("preview/call", { function: f.name, args, user: user ? user.value : "", pin: pin ? pin.value : "" });
-          res.textContent = `HTTP ${r.status}\n` + (typeof r.reply === "string" ? r.reply : JSON.stringify(r.reply, null, 1));
-          res.className = "pv-reply " + (r.status < 300 && r.reply && r.reply.ok !== false ? "good" : "bad");
-        } catch (e) { res.textContent = e.message; res.className = "pv-reply bad"; }
-        finally { btn.disabled = false; }
-      });
-      card.append(btn, res);
-      box.append(card);
-    }
-  }
+  const page = st => st.url.replace(/\/api$/, "/");
 
   // ---- wiring --------------------------------------------------------------------------------
   $("#btn-ai").addEventListener("click", openAsk);
@@ -242,8 +204,8 @@
   $("#st-ai").addEventListener("click", () => acceptGhost());
   $("#pv-start").addEventListener("click", startPreview);
   $("#pv-stop").addEventListener("click", stopPreview);
-  $("#pv-open").addEventListener("click", () => P.st && P.st.url && window.open(P.st.url, "_blank", "noopener"));
-  $("#pv-reload").addEventListener("click", () => { if (P.st && P.st.mode === "app") $("#pv-frame").src = P.st.url; });
+  $("#pv-open").addEventListener("click", () => P.st && P.st.url && window.open(page(P.st), "_blank", "noopener"));
+  $("#pv-reload").addEventListener("click", () => { if (P.st && P.st.running) $("#pv-frame").src = page(P.st); });
   $$("#right .rtabs button").forEach(b => b.addEventListener("click", () => {
     if (b.dataset.right === "preview" && (!P.st || !P.st.running)) $("#pv-mode").value = guessMode();
   }));

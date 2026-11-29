@@ -217,7 +217,7 @@ def cmd_serve(path: str, mock, port: int, host: str, staff_file) -> int:
         print(e.diag.render(src, path, sources).replace(" error ", " runtime error ", 1), file=sys.stderr)
         return 2
     try:
-        serve(interp, staff, host=host, port=port)
+        serve(interp, staff, host=host, port=port, title=os.path.basename(path))
     except OSError as e:
         print(f"pulse: cannot start on port {port}: {e.strerror}. Try --port 8081", file=sys.stderr)
         return 1
