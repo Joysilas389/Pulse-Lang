@@ -4,7 +4,7 @@ const CACHE = "argon-BUILD";
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(["./", "index.html", "shim.js", "web.css", "argon.css",
-    "argon.js", "ide.js", "agent.js", "ai.js", "manifest.json", "pulse-bundle.zip", "icon-192.png", "icon-512.png",
+    "argon.js", "ide.js", "agent.js", "ai.js", "friend.js", "manifest.json", "pulse-bundle.zip", "icon-192.png", "icon-512.png",
     "pyodide/pyodide.mjs", "pyodide/pyodide.asm.js", "pyodide/pyodide.asm.wasm", "pyodide/python_stdlib.zip",
     "pyodide/pyodide-lock.json"])).then(() => self.skipWaiting()));
 });

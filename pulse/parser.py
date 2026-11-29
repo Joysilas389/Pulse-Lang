@@ -17,6 +17,11 @@ TYPE_ALIASES = {
 COMPOUND = {"+=": "+", "-=": "-", "*=": "*", "/=": "/"}
 
 
+def _keyword_rename(word: str) -> str:
+    from .friend import KEYWORD_RENAMES
+    return KEYWORD_RENAMES.get(word, word + "_value")
+
+
 class Parser:
     def __init__(self, tokens: list[Token], src: str | None = None):
         self.toks = tokens
@@ -515,6 +520,11 @@ class Parser:
                 got = self.typed_name()
                 if got is None:
                     b = self.tok
+                    k = self.peek()
+                    if b.kind == "IDENT" and k.kind == "KEYWORD" and k.line == b.line:
+                        raise PulseError("SyntaxError", f"'{k.value}' is one of Pulse's own words, so it can't name "
+                                         "a parameter", k.line, k.col,
+                                         f"use another name, e.g. '{_keyword_rename(k.value)}'")
                     raise PulseError("SyntaxError", f"expected a parameter, found {b.value!r}", b.line, b.col,
                                      "write 'name: Type' or 'Type name', e.g. 'Child c'")
                 ty, p = got

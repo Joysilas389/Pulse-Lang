@@ -571,6 +571,14 @@ def dispatch(app, method: str, route: str, q: dict, d: dict):
         return app.complete(d.get("path", ""), d.get("content", ""), d.get("offset", 0))
     if route == "hover":
         return app.hover(d.get("path", ""), d.get("content", ""), d.get("offset", 0))
+    if route == "friend/explain":
+        from ..friend import explain
+        return explain(str(d.get("content", "")), str(d.get("kind", "")), str(d.get("message", "")),
+                       int(d.get("line") or 0), int(d.get("col") or 0), d.get("hint") or None,
+                       str(d.get("path", "program.pulse")))
+    if route == "friend/all":
+        from ..friend import explain_all
+        return {"problems": explain_all(str(d.get("content", "")), str(d.get("path", "program.pulse")))}
     if route == "simulate":
         return app.simulate(d.get("path", "untitled.pulse"), d.get("content", ""))
     if route == "doc":

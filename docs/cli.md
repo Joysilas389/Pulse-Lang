@@ -180,18 +180,32 @@ Without `-o`, the report is printed to the screen.
 
 ## pulse explain
 
-Explain what an error kind means, with an example and how to fix it.
+Explain what an error kind means, or every error in a file, in plain words.
 
 ```
 pulse explain [KIND]
+pulse explain FILE [--fix]
 ```
 
-Without a kind, it lists them all. Every error kind is described in the
-[error reference](guide/23-error-reference.md).
+With a kind, it explains that kind with an example. Without one, it lists them all. Every
+error kind is described in the [error reference](guide/23-error-reference.md).
+
+With a file, the **coding friend** looks at each error in it and says what happened, why
+Pulse stops it, and what Pulse expects, with a wrong and a right example. Where the fix is
+certain (a misspelt name, a unit written `seconds` instead of `s`, a bare number compared
+with a dose, a missing `)` or `}`, `=` where `==` was meant, one of Pulse's own words used
+as a name) it shows the fix. `--fix` applies those fixes to the file, one at a time,
+checking again after each, and keeps the old version as `FILE.bak`. Anything that needs a
+decision is explained, never guessed.
 
 ```sh
 pulse explain PHILeak
+pulse explain ward.pulse
+pulse explain ward.pulse --fix
 ```
+
+Exit code: 0 when the file has no errors (after `--fix`, when none are left), 2 when errors
+remain.
 
 ## pulse app
 
@@ -463,4 +477,4 @@ pulse dap
 
 ## pulse version
 
-Print the Pulse version, for example `pulse 2.12.1`. `pulse --version` does the same.
+Print the Pulse version, for example `pulse 2.13.0`. `pulse --version` does the same.

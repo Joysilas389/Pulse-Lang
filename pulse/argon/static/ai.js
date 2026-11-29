@@ -19,7 +19,7 @@
   const money = c => "$" + (c || 0).toFixed((c || 0) < 1 ? 3 : 2);
 
   // ---- Ask AI ------------------------------------------------------------------------------
-  async function openAsk() {
+  async function openAsk(prefill) {
     const tab = cur();
     if (!tab || tab.kind !== "file" || !editor) return status("Open a file first, then select the code to change");
     await providers();
@@ -63,6 +63,7 @@
     };
     go.addEventListener("click", ask);
     ins.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(); } });
+    if (typeof prefill === "string") ins.value = prefill;
     setTimeout(() => ins.focus(), 0);
   }
   function showResult(out, r, tab, sent) {

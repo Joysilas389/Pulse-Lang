@@ -3,6 +3,27 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9v).
 
+## v2.13
+
+**The coding friend**: help with every error, in plain words, in Argon and the terminal.
+
+- Each error in Argon has a **💡 Explain** button: what happened on that line, why Pulse
+  stops it (usually the patient-safety reason), what Pulse expects with a wrong and a right
+  example, and **Fix it for me** when the fix is certain. It also appears under a Run or
+  Test that failed, in the simulator, and on the status bar's error note (handy on a
+  phone). F1 opens it.
+- Certain fixes: a misspelt name, a unit spelt `seconds`/`ml`/`celsius` and the like, a bare
+  number compared with a quantity (`4000` becomes `4000 mg`), a missing `)` or `}`, `=`
+  where `==` was meant, a number in quotes, a constant that is changed, and one of Pulse's
+  own words used as a name (renamed everywhere in the function). Anything that needs a
+  decision is explained, not guessed.
+- Works without AI or internet, so it is the same in the browser. On a computer with an AI
+  key, **Ask the AI to fix it** hands the error to the AI in the editor.
+- `pulse explain FILE` prints the same help; `--fix` applies the certain fixes (the old file
+  is kept as `FILE.bak`).
+- Clearer message when one of Pulse's own words names a parameter:
+  `'type' is one of Pulse's own words, so it can't name a parameter`.
+
 ## v2.12.1
 
 - Browser Argon: the live simulator works (it ran in a separate process, which browsers
