@@ -375,3 +375,8 @@ pre.gitmsg { white-space: pre-wrap; font: 12.5px var(--mono); }
 .pv-info.bad { color: var(--err); white-space: pre-wrap; }
 #pv-frame { flex: 1; width: 100%; border: none; background: #fff; min-height: 300px; }
 #pv-frame.hidden, #pv-log.hidden { display: none; }
+
+/* Argon in the browser (web/): what needs a computer is hidden */
+body.web #btn-debug, body.web #btn-ai, body.web #btn-preview, body.web #btn-agents, body.web #st-ai,
+body.web [data-panel="git"], body.web [data-right="agent"], body.web [data-right="preview"],
+body.web [data-bottom="terminal"], body.web [data-bottom="debug"], body.web #nav-agent { display: none !important; }
