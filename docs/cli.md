@@ -209,6 +209,9 @@ pulse app [--port PORT] [--host HOST] [--staff STAFF.csv] [--mock ANSWERS.json] 
 | `--staff STAFF.csv` | Require sign-in. The CSV has the columns `name`, `role` and `pin` (or `pin_sha256`). |
 | `--mock ANSWERS.json` | Answer `consult()` from a file |
 
+The pages are built with Bootstrap 5, which ships inside Pulse: nothing is loaded from the
+internet, and the pages allow no outside scripts.
+
 ## pulse serve
 
 Offer a program's `api function`s as a JSON web service, so programs in PHP, Java,
@@ -227,7 +230,8 @@ pulse serve [--port PORT] [--host HOST] [--staff STAFF.csv] [--mock ANSWERS.json
 
 | Request | Reply |
 | :--- | :--- |
-| `GET /api` | The list of api functions, their parameters, return types and roles |
+| `GET /` from a browser | A page to try every api function (built with Bootstrap 5) |
+| `GET /` from a program, or `GET /api` | The list of api functions, their parameters, return types and roles |
 | `POST /api/<name>` with a JSON object of arguments | `{"ok": true, "result": ...}` or `{"ok": false, "error": KIND, "message": ...}` |
 
 ## pulse call
@@ -437,4 +441,4 @@ pulse dap
 
 ## pulse version
 
-Print the Pulse version, for example `pulse 2.7.0`. `pulse --version` does the same.
+Print the Pulse version, for example `pulse 2.8.0`. `pulse --version` does the same.

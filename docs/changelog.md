@@ -3,6 +3,22 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9u).
 
+## v2.8
+
+Pages built with [Bootstrap 5](https://getbootstrap.com/):
+
+- **`pulse app` pages** are rebuilt with Bootstrap 5.3: a navigation bar, cards for the
+  output and each question, units beside their boxes, *private* badges on confidential
+  fields, list buttons for `choose` and `pick`, and large Approve / Reject buttons for
+  `confirm`. They fit a phone screen.
+- **`pulse serve` has a page for people.** Opening the address in a browser shows every api
+  function with its inputs, roles and a **Call** button; programs still get JSON.
+- **Argon's Preview** shows these pages for both kinds of program, and uses a `staff.csv`
+  next to the file so staff-only functions can be tried.
+- **Offline and locked down.** Bootstrap is kept inside Pulse (checked against the official
+  release), so nothing is loaded from the internet. Pages send a strict
+  Content-Security-Policy that allows only Pulse's own scripts and styles.
+
 ## v2.7
 
 Engineering for software that must not fail. Six additions, each checked before the program

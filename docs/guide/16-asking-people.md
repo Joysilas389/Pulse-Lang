@@ -135,7 +135,10 @@ pulse app examples/ehr/ward.pulse --staff examples/ehr/staff.csv --mock examples
 
 Open `http://127.0.0.1:8000` and sign in (in that example: Akua Mensah, PIN 1234). Forms
 become web forms, `choose` and `pick` become buttons, and `confirm` becomes Approve and
-Reject buttons. The staff file is a CSV with the columns `name`, `role` and `pin` (or
+Reject buttons. The pages use [Bootstrap 5](https://getbootstrap.com/), which comes
+inside Pulse, so they look right on a phone and work without the internet. Units sit beside
+their boxes, confidential fields are marked *private*, and the output appears at the top
+of the page. The staff file is a CSV with the columns `name`, `role` and `pin` (or
 `pin_sha256`, so the PINs themselves aren't stored).
 
 ## Try it
