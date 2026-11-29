@@ -232,18 +232,28 @@ class ClaudeProvider:
         self.label = "Claude " + model
 
     def conversation(self, system: str, tools: list, effort: str = "high", max_tokens: int = 16000):
+        # the key first: it is the more common thing to be missing, and needs no install to check
+        if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
+            raise LLMError("Claude needs an API key: in the terminal run  export ANTHROPIC_API_KEY=...  "
+                           "then start Argon again. Argon never asks for the key itself.")
         try:
             import anthropic
         except ImportError:
             raise LLMError("Claude needs the Anthropic SDK: run  pip install anthropic  (or pick another service)")
-        if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
-            raise LLMError("Claude needs an API key: in the terminal run  export ANTHROPIC_API_KEY=...  "
-                           "then start Argon again. Argon never asks for the key itself.")
         try:
             client = anthropic.Anthropic()
         except anthropic.AnthropicError as e:
             raise LLMError(f"could not start the Anthropic client: {type(e).__name__}")
         return ClaudeConversation(client, self.model, system, tools, effort, max_tokens)
+
+
+class _NoSDKError(Exception):
+    """Never raised: stands in for the SDK's error classes when the SDK isn't installed."""
+
+
+class _NoSDK:
+    AuthenticationError = PermissionDeniedError = NotFoundError = RateLimitError = _NoSDKError
+    BadRequestError = APIStatusError = APIConnectionError = _NoSDKError
 
 
 class ClaudeConversation:
@@ -264,7 +274,10 @@ class ClaudeConversation:
             for cid, text, err in results]})
 
     def step(self) -> Turn:
-        import anthropic
+        try:
+            import anthropic
+        except ImportError:          # a client was handed in directly (as in tests): no SDK errors to map
+            anthropic = _NoSDK
         try:
             extra = {}
             if self.model in FALLBACK_MODELS:
