@@ -9,10 +9,10 @@ from .errors import CompileErrors, Diagnostic, PulseError
 from .interpreter import Interpreter
 from .parser import parse
 
-__version__ = "2.9.0"
+__version__ = "2.10.0"
 
 _DECLS = (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl, A.ProtocolDecl,
-          A.MachineDecl, A.UnitDecl)
+          A.MachineDecl, A.UnitDecl, A.RequirementDecl, A.HazardDecl)
 
 
 STD_MODULES = {"ehr"}       # import ehr;  -> pulse/lib/ehr.pulse
@@ -225,8 +225,12 @@ def compile_for_tools(src: str, path: str | None = None, sources: dict | None = 
         prog.items = _builtin(REFERRAL_CLASS) + prog.items
     from .machines import lower as lower_machines
     prog.items, mdiags = lower_machines(prog.items)
+    from .trace import check as check_trace, split as split_trace
+    prog.items, tdecls = split_trace(prog.items)       # requirements and hazards never run
     diags, syms = check(prog)
-    diags = mdiags + diags
+    trace, tdiags = check_trace(tdecls, prog.items)
+    syms.trace = trace
+    diags = mdiags + diags + tdiags
     unique, seen_d = [], set()
     # an unknown state already reported by the machine check is not reported again
     seen_d = {("pos", d.line, d.col, d.file) for d in mdiags}

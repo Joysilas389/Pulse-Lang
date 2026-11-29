@@ -172,7 +172,7 @@ name instead.
 | [23. Error reference](23-error-reference.md) | every error, what it means, how to fix it |
 | [24. Cheat sheet](24-cheat-sheet.md) | everything on one page |
 
-Chapters 25 to 30 are for engineering software that must not fail: the tools Pulse gives
+Chapters 25 to 31 are for engineering software that must not fail: the tools Pulse gives
 for the hard problems of safety-critical code.
 
 | Chapter | You learn |
@@ -183,3 +183,4 @@ for the hard problems of safety-critical code.
 | [28. Your own units](28-custom-units.md) | drops, tablets, kcal and mEq, checked like built-in units |
 | [29. Reliable code](29-reliability.md) | `retry` with backoff for unreliable services, and `\|>` pipelines |
 | [30. Putting it together](30-worked-example.md) | an early-warning system using all of them, with tests |
+| [31. Requirements and hazards](31-requirements.md) | `requirement`, `hazard`, `satisfies`, `verifies` and `pulse trace`: evidence for regulators |

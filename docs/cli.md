@@ -234,6 +234,25 @@ pulse serve [--port PORT] [--host HOST] [--staff STAFF.csv] [--mock ANSWERS.json
 | `GET /` from a program, or `GET /api` | The list of api functions, their parameters, return types and roles |
 | `POST /api/<name>` with a JSON object of arguments | `{"ok": true, "result": ...}` or `{"ok": false, "error": KIND, "message": ...}` |
 
+## pulse trace
+
+Run the tests and print the traceability matrix: each `requirement`, the functions, methods
+or classes that `satisfies` it, the tests that `verifies` it and their results, and each
+`hazard` with the requirements that mitigate it. See
+[Requirements and hazards](guide/31-requirements.md).
+
+```
+pulse trace [--md OUT.md] [--mock ANSWERS.json] FILE
+```
+
+| Option | Meaning |
+| :--- | :--- |
+| `--md OUT.md` | Also write the matrix as Markdown tables, to give an auditor or attach to a release |
+| `--mock ANSWERS.json` | Answer `consult()` in the tests from a file |
+
+The exit code is 0 when every requirement is verified and every hazard controlled, 2 when a
+test fails, and 1 when the program doesn't pass its checks.
+
 ## pulse call
 
 Run one `api function` with JSON arguments and print the JSON reply. Useful from scripts,
@@ -444,4 +463,4 @@ pulse dap
 
 ## pulse version
 
-Print the Pulse version, for example `pulse 2.9.0`. `pulse --version` does the same.
+Print the Pulse version, for example `pulse 2.10.0`. `pulse --version` does the same.

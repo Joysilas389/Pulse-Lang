@@ -62,7 +62,8 @@ const KEYWORDS = ["import", "class", "inherits", "extends", "confidential", "lim
   "self", "none", "while", "break", "continue", "review", "object", "function", "var", "foreach", "as", "try",
   "catch", "finally", "throw", "null", "this", "elseif", "const", "enum", "switch", "case", "default", "test",
   "assert", "throws", "department", "staff", "agents", "on", "when", "emit", "echo", "protocol", "interface",
-  "follows", "implements", "private", "protected", "public", "api", "new", "signoff", "by", "fn"];
+  "follows", "implements", "private", "protected", "public", "api", "new", "signoff", "by", "fn",
+  "requirement", "hazard", "satisfies", "verifies", "mitigated"];
 const SAFETY = new Set(["confidential", "limit", "agent", "constraint", "require", "review", "object", "because", "signoff"]);
 const TYPES = ["Number", "Text", "Bool", "String", "int", "double", "float", "boolean", "bool", "void", "List", "Map",
   "Set", "Queue", "ArrayList", "HashMap", "Date", "ICD10", "ICD11", "LOINC", "SNOMED", "Proposal", "Deidentified", "Answer", "Exception"];

@@ -250,6 +250,36 @@ def cmd_call(path: str, name: str, data: str, mock, staff_file, user, pin) -> in
     return 0 if code == 200 else 2
 
 
+def cmd_trace(path: str, mock, md_out: str | None) -> int:
+    """Run the tests and print the traceability matrix: requirement -> code -> tests -> result."""
+    from . import trace as TR
+    compiled = _compile(path)
+    if compiled is None:
+        return 1
+    prog, syms, src, sources = compiled
+    tr = getattr(syms, "trace", None)
+    if not tr:
+        print(f'{path}: no requirements. Declare one, e.g.  requirement DOSE_CAP "A dose is never above 1 g" risk high;')
+        return 1
+    model = _model(mock)
+    if model is False:
+        return 1
+    from .service import NoPerson
+    interp = Interpreter(syms, out=lambda *_: None, model=model, ask=NoPerson())
+    results = {}
+    for t, (_name, err) in zip(syms.tests, interp.run_tests(prog)):
+        results[id(t)] = "passed" if err is None else f"FAILED ({err.diag.kind}: {err.diag.message})"
+    req_rows = TR.rows(tr, results)
+    haz_rows = TR.hazard_rows(tr, req_rows)
+    print(TR.text_report(path, req_rows, haz_rows))
+    if md_out:
+        with open(md_out, "w", encoding="utf-8") as fh:
+            fh.write(TR.markdown_report(path, req_rows, haz_rows, __version__))
+        print(f"\nWrote {md_out}")
+    bad = any(r["status"] != "verified" for r in req_rows) or any(h["status"] != "controlled" for h in haz_rows)
+    return 2 if bad else 0
+
+
 def cmd_test(path: str, mock, engine: str = "auto") -> int:
     """Run the program's 'test "name" { ... }' blocks (not its main code)."""
     compiled = _compile(path)
@@ -521,6 +551,13 @@ source: fhir "<LOINC code>" for a measurement, fhir "Patient.name" (and similar)
 details, or a default value. Fields that identify a patient must be confidential.
   weight: kg  fhir "29463-7"        <- body weight Observation
   confidential name: Text  fhir "Patient.name" """,
+    "TraceError": """A requirement or hazard isn't fully traced. Every requirement needs code that
+satisfies it and a test that verifies it; every hazard needs requirements that mitigate it.
+  requirement DOSE_CAP "A dose is never above 1 g" risk high;
+  function dose(kg w): mg satisfies DOSE_CAP { ... }
+  test "the cap holds" verifies DOSE_CAP { assert dose(90 kg) == 1000 mg; }
+  hazard OVERDOSE "Liver damage" severity critical mitigated by DOSE_CAP;
+Run 'pulse trace file.pulse' for the full matrix.""",
     "KeyError": """A map was read with a key it doesn't have. Check first with map.has(key),
 or use map.get(key, default).""",
     "Thrown": """Your program ran 'throw "message"' and no 'catch' handled it. Wrap the code in
@@ -626,6 +663,11 @@ def main(argv=None) -> int:
     p_test.add_argument("--engine", choices=["auto", "python", "rust"], default="auto",
                         help="auto (default): the Rust engine if it is built, else Python; python or rust to choose")
     p_test.add_argument("--mock", metavar="ANSWERS.json")
+    p_trace = sub.add_parser("trace", help="the traceability matrix: requirements, the code and tests behind "
+                             "them, and the hazards they control")
+    p_trace.add_argument("file")
+    p_trace.add_argument("--md", metavar="OUT.md", help="also write the matrix as Markdown, for an auditor")
+    p_trace.add_argument("--mock", metavar="ANSWERS.json")
     sub.add_parser("repl", help="try Pulse one line at a time")
     p_fmt = sub.add_parser("fmt", help="tidy the layout of .pulse files (indentation, spaces, blank lines)")
     p_fmt.add_argument("files", nargs="+")
@@ -709,6 +751,8 @@ def main(argv=None) -> int:
         return cmd_call(ns.file, ns.function, ns.json, ns.mock, ns.staff, ns.user, ns.pin)
     if ns.command == "test":
         return cmd_test(ns.file, ns.mock, ns.engine)
+    if ns.command == "trace":
+        return cmd_trace(ns.file, ns.mock, ns.md)
     if ns.command == "check":
         return cmd_run(ns.file, True)
     if ns.command == "repl":

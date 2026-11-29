@@ -39,6 +39,7 @@ can be handled with `try` and `catch` (chapter 10).
 | [SecretInCode](#secretincode) | before | a password written in the program |
 | [SyntaxError](#syntaxerror) | before | Pulse can't read the code |
 | [Thrown](#thrown) | while, catchable | a `throw` nobody caught |
+| [TraceError](#traceerror) | before | a requirement without code or a test, or a hazard without a mitigation |
 | [TransitionError](#transitionerror) | while, catchable | a machine event that isn't allowed now |
 | [TypeError](#typeerror) | before | a value of the wrong kind |
 | [Unauthorized](#unauthorized) | while (api) | an api call without sign-in |
@@ -237,6 +238,14 @@ and the line before it.
 
 A `throw "message"` that no `catch` handled. **Fix:** wrap the call in `try { ... }
 catch (e) { ... }`, or fix whatever made it throw.
+
+### TraceError
+
+A `requirement` has no function, method or class that says `satisfies` it, or no test that
+says `verifies` it; or a `hazard` has no requirement after `mitigated by`; or a critical
+hazard is mitigated only by low-risk requirements. **Fix:** the message names what is
+missing; add `satisfies NAME` to the code that does it, or a `test "..." verifies NAME`.
+`pulse trace` prints the whole matrix. Chapter 31.
 
 ### TransitionError
 

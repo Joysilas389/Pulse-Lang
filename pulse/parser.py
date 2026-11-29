@@ -247,7 +247,13 @@ class Parser:
         if t.kind == "IDENT" and t.value == "test" and self.peek().kind == "STRING":
             self.next()
             name = self.next().value
-            return A.TestDecl(t.line, t.col, name, self.block())
+            ver = []
+            if self.tok.kind == "IDENT" and self.tok.value == "verifies":
+                self.next()
+                ver = self.name_list("requirement name")
+            decl = A.TestDecl(t.line, t.col, name, self.block())
+            decl.verifies = ver
+            return decl
         if t.kind == "IDENT" and t.value == "api" and self.peek().kind == "KEYWORD" and self.peek().value == "function":
             self.next()
             decl = self.function_decl(api=True)
@@ -261,6 +267,9 @@ class Parser:
                 self.next()
                 value = self.additive()
             return A.UnitDecl(t.line, t.col, name.value, value)
+        if t.kind == "IDENT" and t.value in ("requirement", "hazard") and self.peek().kind == "IDENT" and \
+                self.peek(2).kind == "STRING":
+            return self.trace_decl()
         if t.kind == "IDENT" and t.value == "machine" and self.peek().kind == "IDENT" and \
                 self.peek(2).kind == "SYMBOL" and self.peek(2).value == "{":
             return self.machine_decl()
@@ -295,6 +304,7 @@ class Parser:
             self.next()
             parent = self.ident("parent class name").value
         follows = self.follows_list()
+        sat = self.satisfies_list()
         self.sym("{")
         fields, methods, invariants = [], [], []
         while not self.at_sym("}"):
@@ -315,7 +325,9 @@ class Parser:
             (methods if isinstance(member, A.ActionDecl) else fields).append(member)
             self.skip_semis()
         self.sym("}")
-        return A.ClassDecl(t.line, t.col, name, parent, fields, methods, follows, doc, invariants)
+        decl = A.ClassDecl(t.line, t.col, name, parent, fields, methods, follows, doc, invariants)
+        decl.satisfies = sat
+        return decl
 
     def invariant(self) -> A.Contract:
         k = self.next()
@@ -522,6 +534,60 @@ class Parser:
         req, ens = self.contracts()
         return A.ActionDecl(t.line, t.col, name, params, ret, self.block(), requires=req, ensures=ens)
 
+    # ---- v2.10: requirements and hazards (traceability) ------------------------------------
+    def name_list(self, what: str) -> list:
+        """NAME, NAME, ...  as [(name, line, col)]"""
+        out = []
+        while True:
+            n = self.ident(what)
+            out.append((n.value, n.line, n.col))
+            if not self.at_sym(","):
+                return out
+            self.next()
+
+    def satisfies_list(self) -> list:
+        if self.tok.kind == "IDENT" and self.tok.value == "satisfies":
+            self.next()
+            return self.name_list("requirement name")
+        return []
+
+    def trace_decl(self):
+        t = self.next()
+        name = self.ident("name").value
+        text = self.next().value
+        if t.value == "requirement":
+            risk, source = "medium", None
+            while self.tok.kind == "IDENT" and self.tok.value in ("risk", "source"):
+                key = self.next().value
+                if key == "risk":
+                    r = self.tok
+                    if r.kind != "IDENT" or r.value not in ("low", "medium", "high"):
+                        raise PulseError("SyntaxError", "risk is low, medium or high", r.line, r.col,
+                                         f'e.g. requirement {name} "..." risk high;')
+                    risk = self.next().value
+                else:
+                    if not self.at("STRING"):
+                        raise PulseError("SyntaxError", "source is text", self.tok.line, self.tok.col,
+                                         'e.g. source "WHO Model Formulary 2023"')
+                    source = self.next().value
+            return A.RequirementDecl(t.line, t.col, name, text, risk, source)
+        severity, mitigations = "serious", []
+        while self.tok.kind == "IDENT" and self.tok.value in ("severity", "mitigated"):
+            key = self.next().value
+            if key == "severity":
+                r = self.tok
+                if r.kind != "IDENT" or r.value not in ("minor", "serious", "critical"):
+                    raise PulseError("SyntaxError", "severity is minor, serious or critical", r.line, r.col,
+                                     f'e.g. hazard {name} "..." severity critical mitigated by ...;')
+                severity = self.next().value
+            else:
+                b = self.tok
+                if not (b.kind == "IDENT" and b.value == "by"):
+                    raise PulseError("SyntaxError", "write 'mitigated by' and the requirements", b.line, b.col)
+                self.next()
+                mitigations += self.name_list("requirement name")
+        return A.HazardDecl(t.line, t.col, name, text, severity, mitigations)
+
     def function_decl(self, api: bool = False) -> A.ActionDecl:
         """PHP / Java style: function name(params) [: Type] { }  or  function Type name(params) { }"""
         t = self.kw("function")
@@ -559,9 +625,11 @@ class Parser:
                 if not self.at_sym(","):
                     break
                 self.next()
+        sat = self.satisfies_list()
         req, ens = self.contracts()
         decl = A.ActionDecl(t.line, t.col, name, params, ret, self.block(), api, roles, requires=req, ensures=ens)
         decl.doc = t.doc
+        decl.satisfies = sat
         return decl
 
     def agent_decl(self) -> A.AgentDecl:

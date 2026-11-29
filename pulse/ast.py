@@ -449,6 +449,24 @@ class UnitDecl(Node):
 
 
 @dataclass
+class RequirementDecl(Node):
+    """requirement DOSE_CAP "A single dose is never above 1 g" risk high;  (v2.10 traceability)"""
+    name: str
+    text: str
+    risk: str = "medium"
+    source: str | None = None
+
+
+@dataclass
+class HazardDecl(Node):
+    """hazard OVERDOSE "Liver damage from too much paracetamol" severity critical mitigated by DOSE_CAP;"""
+    name: str
+    text: str
+    severity: str = "serious"
+    mitigations: list = field(default_factory=list)   # [(requirement name, line, col)]
+
+
+@dataclass
 class MachineEvent(Node):
     name: str
     params: list

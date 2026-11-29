@@ -1,0 +1,41 @@
+// Traceability (Pulse 2.10): requirements, the code that satisfies them, the tests that
+// verify them, and the hazards they control. Try:  pulse trace examples/engineering/traced_dosing.pulse
+// Teaching example only: not validated for clinical use.
+
+requirement DOSE_RATE "A paracetamol dose is 15 mg/kg" risk high source "WHO Model Formulary for Children";
+requirement DOSE_CAP "A single dose is never above 1 g" risk high;
+requirement DAILY_MAX "No more than 60 mg/kg, and never more than 4 g, in 24 hours" risk high;
+requirement WEIGHT_RANGE "Weights outside 2 to 150 kg are refused" risk medium;
+hazard OVERDOSE "Liver damage from too much paracetamol" severity critical mitigated by DOSE_RATE, DOSE_CAP, DAILY_MAX;
+hazard WRONG_PATIENT_WEIGHT "A dose worked out from a mistyped weight" severity serious mitigated by WEIGHT_RANGE;
+
+function dose(kg weight): mg
+    satisfies DOSE_RATE, DOSE_CAP, WEIGHT_RANGE
+    requires weight >= 2 kg and weight <= 150 kg else "weight must be between 2 and 150 kg"
+{
+    return min(weight * 15 mg/kg, 1000 mg);
+}
+
+function daily_max(kg weight): mg satisfies DAILY_MAX {
+    return min(weight * 60 mg/kg, 4000 mg);
+}
+
+test "children get 15 mg/kg" verifies DOSE_RATE {
+    assert dose(16 kg) == 240 mg;
+}
+
+test "a single dose is capped at 1 g" verifies DOSE_CAP {
+    assert dose(90 kg) == 1000 mg;
+}
+
+test "the daily maximum" verifies DAILY_MAX {
+    assert daily_max(16 kg) == 960 mg;
+    assert daily_max(90 kg) == 4000 mg;
+}
+
+test "impossible weights are refused" verifies WEIGHT_RANGE {
+    kg typed = number("160") * 1 kg;       // as if read from a form
+    assert throws "ContractViolation" { dose(typed); }
+}
+
+print("Dose for 16 kg: {dose(16 kg)}, at most {daily_max(16 kg)} a day");
