@@ -36,9 +36,10 @@ function startArgon(project, registry) {
 }
 
 async function openArgon(browser, url, viewport) {
+  // bypassCSP: Argon's page forbids eval, which older Playwrights use for waitForFunction
   const ctx = await browser.newContext(viewport.isMobile
-    ? { viewport: { width: viewport.width, height: viewport.height }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
-    : { viewport, deviceScaleFactor: 2 });
+    ? { viewport: { width: viewport.width, height: viewport.height }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, bypassCSP: true }
+    : { viewport, deviceScaleFactor: 2, bypassCSP: true });
   const page = await ctx.newPage();
   await page.goto(url);
   await page.locator("#tree").getByText("ward.pulse").first().waitFor({ state: "attached", timeout: 30000 });
@@ -59,7 +60,7 @@ async function main() {
   for (const f of fs.readdirSync(demo)) fs.copyFileSync(path.join(demo, f), path.join(project, f));
 
   const { child, url } = await startArgon(project, registry);
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.PULSE_BOOK_CHROMIUM ? { executablePath: process.env.PULSE_BOOK_CHROMIUM } : {});
   let failed = 0;
   const shot = async (name, fn) => {
     try { await fn(); console.log("shots: " + name); }
@@ -147,7 +148,7 @@ async function main() {
     fs.rmSync(project, { recursive: true, force: true });
     fs.rmSync(registry, { recursive: true, force: true });
   }
-  if (failed) console.warn("shots: " + failed + " picture(s) left out");
+  if (failed) console.warn((process.env.GITHUB_ACTIONS ? "::warning title=Pulse book::" : "shots: ") + failed + " Argon picture(s) left out of the book");
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
