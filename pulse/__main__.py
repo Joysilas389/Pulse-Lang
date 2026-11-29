@@ -613,6 +613,50 @@ Call a public function of the class instead.""",
 }
 
 
+def cmd_explain_file(path: str, fix: bool) -> int:
+    """The coding friend in the terminal: every error in plain words, and with --fix the
+    certain fixes applied to the file (a copy of the old version is kept as FILE.bak)."""
+    from . import friend
+    try:
+        with open(path, encoding="utf-8") as fh:
+            src = fh.read()
+    except OSError as e:
+        print(f"pulse: cannot read {path}: {e.strerror}")
+        return 1
+    if not fix:
+        items = friend.explain_all(src, path)
+        if not items:
+            print("No errors: Pulse checked units, privacy and safety.")
+            return 0
+        print(friend.text_report(items), end="")
+        if any(h["fixes"] for h in items):
+            print(f"To apply the fixes marked 'Fix:', run: pulse explain {path} --fix")
+        return 2
+    original, applied = src, []
+    for _ in range(25):                      # one fix at a time, then check again
+        items = friend.explain_all(src, path)
+        todo = next((h for h in items if h["fixes"]), None)
+        if not todo:
+            break
+        f = todo["fixes"][0]
+        src = friend.apply(src, f)
+        applied.append(f"line {todo['line']}: {f['title']}")
+    if not applied:
+        print("No fix to apply." if friend.explain_all(src, path) else "No errors: nothing to fix.")
+    else:
+        with open(path + ".bak", "w", encoding="utf-8") as fh:
+            fh.write(original)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        print("Fixed:\n  " + "\n  ".join(applied) + f"\n(The old version is in {path}.bak)")
+    left = friend.explain_all(src, path)
+    if left:
+        print("\nStill to do by hand:\n")
+        print(friend.text_report(left), end="")
+        return 2
+    return 0
+
+
 def cmd_explain(kind: str | None) -> int:
     if not kind or kind not in EXPLAIN:
         if kind:
@@ -720,8 +764,10 @@ def main(argv=None) -> int:
     p_agent.add_argument("--auto", action="store_true", help="apply changes that pass every Pulse check without asking")
     p_agent.add_argument("--limit", type=float, metavar="DOLLARS", help="stop when it has spent this much (e.g. 2)")
     p_agent.add_argument("--dir", default=".", help="the project folder (default: this folder)")
-    p_explain = sub.add_parser("explain", help="explain an error kind, e.g. pulse explain UnitError")
-    p_explain.add_argument("kind", nargs="?")
+    p_explain = sub.add_parser("explain", help="explain an error kind (pulse explain UnitError), or every error "
+                               "in a file in plain words (pulse explain FILE, --fix to apply the certain fixes)")
+    p_explain.add_argument("kind", nargs="?", help="an error kind, or a .pulse file")
+    p_explain.add_argument("--fix", action="store_true", help="with a file: apply the fixes Pulse is certain of")
     sub.add_parser("version", help="print the Pulse version")
     sub.add_parser("lsp", help="run the Pulse language server (for VS Code, Neovim and other editors)")
     p_debug = sub.add_parser("debug", help="run a .pulse file in the debugger: breakpoints, stepping, variables")
@@ -777,6 +823,8 @@ def main(argv=None) -> int:
         from .argon.terminal_agent import run as agent_run
         return agent_run(ns.dir, ns.task, ns.provider, ns.model, ns.auto, ns.limit)
     if ns.command == "explain":
+        if ns.kind and (ns.kind.endswith(".pulse") or os.path.isfile(ns.kind)):
+            return cmd_explain_file(ns.kind, ns.fix)
         return cmd_explain(ns.kind)
     print(f"pulse {__version__}")
     return 0

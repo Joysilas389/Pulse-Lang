@@ -148,6 +148,26 @@ uses your key.
   for you.
 - **Go back** (Alt+Left): returns to where you were before the last jump.
 
+## The coding friend
+
+Every error in the Problems window has a **💡 Explain** button. It opens the coding friend,
+which says, in plain words:
+
+- **What happened** on that line;
+- **Why Pulse stops this**, usually the patient-safety reason;
+- **What Pulse expects**, with a wrong and a right example;
+- **Fix it for me**: when the fix is certain, one tap applies it (you see the line before
+  and after first). Ctrl+Z undoes it.
+
+When a Run or Test stops on an error, a **💡 Explain this error and fix it** button appears
+under the output, and the simulator offers the same. On a phone, tap the
+"1 error(s)" note in the status bar. F1 opens the friend for the first error.
+
+The friend needs no AI and no internet, so it works the same in the browser. On a computer
+with an AI key set in the terminal, **✦ Ask the AI to fix it** hands the error to the AI
+in the editor, which shows its change for you to accept. `pulse explain FILE` does the same
+in the terminal.
+
 ## Quick fixes
 
 Many Pulse errors know their own fix. Those problems get a **Fix** button in the Problems
@@ -230,6 +250,7 @@ instead of waiting.
 | Shift+F12 | find uses |
 | F2 | rename |
 | Ctrl+. | quick fix |
+| F1 | coding friend: explain the first error and fix it |
 | Alt+Left | go back |
 | F9 | add or remove a breakpoint |
 | F5 | debug, or continue when paused |

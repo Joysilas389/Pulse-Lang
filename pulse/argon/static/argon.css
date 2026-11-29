@@ -380,3 +380,22 @@ pre.gitmsg { white-space: pre-wrap; font: 12.5px var(--mono); }
 body.web #btn-debug, body.web #btn-ai, body.web #btn-preview, body.web #btn-agents, body.web #st-ai,
 body.web [data-panel="git"], body.web [data-right="agent"], body.web [data-right="preview"],
 body.web [data-bottom="terminal"], body.web [data-bottom="debug"], body.web #nav-agent { display: none !important; }
+
+/* the coding friend */
+.friend { display: flex; flex-direction: column; gap: 10px; }
+.fr-title { font-size: 16px; font-weight: 600; display: flex; gap: 8px; align-items: center; }
+.fr-code { margin: 0; padding: 6px 8px; background: var(--bg); border-left: 3px solid var(--err); border-radius: 4px; white-space: pre-wrap; font-family: var(--mono); }
+.fr-ln { color: var(--muted); }
+.fr-sec p { margin: 2px 0 0; line-height: 1.45; }
+.fr-h { font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--accent); font-weight: 600; }
+.fr-ex { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.fr-ex > div { flex: 1 1 200px; min-width: 0; }
+.fr-ex pre, .fr-after { margin: 2px 0 0; padding: 6px 8px; background: var(--bg); border-radius: 4px; white-space: pre-wrap; font-family: var(--mono); font-size: 12.5px; }
+.fr-wrong { color: var(--err); }
+.fr-right { color: var(--ok); }
+.fr-fixrow { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.fr-fix { align-self: flex-start; }
+.fr-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fr-runrow { margin-top: 10px; font-family: var(--sans, inherit); }
+.fr-btn { border-color: var(--warn); color: var(--warn); }
+.fr-status { cursor: pointer; }

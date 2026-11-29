@@ -124,6 +124,36 @@ part you selected first. Paste it into a message or a document.
 `consult` calls in a Run use real Claude credit when `ANTHROPIC_API_KEY` is set in the
 terminal where you started Argon.
 
+## When something is wrong: the coding friend
+
+Every error has a **💡 Explain** button (in the Problems window, under a Run that failed,
+and in the simulator; on a phone, tap the "1 error(s)" note at the bottom). It explains the
+error in plain words: what happened, why Pulse stops it, and what Pulse expects, with an
+example. When the fix is certain, **Fix it for me** applies it. Try it:
+
+```pulse
+var dose = 500 mg;
+if (dose > 4000) {
+    echo "too much";
+}
+```
+
+```output
+example.pulse:2:10: error [UnitError] cannot compare mg [mass] and Number
+      2 | if (dose > 4000) {
+        |          ^
+        = hint: a bare number has no unit; write e.g. '4000 mg' instead of '4000'
+
+verification failed: 1 error(s); nothing was executed
+for more about an error, run: pulse explain UnitError
+```
+
+The friend says a bare number has no unit, explains that comparing a dose to a plain number
+is how tenfold errors happen, and offers **Write 4000 mg**.
+
+In the terminal, `pulse explain FILE` gives the same help, and `pulse explain FILE --fix`
+applies the certain fixes.
+
 ## The terminal
 
 The **Terminal** tab is a command line in your project folder, like the terminal in

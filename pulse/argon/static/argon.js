@@ -603,6 +603,7 @@ function renderSim(r) {
       const box = el("div", { class: "stop" + (note ? " note" : ""), text: `${note ? "Simulator stopped here" : s.kind}${s.line ? " (line " + s.line + ")" : ""}: ${s.message}${s.hint ? "\n" + s.hint : ""}` });
       if (s.line) box.addEventListener("click", () => editor.goto(s.line, s.col));
       body.append(box);
+      const fb = window.FRIEND && FRIEND.afterSim(r, cur()); if (fb) body.append(fb);
     }
   } else if (tab === "variables") {
     if (!r.variables.length) body.append(el("p", { class: "muted", text: "No top-level variables." }));
@@ -645,6 +646,7 @@ function renderProblems() {
       el("span", {}, el("b", { text: p.kind + " " }), p.message, p.hint ? el("span", { class: "hint", text: p.hint }) : null));
     row.addEventListener("click", () => { if (!p.file || p.file === t.path) editor.goto(p.line, p.col); else openFile(p.file, p.line, p.col); });
     if (window.IDE) IDE.problemExtras(row, p, t);
+    if (window.FRIEND) FRIEND.extras(row, p, t);
     list.append(row);
   }
 }
@@ -882,6 +884,7 @@ async function startRun(path, what) {
     if (p.closed) {
       const ok = p.code === 0;
       out.append(el("div", { class: ok ? "done" : "fail", text: `\nProcess finished with exit code ${p.code ?? "?"}` }));
+      if (window.FRIEND) FRIEND.afterRun(path, R.text, p.code);
       out.scrollTop = out.scrollHeight;
       break;
     }
