@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pulse-lang"
-version = "2.10.0"
+version = "2.11.0"
 description = "Pulse: a domain-specific language for clinical software and medical AI agents (prototype)"
 readme = "README.md"
 requires-python = ">=3.10"

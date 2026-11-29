@@ -1,0 +1,66 @@
+# Argon in the browser: build the site, test it in a real Chromium, and publish it on GitHub Pages
+# (https://joysilas389.github.io/Pulse-Lang/). Publishing needs Settings -> Pages -> Source:
+# GitHub Actions; the build and the test run on every push either way.
+name: argon-web
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Build the site (Pyodide from npm, checked against its SHA-512)
+        run: python tools/build_web.py --out _site
+      - name: Install a browser for the test
+        run: |
+          mkdir -p /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm install playwright@1.49.1
+          npx playwright install --with-deps chromium
+      - name: Test Argon in the browser
+        run: |
+          python -m http.server 8765 --directory _site >/tmp/http.log 2>&1 &
+          sleep 2
+          mkdir -p shots
+          NODE_PATH=/tmp/pw/node_modules node web/test_web.cjs http://127.0.0.1:8765/ shots
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: argon-web-screenshots
+          path: shots
+          if-no-files-found: ignore
+      - name: Package the site for Pages
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

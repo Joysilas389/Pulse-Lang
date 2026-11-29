@@ -539,6 +539,157 @@ class Argon(NavMixin, DebugMixin, GitMixin, AgentMixin, AssistMixin):
         return t
 
 
+# ---- the API ----------------------------------------------------------------------
+def dispatch(app, method: str, route: str, q: dict, d: dict):
+    """One Argon API call: route is the part after /api/, q the query, d the JSON body.
+    Shared by the HTTP server and the browser version of Argon (pulse/argon/webapp.py)."""
+    if route == "ping":
+        return {"ok": True}
+    if route == "info":
+        return {"version": __version__, "root": app.root, "name": os.path.basename(app.root)}
+    if route == "tree":
+        return app.tree()
+    if route == "file" and method == "GET":
+        return app.read_file(q.get("path", ""))
+    if route == "libs":
+        return app.libs()
+    if route == "docs":
+        return app.docs()
+    if method != "POST":
+        raise ApiError(405, "use POST")
+    if route == "file":
+        return app.write_file(d.get("path", ""), d.get("content", ""))
+    if route == "new":
+        return app.new(d.get("path", ""), d.get("kind", "file"))
+    if route == "rename":
+        return app.rename(d.get("from", ""), d.get("to", ""))
+    if route == "delete":
+        return app.delete(d.get("path", ""))
+    if route == "check":
+        return app.check(d.get("path", "untitled.pulse"), d.get("content", ""))
+    if route == "complete":
+        return app.complete(d.get("path", ""), d.get("content", ""), d.get("offset", 0))
+    if route == "hover":
+        return app.hover(d.get("path", ""), d.get("content", ""), d.get("offset", 0))
+    if route == "simulate":
+        return app.simulate(d.get("path", "untitled.pulse"), d.get("content", ""))
+    if route == "doc":
+        return app.doc(d.get("path", "untitled.pulse"), d.get("content", ""))
+    if route in ("libs/install", "libs/remove"):
+        return app.lib_action(route.split("/")[1], d.get("name", ""))
+    if route == "docs/page":
+        return app.doc_page(d.get("id", ""))
+    if route == "term/start":
+        return app.term_start()
+    if route == "run/start":
+        return app.run_start(d.get("path", ""), d.get("what", "run"))
+    if route == "term/read":
+        t = app.term(d.get("id", ""))
+        deadline = time.time() + 0.8              # gentle long-poll
+        since = int(d.get("since", 0))
+        while True:
+            data, total = t.read(since)
+            if data or t.closed or time.time() > deadline:
+                return {"data": data.decode("utf-8", errors="replace"), "next": total, "closed": t.closed,
+                        "code": t.code}
+            time.sleep(0.05)
+    if route == "term/write":
+        app.term(d.get("id", "")).write(d.get("data", ""))
+        return {"ok": True}
+    if route == "term/interrupt":
+        app.term(d.get("id", "")).interrupt()
+        return {"ok": True}
+    if route == "term/resize":
+        app.term(d.get("id", "")).resize(int(d.get("cols", 80)), int(d.get("rows", 24)))
+        return {"ok": True}
+    if route == "term/close":
+        t = app.terminals.pop(d.get("id", ""), None)
+        if t:
+            t.close()
+        return {"ok": True}
+    if route == "nav/definition":
+        return app.nav_definition(d.get("path", ""), d.get("content", ""), d.get("line", 1), d.get("col", 1))
+    if route == "nav/references":
+        return app.nav_references(d.get("path", ""), d.get("content", ""), d.get("line", 1), d.get("col", 1))
+    if route == "nav/rename":
+        return app.nav_rename(d.get("path", ""), d.get("content", ""), d.get("line", 1), d.get("col", 1),
+                              d.get("name", ""))
+    if route == "nav/fixes":
+        return app.nav_fixes(d.get("path", ""), d.get("content", ""))
+    if route == "debug/start":
+        return app.debug_start(d.get("path", ""), d.get("breakpoints", []))
+    if route == "debug/poll":
+        return app.debug_poll(d.get("id", ""), d.get("since", 0))
+    if route == "debug/cmd":
+        return app.debug_cmd(d.get("id", ""), {k: v for k, v in d.items() if k != "id"})
+    if route == "debug/stop":
+        return app.debug_stop(d.get("id", ""))
+    if route == "git/status":
+        return app.git_status()
+    if route == "git/log":
+        return app.git_log()
+    if route == "git/diff":
+        return app.git_diff(d.get("path", ""), bool(d.get("staged")))
+    if route == "git/stage":
+        return app.git_stage(d.get("paths", []))
+    if route == "git/unstage":
+        return app.git_unstage(d.get("paths", []))
+    if route == "git/commit":
+        return app.git_commit(d.get("message", ""))
+    if route == "git/push":
+        return app.git_push()
+    if route == "git/pull":
+        return app.git_pull()
+    if route == "git/init":
+        return app.git_init()
+    if route == "agent/providers":
+        return app.agent_providers()
+    if route == "agent/models":
+        return app.agent_models(d.get("provider", ""))
+    if route == "agent/start":
+        return app.agent_start(d.get("provider", ""), d.get("model", ""), d.get("mode", "review"),
+                               d.get("task", ""), d.get("budget"))
+    if route == "agent/budget":
+        return app.agent_budget(d.get("id", ""), d.get("budget"))
+    if route == "ai/edit":
+        return app.ai_edit(d.get("path", ""), d.get("text", ""), d.get("start", 0), d.get("end", 0),
+                           d.get("instruction", ""), d.get("provider", ""), d.get("model", ""))
+    if route == "ai/complete":
+        return app.ai_complete(d.get("path", ""), d.get("text", ""), d.get("offset", 0),
+                               d.get("provider", ""), d.get("model", ""))
+    if route == "ai/usage":
+        return app.ai_usage()
+    if route == "preview/start":
+        return app.preview_start(d.get("path", ""), d.get("mode", "app"))
+    if route == "preview/stop":
+        return app.preview_stop()
+    if route == "preview/status":
+        return app.preview_status()
+    if route == "preview/list":
+        return app.preview_list()
+    if route == "preview/call":
+        return app.preview_call(d.get("function", ""), d.get("args") or {}, d.get("user", ""), d.get("pin", ""))
+    if route == "agent/send":
+        return app.agent_send(d.get("id", ""), d.get("text", ""))
+    if route == "agent/poll":
+        return app.agent_poll(d.get("id", ""), d.get("since", 0))
+    if route == "agent/list":
+        return app.agent_list()
+    if route == "agent/knowledge":
+        return app.agent_knowledge()
+    if route == "agent/changes":
+        return app.agent_changes(d.get("id", ""))
+    if route in ("agent/accept", "agent/reject"):
+        return app.agent_review(d.get("id", ""), route.split("/")[1], d.get("path", ""), bool(d.get("force")))
+    if route == "agent/decide":
+        return app.agent_decide(d.get("id", ""), d.get("action", ""), bool(d.get("approve")))
+    if route == "agent/stop":
+        return app.agent_stop(d.get("id", ""))
+    if route == "agent/close":
+        return app.agent_close(d.get("id", ""))
+    raise ApiError(404, "unknown API call")
+
+
 # ---- HTTP ---------------------------------------------------------------------------
 def make_handler(app: Argon):
     class H(BaseHTTPRequestHandler):
@@ -625,151 +776,7 @@ def make_handler(app: Argon):
                 self._json(500, {"error": f"{e.strerror or e}"})
 
         def _route(self, method, route, q, d):
-            if route == "ping":
-                return {"ok": True}
-            if route == "info":
-                return {"version": __version__, "root": app.root, "name": os.path.basename(app.root)}
-            if route == "tree":
-                return app.tree()
-            if route == "file" and method == "GET":
-                return app.read_file(q.get("path", ""))
-            if route == "libs":
-                return app.libs()
-            if route == "docs":
-                return app.docs()
-            if method != "POST":
-                raise ApiError(405, "use POST")
-            if route == "file":
-                return app.write_file(d.get("path", ""), d.get("content", ""))
-            if route == "new":
-                return app.new(d.get("path", ""), d.get("kind", "file"))
-            if route == "rename":
-                return app.rename(d.get("from", ""), d.get("to", ""))
-            if route == "delete":
-                return app.delete(d.get("path", ""))
-            if route == "check":
-                return app.check(d.get("path", "untitled.pulse"), d.get("content", ""))
-            if route == "complete":
-                return app.complete(d.get("path", ""), d.get("content", ""), d.get("offset", 0))
-            if route == "hover":
-                return app.hover(d.get("path", ""), d.get("content", ""), d.get("offset", 0))
-            if route == "simulate":
-                return app.simulate(d.get("path", "untitled.pulse"), d.get("content", ""))
-            if route == "doc":
-                return app.doc(d.get("path", "untitled.pulse"), d.get("content", ""))
-            if route in ("libs/install", "libs/remove"):
-                return app.lib_action(route.split("/")[1], d.get("name", ""))
-            if route == "docs/page":
-                return app.doc_page(d.get("id", ""))
-            if route == "term/start":
-                return app.term_start()
-            if route == "run/start":
-                return app.run_start(d.get("path", ""), d.get("what", "run"))
-            if route == "term/read":
-                t = app.term(d.get("id", ""))
-                deadline = time.time() + 0.8              # gentle long-poll
-                since = int(d.get("since", 0))
-                while True:
-                    data, total = t.read(since)
-                    if data or t.closed or time.time() > deadline:
-                        return {"data": data.decode("utf-8", errors="replace"), "next": total, "closed": t.closed,
-                                "code": t.code}
-                    time.sleep(0.05)
-            if route == "term/write":
-                app.term(d.get("id", "")).write(d.get("data", ""))
-                return {"ok": True}
-            if route == "term/interrupt":
-                app.term(d.get("id", "")).interrupt()
-                return {"ok": True}
-            if route == "term/resize":
-                app.term(d.get("id", "")).resize(int(d.get("cols", 80)), int(d.get("rows", 24)))
-                return {"ok": True}
-            if route == "term/close":
-                t = app.terminals.pop(d.get("id", ""), None)
-                if t:
-                    t.close()
-                return {"ok": True}
-            if route == "nav/definition":
-                return app.nav_definition(d.get("path", ""), d.get("content", ""), d.get("line", 1), d.get("col", 1))
-            if route == "nav/references":
-                return app.nav_references(d.get("path", ""), d.get("content", ""), d.get("line", 1), d.get("col", 1))
-            if route == "nav/rename":
-                return app.nav_rename(d.get("path", ""), d.get("content", ""), d.get("line", 1), d.get("col", 1),
-                                      d.get("name", ""))
-            if route == "nav/fixes":
-                return app.nav_fixes(d.get("path", ""), d.get("content", ""))
-            if route == "debug/start":
-                return app.debug_start(d.get("path", ""), d.get("breakpoints", []))
-            if route == "debug/poll":
-                return app.debug_poll(d.get("id", ""), d.get("since", 0))
-            if route == "debug/cmd":
-                return app.debug_cmd(d.get("id", ""), {k: v for k, v in d.items() if k != "id"})
-            if route == "debug/stop":
-                return app.debug_stop(d.get("id", ""))
-            if route == "git/status":
-                return app.git_status()
-            if route == "git/log":
-                return app.git_log()
-            if route == "git/diff":
-                return app.git_diff(d.get("path", ""), bool(d.get("staged")))
-            if route == "git/stage":
-                return app.git_stage(d.get("paths", []))
-            if route == "git/unstage":
-                return app.git_unstage(d.get("paths", []))
-            if route == "git/commit":
-                return app.git_commit(d.get("message", ""))
-            if route == "git/push":
-                return app.git_push()
-            if route == "git/pull":
-                return app.git_pull()
-            if route == "git/init":
-                return app.git_init()
-            if route == "agent/providers":
-                return app.agent_providers()
-            if route == "agent/models":
-                return app.agent_models(d.get("provider", ""))
-            if route == "agent/start":
-                return app.agent_start(d.get("provider", ""), d.get("model", ""), d.get("mode", "review"),
-                                       d.get("task", ""), d.get("budget"))
-            if route == "agent/budget":
-                return app.agent_budget(d.get("id", ""), d.get("budget"))
-            if route == "ai/edit":
-                return app.ai_edit(d.get("path", ""), d.get("text", ""), d.get("start", 0), d.get("end", 0),
-                                   d.get("instruction", ""), d.get("provider", ""), d.get("model", ""))
-            if route == "ai/complete":
-                return app.ai_complete(d.get("path", ""), d.get("text", ""), d.get("offset", 0),
-                                       d.get("provider", ""), d.get("model", ""))
-            if route == "ai/usage":
-                return app.ai_usage()
-            if route == "preview/start":
-                return app.preview_start(d.get("path", ""), d.get("mode", "app"))
-            if route == "preview/stop":
-                return app.preview_stop()
-            if route == "preview/status":
-                return app.preview_status()
-            if route == "preview/list":
-                return app.preview_list()
-            if route == "preview/call":
-                return app.preview_call(d.get("function", ""), d.get("args") or {}, d.get("user", ""), d.get("pin", ""))
-            if route == "agent/send":
-                return app.agent_send(d.get("id", ""), d.get("text", ""))
-            if route == "agent/poll":
-                return app.agent_poll(d.get("id", ""), d.get("since", 0))
-            if route == "agent/list":
-                return app.agent_list()
-            if route == "agent/knowledge":
-                return app.agent_knowledge()
-            if route == "agent/changes":
-                return app.agent_changes(d.get("id", ""))
-            if route in ("agent/accept", "agent/reject"):
-                return app.agent_review(d.get("id", ""), route.split("/")[1], d.get("path", ""), bool(d.get("force")))
-            if route == "agent/decide":
-                return app.agent_decide(d.get("id", ""), d.get("action", ""), bool(d.get("approve")))
-            if route == "agent/stop":
-                return app.agent_stop(d.get("id", ""))
-            if route == "agent/close":
-                return app.agent_close(d.get("id", ""))
-            raise ApiError(404, "unknown API call")
+            return dispatch(app, method, route, q, d)
 
         def _static(self, path):
             if path in ("/", ""):

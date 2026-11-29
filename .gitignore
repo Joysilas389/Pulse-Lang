@@ -13,3 +13,4 @@ examples/ehr/clinic.db
 pulse_modules/
 examples/clinical-trial/out/
 *.vsix
+_site/

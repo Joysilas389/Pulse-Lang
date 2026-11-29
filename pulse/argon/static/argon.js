@@ -9,6 +9,7 @@ const TOKEN = (() => {
 })();
 
 async function api(route, body) {
+  if (window.PulseWeb) return window.PulseWeb.call(route, body);    // Argon in the browser (web/shim.js)
   const opt = { method: body === undefined ? "GET" : "POST", headers: { "X-Argon-Token": TOKEN } };
   if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   const r = await fetch("/api/" + route, opt);
@@ -1011,7 +1012,7 @@ function showTokenHelp() {
 
 // ---- start -----------------------------------------------------------------------------
 async function start() {
-  if (!TOKEN) showTokenHelp();
+  if (!TOKEN && !window.PulseWeb) showTokenHelp();
   // mobile tabs for the left area
   const mt = el("div", { class: "subtabs mtabs" });
   [["project", "Files"], ["structure", "Outline"], ["libs", "Libraries"], ["docs", "Docs"], ["git", "Git"]].forEach(([p, label]) =>
@@ -1084,7 +1085,13 @@ async function start() {
   });
   window.addEventListener("beforeunload", e => { if (S.tabs.some(t => t.kind === "file" && (editor && editor.tab === t ? editor.ta.value : t.content) !== t.saved)) { e.preventDefault(); e.returnValue = ""; } });
   setupSplitters();
-  try { S.info = await api("info"); $("#st-ver").textContent = "Pulse " + S.info.version; document.title = S.info.name + " · Argon"; }
+  try {
+    S.info = await api("info"); $("#st-ver").textContent = "Pulse " + S.info.version; document.title = S.info.name + " · Argon";
+    if (S.info.web) {
+      document.body.classList.add("web"); document.title = "Argon · Pulse in your browser";
+      const out = $('#mobilenav [data-view="bottom"]'); if (out) out.textContent = "Output";
+    }
+  }
   catch (e) { status(e.message); }
   await loadTree();
   api("libs").then(r => { S.libNames = r.names || []; }).catch(() => {});

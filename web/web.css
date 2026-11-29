@@ -1,0 +1,7 @@
+/* The loading screen of Argon in the browser */
+#web-loading { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center;
+  background: #0f1720; color: #e6edf3; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+#web-loading .web-box { max-width: 420px; padding: 24px; text-align: center; }
+#web-loading .web-logo { width: 72px; height: 72px; margin: 0 auto 12px; background: url("icon-192.png") center/contain no-repeat; }
+#web-loading h1 { margin: 0 0 8px; font-size: 26px; }
+#web-loading .web-small { color: #8b98a5; font-size: 13px; }

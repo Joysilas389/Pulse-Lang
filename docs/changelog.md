@@ -3,6 +3,23 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9v).
 
+## v2.11
+
+**Argon in your browser**, at [joysilas389.github.io/Pulse-Lang/](https://joysilas389.github.io/Pulse-Lang/):
+
+- The real Pulse (checker, interpreter, libraries and the guide) runs inside the page with
+  Pyodide (Python compiled to WebAssembly). Nothing to install, and nothing you type leaves
+  the device.
+- Edit, check as you type, run, test, the simulator, libraries and the docs work as in
+  Argon on your computer. Files are kept in the browser (IndexedDB).
+- Works offline after the first visit, and can be installed as an app from the browser.
+- The terminal, Git, the preview, the agent, the AI in the editor and saved records need a
+  computer; their buttons are hidden and the reason is given.
+- GitHub builds the site, tests it in a real Chromium on every push (Pulse loads, a program
+  runs, the checker and tests work, files survive a reload), and publishes it to GitHub
+  Pages from `main`. Pyodide comes from its official npm package, pinned and checked
+  against its SHA-512.
+
 ## v2.10
 
 Requirements, hazards and traceability, the evidence that standards such as IEC 62304 ask
