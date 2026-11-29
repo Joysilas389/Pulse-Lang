@@ -38,14 +38,17 @@ const fail = msg => { console.error("FAIL: " + msg); process.exitCode = 1; };
       'function dose(kg w): mg { return w * 15 mg/kg; }\ntest "16 kg" { assert dose(16 kg) == 240 mg; }\n' });
     const run = await api("run/start", { path: "dose.pulse", what: "test" });
     const out = await api("term/read", { id: run.id, since: 0 });
+    const sim = await api("simulate", { path: "dose.pulse", content: "echo 2 kg + 500 g;\n" });
     let blocked = "";
     try { await api("term/start", {}); } catch (e) { blocked = e.message; }
-    return { kinds: check.problems.map(p => p.kind), test: out.data, code: out.code, blocked };
+    return { kinds: check.problems.map(p => p.kind), test: out.data, code: out.code, blocked, sim };
   });
   if (!r.kinds.includes("UnitError")) fail("the checker did not find the unit error: " + JSON.stringify(r.kinds));
   if (!/1 passed, 0 failed/.test(r.test)) fail("pulse test did not pass in the browser: " + r.test);
+  if (!(r.sim.ok && r.sim.output.join("\n").includes("2.5 kg")))
+    fail("the simulator did not run in the browser: " + JSON.stringify(r.sim));
   if (!/computer/.test(r.blocked)) fail("the terminal should explain it needs a computer: " + r.blocked);
-  console.log("checker, tests and the terminal message work");
+  console.log("checker, tests, the simulator and the terminal message work");
 
   await page.waitForTimeout(1000);          // let the files reach the browser's storage
   await page.reload();

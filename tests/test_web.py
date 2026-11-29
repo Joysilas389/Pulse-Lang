@@ -55,6 +55,18 @@ class TestBridge(unittest.TestCase):
         self.assertIn("UnitError", out["data"])
         self.assertNotEqual(out["code"], 0)
 
+    def test_simulator_runs_without_a_separate_process(self):
+        import subprocess
+        from unittest import mock
+        with mock.patch.object(subprocess, "run", side_effect=OSError("emscripten does not support processes.")), \
+             mock.patch.object(subprocess, "Popen", side_effect=OSError("emscripten does not support processes.")):
+            r = call("POST", "simulate", {"path": "sim.pulse", "content": "echo 2 kg + 500 g;\n"})
+            self.assertEqual(r["status"], 200, r)
+            self.assertTrue(r["data"]["ok"])
+            self.assertIn("2.5 kg", r["data"]["output"])
+            bad = call("POST", "simulate", {"path": "sim.pulse", "content": "kg x = 5 mL;\n"})["data"]
+            self.assertIn("UnitError", [p["kind"] for p in bad["problems"]])
+
     def test_file_read_with_a_query(self):
         r = call("GET", "file", query={"path": "welcome.pulse"})
         self.assertIn("Paracetamol", r["data"]["content"])
