@@ -31,6 +31,8 @@ function el(tag, attrs = {}, ...kids) {
   return e;
 }
 function status(msg) { $("#st-msg").textContent = msg; }
+// Tell Argon this window is still open (an Argon started from its shortcut stops a few minutes after the last one).
+setInterval(() => { api("ping").catch(() => {}); }, 60000);
 
 // Copy a panel's text: the selected part if there is one inside it, else everything.
 async function copyPane(sel, btn) {

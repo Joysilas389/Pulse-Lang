@@ -668,6 +668,8 @@ def main(argv=None) -> int:
     p_argon.add_argument("folder", nargs="?", default=".")
     p_argon.add_argument("--port", type=int, default=7700)
     p_argon.add_argument("--no-browser", action="store_true", help="don't try to open a browser")
+    from .argon.server import add_app_flags
+    add_app_flags(p_argon)
     p_agent = sub.add_parser("agent", help="the coding agent in the terminal: it writes and checks Pulse for you")
     p_agent.add_argument("task", nargs="?", help="what to build (asked if left out)")
     p_agent.add_argument("--provider", help="model service: claude, openai, gemini, openrouter, groq, deepseek, "
@@ -725,8 +727,8 @@ def main(argv=None) -> int:
     if ns.command in ("install", "remove", "libs", "init"):
         return cmd_libs(ns)
     if ns.command == "argon":
-        from .argon.server import main as argon_main
-        return argon_main(ns.folder, ns.port, not ns.no_browser)
+        from .argon.server import run_cli as argon_cli
+        return argon_cli(ns)
     if ns.command == "agent":
         from .argon.terminal_agent import run as agent_run
         return agent_run(ns.dir, ns.task, ns.provider, ns.model, ns.auto, ns.limit)

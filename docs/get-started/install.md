@@ -16,6 +16,7 @@ Pulse has no other dependencies.
 - [macOS](#macos)
 - [Linux](#linux)
 - [Android (Termux)](#android-termux)
+- [Argon as an app](#argon-as-an-app)
 - [Without Git (ZIP download)](#without-git-zip-download)
 - [The Rust engine](#the-rust-engine)
 - [Using a real AI model](#using-a-real-ai-model)
@@ -157,6 +158,36 @@ pulse version
 ```
 
 On Termux, `install.sh` puts the commands in `$PREFIX/bin`, which is already on the PATH.
+
+## Argon as an app
+
+Once Pulse is installed, one command adds **Argon** (the Pulse IDE) to your computer like
+any other app, so you never need to type a command or copy an address again:
+
+```sh
+pulse argon --install
+```
+
+| System | Where Argon appears |
+| :--- | :--- |
+| Windows | On the desktop and in the Start menu |
+| macOS | In Applications and Launchpad (`~/Applications/Argon.app`) |
+| Linux | In the app menu, and on the desktop if you have one |
+| Android (Termux) | In the [Termux:Widget](https://f-droid.org/packages/com.termux.widget/) list: add the widget to your home screen |
+
+Click it and Argon opens in its own window, with no command window. Your projects live in
+**Pulse Projects** in your home folder (it is made for you, with a first program in it); to
+use another folder, give it: `pulse argon --install D:\Clinic`.
+
+- If Chrome, Edge, Brave or Chromium is installed, Argon opens as an app window without
+  tabs or an address bar. Otherwise it opens in your normal browser.
+- Clicking the icon again brings back the Argon that is already running, with your work.
+- Close the window when you are done: Argon stops by itself five minutes later.
+- Everything stays on your computer. Argon still only answers on this device.
+
+To remove the icons (your projects are kept): `pulse argon --uninstall`.
+
+On Windows, if `pulse` is not found, use `py -m pulse argon --install`.
 
 ## Without Git (ZIP download)
 
