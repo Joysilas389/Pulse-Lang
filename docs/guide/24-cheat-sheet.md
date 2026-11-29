@@ -186,7 +186,7 @@ doses_given(c, within: 24 hours)   total_given(c, within: 24 hours)   // inside 
 | `api function f(kg w): mg for "Nurse" { ... }` | a web function (`pulse serve`, `pulse call`) |
 | `http_get(url)`, `http_post(url, body: t, headers: m)` | call a web service |
 
-## Engineering for safety (25 to 29)
+## Engineering for safety (25 to 31)
 
 <!-- run: no -->
 ```pulse
@@ -215,6 +215,11 @@ pump.start(125 mL/hours);  pump.state  pump.history  pump.can("stop")  pump.is_f
 unit gtt = 0.05 mL;   unit tablet;                                   // your own units
 retry 3 times every 2 s backoff 2 { ... } else (e) { ... }           // catchable errors only
 readings |> .filter(r -> r > 0 mL) |> sum |> round(0)                // x |> f(a) is f(x, a)
+
+requirement DOSE_CAP "A dose is never above 1 g" risk high;          // risk low, medium, high
+hazard OVERDOSE "Liver damage" severity critical mitigated by DOSE_CAP;  // minor, serious, critical
+function dose(kg w): mg satisfies DOSE_CAP { ... }                   // also methods and classes
+test "the cap holds" verifies DOSE_CAP { assert dose(90 kg) == 1 g; }
 ```
 
 | Error | Means |
@@ -224,6 +229,7 @@ readings |> .filter(r -> r > 0 mL) |> sum |> round(0)                // x |> f(a
 | `ContractViolation` | a `requires`, `ensures` or `invariant` is false (can't be caught) |
 | `TransitionError` | an event not allowed in the current state, or a false `when` (can be caught) |
 | `MachineError` | a state that can't be reached, a dead end, an unknown state |
+| `TraceError` | a requirement with no code or no test, or a hazard with no mitigation |
 
 ## Commands
 
@@ -232,6 +238,7 @@ readings |> .filter(r -> r > 0 mL) |> sum |> round(0)                // x |> f(a
 | `pulse run file.pulse` | check, then run (`--mock answers.json`, `--user Akua --role Nurse`) |
 | `pulse check file.pulse` | only check |
 | `pulse test file.pulse` | run the tests |
+| `pulse trace file.pulse` | the traceability matrix (`--md matrix.md` for an auditor) |
 | `pulse doc file.pulse` | write the clinical safety summary |
 | `pulse explain Kind` | explain an error |
 | `pulse new name`, `pulse init` | start a project |

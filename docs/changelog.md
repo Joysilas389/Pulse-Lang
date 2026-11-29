@@ -1,7 +1,27 @@
 # Changelog
 
 What changed in each version of Pulse, newest first. The detailed rules each version added are
-in the [language specification](SPEC.md) (sections 9a to 9u).
+in the [language specification](SPEC.md) (sections 9a to 9v).
+
+## v2.10
+
+Requirements, hazards and traceability, the evidence that standards such as IEC 62304 ask
+for, kept in the code and checked before anything runs:
+
+- **`requirement`** names something the software must do, with a risk (`low`, `medium`,
+  `high`) and an optional `source`.
+- **`hazard`** names a danger, with a severity (`minor`, `serious`, `critical`), and the
+  requirements it is **`mitigated by`**.
+- **`satisfies`** on a function, method, agent function or class, and **`verifies`** on a
+  test, link the code and the tests to the requirements.
+- **`TraceError`**: a requirement without code or without a test, a hazard without a
+  mitigation, or a critical hazard controlled only by low-risk requirements stops the
+  program before it runs. Misspelt names get a suggestion.
+- **`pulse trace`** runs the tests and prints the traceability matrix (`--md` writes it as
+  Markdown for an auditor). A failing test marks its requirement NOT VERIFIED and its
+  hazards NOT CONTROLLED, with exit code 2 for build servers.
+- Guide chapter 31, `examples/engineering/traced_dosing.pulse`, highlighting in Argon and
+  VS Code. The words stay usable as ordinary names.
 
 ## v2.9
 

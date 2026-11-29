@@ -1022,6 +1022,30 @@ to `30-worked-example.md`.
 * Both engines run every construct with identical output, errors and audit entries
   (`retry` and contracts run in a lowered form, `pulse/lowering.py`).
 
+## 9v. Version 2.10 additions: traceability
+
+The tutorial is `docs/guide/31-requirements.md`.
+
+* **Declarations** (top level, also in imported files):
+  `requirement NAME "text" [risk low|medium|high] [source "text"];` (risk defaults to
+  medium) and `hazard NAME "text" [severity minor|serious|critical] [mitigated by NAME, ...];`
+  (severity defaults to serious). `requirement` and `hazard` are declarations only when
+  followed by a name and a string, so they remain usable as identifiers. Requirement and
+  hazard names share one namespace (`NameError` on a duplicate). They are removed before type
+  checking and never run on either engine.
+* **Links:** `satisfies NAME, ...` after a function's return type and api roles (before
+  `requires`), on methods and agent functions the same way, and after a class's name (and
+  `follows` list); `verifies NAME, ...` after a test's name. Each name must be a declared
+  requirement (`NameError`, with a suggestion; naming a hazard is a `NameError` too).
+* **Checks (`TraceError`):** every requirement is named by at least one `satisfies` and at
+  least one `verifies`; every hazard has at least one mitigation, each a declared requirement;
+  a critical hazard must not be mitigated only by `risk low` requirements.
+* **`pulse trace FILE [--md OUT] [--mock F]`** runs the tests on the Python engine and reports,
+  per requirement (highest risk first), the satisfying code, the verifying tests with their
+  results, and `verified` only when there is code and every verifying test passed; per hazard
+  (most severe first), `controlled` only when every mitigation is verified. Exit code 0 when
+  everything is verified and controlled, 2 otherwise, 1 on a compile error.
+
 ## 10. Privacy: PHI taint
 
 A value is **tainted** (contains PHI) if it comes from:

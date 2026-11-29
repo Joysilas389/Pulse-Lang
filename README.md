@@ -1,7 +1,7 @@
 # Pulse
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
-![version](https://img.shields.io/badge/version-2.9.0-blue)
+![version](https://img.shields.io/badge/version-2.10.0-blue)
 ![licence](https://img.shields.io/badge/licence-Apache--2.0-green)
 
 **Pulse is a programming language for clinical software and medical AI agents.**
@@ -100,7 +100,7 @@ sh install.sh
 pulse version
 ```
 
-On every system, `pulse version` should print `pulse 2.9.0`. If `pulse` is not found, use
+On every system, `pulse version` should print `pulse 2.10.0`. If `pulse` is not found, use
 `python -m pulse` instead (on Windows: `py -m pulse`). It works everywhere and does the same
 thing.
 
@@ -172,7 +172,7 @@ pulse argon --install             # add Argon to your desktop / app menu as an a
 | **[Documentation home](docs/index.md)** | Everything, organised like a reference manual |
 | [Installation](docs/get-started/install.md) | Windows, macOS, Linux and Android, step by step |
 | [Quick start](docs/get-started/quickstart.md) | Your first programs in ten minutes |
-| [Tutorials: the Pulse guide](docs/guide/00-start-here.md) | The whole language from the first line, in 31 chapters, including safety engineering: proven tables, contracts and state machines |
+| [Tutorials: the Pulse guide](docs/guide/00-start-here.md) | The whole language from the first line, in 32 chapters, including safety engineering: proven tables, contracts, state machines and traceability |
 | [Language reference](docs/reference/index.md) | Syntax, types, units, statements, classes, agents, privacy |
 | [Built-in function reference](docs/api/index.md) | Every function and method: signature, parameters, returns, errors, example |
 | [Command-line reference](docs/cli.md) | Every `pulse` command and option |

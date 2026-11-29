@@ -87,7 +87,7 @@ def run_example(code, opts, folder):
         _, fname, arg = mode.split(" ", 2)
         cmd = [sys.executable, "-m", "pulse", "call", "example.pulse", fname, arg]
     else:
-        cmd = [sys.executable, "-m", "pulse", {"run": "run", "check": "check", "test": "test"}[mode], "example.pulse"]
+        cmd = [sys.executable, "-m", "pulse", {"run": "run", "check": "check", "test": "test", "trace": "trace"}[mode], "example.pulse"]
     if "answers" in opts:
         with open(os.path.join(folder, "answers.json"), "w", encoding="utf-8") as fh:
             json.dump(json.loads(opts["answers"]), fh)

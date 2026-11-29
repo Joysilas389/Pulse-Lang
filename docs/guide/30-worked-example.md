@@ -258,4 +258,4 @@ test "settling returns to watching" {
 3. Set the pager's `fails_first` to 9 and see the fallback.
 4. Ask for 1000 mL in 1 hour from `drip_rate` and read the contract's message.
 
-Back to the start: [0. Start here](00-start-here.md)
+Next: [31. Requirements, hazards and traceability](31-requirements.md)
