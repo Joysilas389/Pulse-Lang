@@ -2,6 +2,9 @@
 
 Pulse runs on **Windows**, **macOS**, **Linux** and **Android** (through Termux).
 
+**Just want to try it?** Open **[Argon in your browser](https://joysilas389.github.io/Pulse-Lang/)**: the Pulse IDE with
+nothing to install, on any computer, tablet or phone. See [Argon in your browser](#argon-in-your-browser).
+
 | Part | Needed? | What it gives you |
 | :--- | :--- | :--- |
 | Python 3.10 or newer | **Yes** | The `pulse` command: every check, both engines' front end, all tools |
@@ -16,6 +19,7 @@ Pulse has no other dependencies.
 - [macOS](#macos)
 - [Linux](#linux)
 - [Android (Termux)](#android-termux)
+- [Argon in your browser](#argon-in-your-browser)
 - [Argon as an app](#argon-as-an-app)
 - [Without Git (ZIP download)](#without-git-zip-download)
 - [The Rust engine](#the-rust-engine)
@@ -158,6 +162,21 @@ pulse version
 ```
 
 On Termux, `install.sh` puts the commands in `$PREFIX/bin`, which is already on the PATH.
+
+## Argon in your browser
+
+Open **https://joysilas389.github.io/Pulse-Lang/** in Chrome, Edge, Firefox or Safari. Pulse itself (the
+real checker and interpreter) loads into the page; nothing is installed and nothing you type
+is sent anywhere. The first visit downloads about 15 MB; after that it opens at once, even
+offline.
+
+- Your files are kept in that browser on that device. Clearing the browser's site data
+  deletes them, so keep a copy of anything important.
+- To keep it like an app: in Chrome or Edge choose **Install Argon** (the icon at the end of
+  the address bar, or the menu); on a phone choose **Add to Home screen**.
+- What needs a computer is not in the browser version: the terminal, Git, the live preview,
+  the coding agent and the AI in the editor, saved records (`records`, `save`) and the Rust
+  engine. For those, install Pulse and use [Argon as an app](#argon-as-an-app).
 
 ## Argon as an app
 

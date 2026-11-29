@@ -1,7 +1,7 @@
 # Pulse
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
-![version](https://img.shields.io/badge/version-2.10.0-blue)
+![version](https://img.shields.io/badge/version-2.11.0-blue)
 ![licence](https://img.shields.io/badge/licence-Apache--2.0-green)
 
 **Pulse is a programming language for clinical software and medical AI agents.**
@@ -100,7 +100,7 @@ sh install.sh
 pulse version
 ```
 
-On every system, `pulse version` should print `pulse 2.10.0`. If `pulse` is not found, use
+On every system, `pulse version` should print `pulse 2.11.0`. If `pulse` is not found, use
 `python -m pulse` instead (on Windows: `py -m pulse`). It works everywhere and does the same
 thing.
 
@@ -164,6 +164,8 @@ pulse explain UnitError           # what an error means and how to fix it
 argon                             # the Pulse IDE in your browser
 pulse argon --install             # add Argon to your desktop / app menu as an app
 ```
+
+**Try it with nothing installed:** [Argon in your browser](https://joysilas389.github.io/Pulse-Lang/).
 
 ## Documentation
 
