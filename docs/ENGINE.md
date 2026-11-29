@@ -112,7 +112,7 @@ counts both.
 
 ## Parity matrix
 
-What runs where, as of Pulse 2.8.1.
+What runs where, as of Pulse 2.8.2.
 
 | Part | Python engine | Rust engine | Checked by |
 | :--- | :---: | :---: | :--- |

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pulse-lang"
-version = "2.8.1"
+version = "2.8.2"
 description = "Pulse: a domain-specific language for clinical software and medical AI agents (prototype)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -20,7 +20,7 @@ pulse = "pulse.__main__:main"
 argon = "pulse.argon.server:cli"
 
 [tool.setuptools]
-packages = ["pulse", "pulse.argon"]
+packages = ["pulse", "pulse.argon", "pulse.checker"]
 
 [tool.setuptools.package-data]
 pulse = ["lib/*.pulse", "static/*.css", "static/*.js", "static/bootstrap/*"]

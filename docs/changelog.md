@@ -3,6 +3,15 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9u).
 
+## v2.8.2
+
+- **The checker is split into parts.** The 164 KB `pulse/checker.py` is now the
+  `pulse/checker/` package: one file each for declarations, typing, units, privacy, contracts,
+  `match`, statements, expressions and calls, so each can be reviewed on its own
+  (`pulse/checker/README.md` lists them). The code was moved without changes: every line of
+  the old file is in the new ones, and every test, guide example and engine comparison gives
+  the same result.
+
 ## v2.8.1
 
 Fixes from an outside review of the code:
