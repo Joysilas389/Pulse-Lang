@@ -1,6 +1,8 @@
 # Argon in the browser: build the site, test it in a real Chromium, and publish it on GitHub Pages
 # (https://joysilas389.github.io/Pulse-Lang/). Publishing needs Settings -> Pages -> Source:
 # GitHub Actions; the build and the test run on every push either way.
+# The same run builds the Pulse Notes book from the docs and publishes it with the site
+# (https://joysilas389.github.io/Pulse-Lang/pulse-notes.pdf), so every push to main updates it.
 name: argon-web
 
 on:
@@ -38,6 +40,15 @@ jobs:
           sleep 2
           mkdir -p shots
           NODE_PATH=/tmp/pw/node_modules node web/test_web.cjs http://127.0.0.1:8765/ shots
+      - name: Build the Pulse Notes book (PDF), made from the docs with fresh Argon pictures
+        run: |
+          pip install pypdf==6.17.0
+          NODE_PATH=/tmp/pw/node_modules python tools/build_book.py --out _site/pulse-notes.pdf
+      - name: Keep the book
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse-notes
+          path: _site/pulse-notes.pdf
       - name: Keep the screenshots
         if: always()
         uses: actions/upload-artifact@v4

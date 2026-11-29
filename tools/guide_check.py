@@ -1,7 +1,7 @@
 """Run every Pulse example in the documentation and compare it with the output written below it.
 
-Checked folders: docs/guide (tutorials), docs/get-started, docs/reference (language) and
-docs/api (built-in functions).
+Checked folders: docs/guide (tutorials), docs/get-started, docs/reference (language),
+docs/api (built-in functions) and docs/book (the book's own chapters).
 
     python tools/guide_check.py            check every chapter (exit 1 on any difference)
     python tools/guide_check.py 03         check pages whose folder/name contains "03" (e.g. api/text)
@@ -47,7 +47,7 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUIDE = os.path.join(ROOT, "docs", "guide")
-DOC_DIRS = [os.path.join(ROOT, "docs", d) for d in ("get-started", "guide", "reference", "api")]
+DOC_DIRS = [os.path.join(ROOT, "docs", d) for d in ("get-started", "guide", "reference", "api", "book")]
 
 FENCE = re.compile(r"^```([\w-]*)\s*$")
 DIRECTIVE = re.compile(r"^<!--\s*(run|args|answers|input|file):\s*(.*?)\s*-->\s*$")

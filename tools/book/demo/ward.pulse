@@ -1,0 +1,31 @@
+// Paediatric paracetamol: dose by weight, never above the maximum
+class Child {
+    confidential name: Text;
+    age: Number;
+    weight: kg limit 0.5 kg..150 kg;
+}
+
+function paracetamol(c: Child): mg {
+    let dose = c.weight * 15 mg/kg;
+    if (dose > 1000 mg) {
+        return 1000 mg;
+    }
+    return round(dose);
+}
+
+var ama = Child(name: "Ama Owusu", age: 4, weight: 16 kg);
+var kojo = Child(name: "Kojo Mensah", age: 9, weight: 31 kg);
+var dose = paracetamol(ama);
+
+echo "Ama: " + dose + " every 6 hours";
+echo "Kojo: " + paracetamol(kojo);
+
+test "15 mg/kg for a 16 kg child" {
+    var c = Child(name: "Test", age: 4, weight: 16 kg);
+    assert paracetamol(c) == 240 mg;
+}
+
+test "never more than 1 g" {
+    var big = Child(name: "Big", age: 15, weight: 90 kg);
+    assert paracetamol(big) == 1000 mg;
+}

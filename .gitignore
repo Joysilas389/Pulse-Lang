@@ -15,3 +15,5 @@ examples/clinical-trial/out/
 *.vsix
 _site/
 bug_hunt.json
+pulse-notes.pdf
+pulse-notes.html

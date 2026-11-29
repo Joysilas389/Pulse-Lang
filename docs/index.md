@@ -17,6 +17,7 @@ AI suggestions inside a safety cage, all **before** the program runs.
 
 | | |
 | :--- | :--- |
+| **[Pulse Notes (PDF book)](https://joysilas389.github.io/Pulse-Lang/pulse-notes.pdf)** | everything below in one downloadable book: the language, Argon with pictures, and the use cases; rebuilt on every change |
 | [Tutorial: the Pulse guide](guide/00-start-here.md) | 32 chapters, from the first program to agents, records, the web, the Argon IDE and safety engineering (proven tables, contracts, state machines, traceability) |
 | [Cheat sheet](guide/24-cheat-sheet.md) | the whole language on one page |
 | [Topics by example](TOPICS.md) | the classic programming topics, shown the medical way |
