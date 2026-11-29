@@ -157,7 +157,8 @@ to hand to an auditor or attach to a release.
 
 - `satisfies` goes after a function's return type (and after `for "Doctor"` on an api
   function), on methods and agent functions the same way, and on a class after its name:
-  `class Pump satisfies FLOW_LIMIT { ... }`.
+  `class Pump satisfies FLOW_LIMIT { ... }`. A state machine takes it the same way:
+  `machine Bundle satisfies BUNDLE_ORDER { ... }`.
 - `verifies` goes after a test's name.
 - Requirements and hazards can live in an imported file, for example `requirements.pulse`,
   so the list can be reviewed on its own.

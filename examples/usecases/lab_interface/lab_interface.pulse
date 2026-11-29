@@ -1,0 +1,264 @@
+// Use case 3: a laboratory results interface.
+//
+// The hospital laboratory sends results as HL7 version 2 ORU^R01 messages, the pipe-and-hat
+// format most lab systems still speak. This interface checks each message, files the results
+// only against the right patient, reads every value with its unit (a glucose in mg/dL is never
+// taken as mmol/L), checks critical limits, and follows each critical result through a phone
+// call, a read-back and a clinician's acknowledgement within 30 minutes. Every message is
+// answered with an HL7 acknowledgement.
+//
+// Run:    pulse run examples/usecases/lab_interface/lab_interface.pulse
+// Tests:  pulse test examples/usecases/lab_interface/lab_interface.pulse
+// Trace:  pulse trace examples/usecases/lab_interface/lab_interface.pulse
+//
+// Teaching example only: critical limits follow common laboratory policies but are not
+// validated for clinical use.
+
+// ---- what the system must do, and what could go wrong ------------------------------------
+requirement ACCEPT_ORU "Only ORU^R01 result messages with a control ID are accepted" risk medium source "HL7 v2.5 chapter 7";
+requirement ACK_EVERY "Every message is answered with an acknowledgement carrying its own control ID" risk medium source "HL7 v2.5 chapter 2";
+requirement RIGHT_PATIENT "Results are filed only when the message's patient ID matches the order" risk high;
+requirement UNIT_STRICT "A value is used only in the unit expected for that test; any other unit is held for a person" risk high;
+requirement CRITICAL_LIMITS "Potassium, sodium, glucose, haemoglobin and troponin are checked against critical limits" risk high source "Laboratory critical results policy";
+requirement CALLBACK "A critical result is phoned, read back and acknowledged, in that order" risk high;
+requirement CALLBACK_DEADLINE "A critical result not acknowledged within 30 minutes is escalated" risk high;
+
+hazard WRONG_PATIENT "A result is filed in another patient's record" severity critical mitigated by RIGHT_PATIENT, ACCEPT_ORU;
+hazard WRONG_UNIT "A glucose in mg/dL is read as mmol/L, and insulin is given for a normal value" severity critical mitigated by UNIT_STRICT;
+hazard MISSED_CRITICAL "A dangerous potassium sits unread in the system" severity critical mitigated by CRITICAL_LIMITS, CALLBACK, CALLBACK_DEADLINE;
+hazard LOST_MESSAGE "The laboratory never learns that a message was rejected" severity serious mitigated by ACK_EVERY;
+
+// ---- messages ------------------------------------------------------------------------------
+/// Why a message can't be accepted, or "" when it can.
+function String problem(String msg) satisfies ACCEPT_ORU {
+    if (hl7_field(msg, "MSH-9.1") != "ORU" or hl7_field(msg, "MSH-9.2") != "R01") {
+        return "not a result message (" + hl7_field(msg, "MSH-9") + ")";
+    }
+    if (hl7_field(msg, "MSH-10") == "") {
+        return "no message control ID";
+    }
+    if (hl7_segments(msg, "OBX").length == 0) {
+        return "no results (OBX) in the message";
+    }
+    return "";
+}
+
+/// The HL7 acknowledgement: AA (accepted) or AE (error) with the reason.
+function String ack(String msg, String reason) satisfies ACK_EVERY {
+    var id = hl7_field(msg, "MSH-10");
+    var code = reason == "" ? "AA" : "AE";
+    return 'MSH|^~\&|EHR|KBTH|LIS|KBTH-LAB|||ACK^R01|ACK-' + id + "|P|2.5\rMSA|" + code + "|" + id + "|" + reason;
+}
+
+/// True when the patient in the message is the patient the test was ordered for.
+function Bool right_patient(String msg, String ordered_for) satisfies RIGHT_PATIENT {
+    var mrn = hl7_field(msg, "PID-3.1");
+    return mrn != "" and mrn == ordered_for;
+}
+
+// ---- results -------------------------------------------------------------------------------
+class Result {
+    String code;
+    String name;
+    Number value;
+    String unit;
+}
+
+function List<Result> numeric_results(String msg) {
+    List<Result> out = [];
+    for (obx in hl7_segments(msg, "OBX")) {
+        if (hl7_field(obx, "OBX-2") == "NM") {
+            out.append(new Result(code: hl7_field(obx, "OBX-3.1"), name: hl7_field(obx, "OBX-3.2"),
+                                  value: number(hl7_field(obx, "OBX-5")), unit: hl7_field(obx, "OBX-6")));
+        }
+    }
+    return out;
+}
+
+/// The unit this hospital reports each test in (LOINC code to UCUM unit).
+function String expected_unit(String code) satisfies UNIT_STRICT {
+    return match code {
+        "2823-3"  -> "mmol/L"      // potassium
+        "2951-2"  -> "mmol/L"      // sodium
+        "2345-7"  -> "mmol/L"      // glucose
+        "718-7"   -> "g/dL"        // haemoglobin
+        "89579-7" -> "ng/L"        // high-sensitivity troponin I
+        else      -> ""
+    };
+}
+
+function Bool usable(Result r) satisfies UNIT_STRICT {
+    var want = expected_unit(r.code);
+    return want != "" and r.unit == want;
+}
+
+function Text potassium_level(mmol/L k) satisfies CRITICAL_LIMITS {
+    return match k {
+        < 2.5 mmol/L               -> "CRITICAL low"
+        2.5 mmol/L .. 6.0 mmol/L   -> ""
+        > 6.0 mmol/L               -> "CRITICAL high"
+    };
+}
+
+function Text sodium_level(mmol/L na) satisfies CRITICAL_LIMITS {
+    return match na {
+        < 120 mmol/L               -> "CRITICAL low"
+        120 mmol/L .. 160 mmol/L   -> ""
+        > 160 mmol/L               -> "CRITICAL high"
+    };
+}
+
+function Text glucose_level(mmol/L g) satisfies CRITICAL_LIMITS {
+    return match g {
+        < 2.5 mmol/L               -> "CRITICAL low"
+        2.5 mmol/L .. 25 mmol/L    -> ""
+        > 25 mmol/L                -> "CRITICAL high"
+    };
+}
+
+/// "" for a result inside the critical limits, otherwise what is wrong.
+/// Only call this for a usable result: the unit has already been checked.
+function Text critical(Result r) satisfies CRITICAL_LIMITS {
+    var v = r.value;
+    return match r.code {
+        "2823-3"  -> potassium_level(v * 1 mmol/L)
+        "2951-2"  -> sodium_level(v * 1 mmol/L)
+        "2345-7"  -> glucose_level(v * 1 mmol/L)
+        "718-7"   -> v * 1 g/dL < 7 g/dL ? "CRITICAL low" : ""
+        "89579-7" -> v * 1 ng/L > 52 ng/L ? "CRITICAL high" : ""
+        else      -> ""
+    };
+}
+
+// ---- the critical result call-back, with its 30-minute deadline -----------------------------
+machine Callback satisfies CALLBACK {
+    states flagged, phoned, read_back, acknowledged, escalated;
+    final acknowledged, escalated;
+
+    min flagged_at = 0 min;
+
+    event phone: flagged -> phoned;
+    event confirm_read_back: phoned -> read_back;
+    event acknowledge: read_back -> acknowledged;
+    event escalate: flagged, phoned, read_back -> escalated;
+}
+
+/// Escalates an unacknowledged call-back after 30 minutes, and says where it stands.
+function Text chase(Callback c) satisfies CALLBACK_DEADLINE {
+    var waited = now() - c.flagged_at;
+    if (c.state == CallbackState.acknowledged or c.state == CallbackState.escalated) {
+        return "{c.state}";
+    }
+    if (waited > 30 min) {
+        c.escalate();
+        return "ESCALATED to the consultant after {waited.to(min)}";
+    }
+    return "{c.state}, {(30 min - waited).to(min)} left";
+}
+
+// ---- tests: each verifies a requirement ----------------------------------------------------
+function String sample(String kind, String id) {
+    return 'MSH|^~\&|LIS|KBTH-LAB|EHR|KBTH|20261129074500||' + kind + "|" + id + "|P|2.5\r"
+         + "PID|1||KBTH-000001^^^KBTH^MR||Test^Patient||19900101|F\r"
+         + "OBX|1|NM|2823-3^Potassium^LN||2.1|mmol/L|3.5-5.1|LL\r"
+         + "OBX|2|NM|2345-7^Glucose^LN||5.4|mmol/L|3.9-5.5|N";
+}
+
+test "only result messages with a control ID are accepted" verifies ACCEPT_ORU {
+    assert problem(sample("ORU^R01", "M1")) == "";
+    assert problem(sample("ADT^A01", "M2")) == "not a result message (ADT^A01)";
+    assert problem(sample("ORU^R01", "")) == "no message control ID";
+}
+
+test "every message is acknowledged with its own control ID" verifies ACK_EVERY {
+    var good = sample("ORU^R01", "M7");
+    assert hl7_field(ack(good, ""), "MSA-1") == "AA";
+    assert hl7_field(ack(good, ""), "MSA-2") == "M7";
+    var bad = sample("ADT^A01", "M8");
+    var reply = ack(bad, problem(bad));
+    assert hl7_field(reply, "MSA-1") == "AE";
+    assert hl7_field(reply, "MSA-2") == "M8";
+}
+
+test "results are filed only for the patient in the order" verifies RIGHT_PATIENT {
+    var msg = sample("ORU^R01", "M3");
+    assert right_patient(msg, "KBTH-000001");
+    assert !right_patient(msg, "KBTH-000002");
+}
+
+test "a value in an unexpected unit is held, never converted by guessing" verifies UNIT_STRICT {
+    assert usable(new Result(code: "2345-7", name: "Glucose", value: 5.4, unit: "mmol/L"));
+    assert !usable(new Result(code: "2345-7", name: "Glucose", value: 97, unit: "mg/dL"));
+    assert !usable(new Result(code: "9999-9", name: "Unknown", value: 1, unit: "mmol/L"));
+}
+
+test "critical limits for each test" verifies CRITICAL_LIMITS {
+    var rs = numeric_results(sample("ORU^R01", "M4"));
+    assert critical(rs[0]) == "CRITICAL low";
+    assert critical(rs[1]) == "";
+    assert critical(new Result(code: "2951-2", name: "Sodium", value: 118, unit: "mmol/L")) == "CRITICAL low";
+    assert critical(new Result(code: "718-7", name: "Haemoglobin", value: 6.2, unit: "g/dL")) == "CRITICAL low";
+    assert critical(new Result(code: "89579-7", name: "Troponin", value: 80, unit: "ng/L")) == "CRITICAL high";
+}
+
+test "a call-back cannot be acknowledged before the read-back" verifies CALLBACK {
+    var c = new Callback();
+    assert throws "TransitionError" { c.acknowledge(); }
+    c.phone();
+    assert throws "TransitionError" { c.acknowledge(); }
+    c.confirm_read_back();
+    c.acknowledge();
+    assert "{c.history}" == "[flagged, phoned, read_back, acknowledged]";
+}
+
+test "an unacknowledged critical result is escalated after 30 minutes" verifies CALLBACK_DEADLINE {
+    var c = new Callback(flagged_at: now());
+    c.phone();
+    wait(20 min);
+    assert chase(c) == "phoned, 10 min left";
+    wait(15 min);
+    assert chase(c) == "ESCALATED to the consultant after 35 min";
+    assert c.state == CallbackState.escalated;
+}
+
+// ---- this morning's message from the laboratory --------------------------------------------
+var msg = read_text("results.hl7");
+class Order {
+    String number;
+    confidential String mrn;
+}
+var order = new Order(number: "ORD-88213", mrn: "KBTH-004518");
+
+var why = problem(msg);
+// Whether the IDs match is safe to act on and show; the IDs themselves stay confidential.
+var same_patient = declassify(right_patient(msg, order.mrn), reason: "match result only, no identifier shown");
+if (why == "" and !same_patient) {
+    why = "patient does not match the order";
+}
+echo "Message " + hl7_field(msg, "MSH-10") + " from " + hl7_field(msg, "MSH-3") + ": " + (why == "" ? "accepted" : "rejected, " + why);
+
+List<Callback> calls = [];
+if (why == "") {
+    for (Result r : numeric_results(msg)) {
+        if (!usable(r)) {
+            echo "  {r.name}: {r.value} {r.unit}  HELD: expected {expected_unit(r.code)}, a person must check it";
+        } else {
+            var flag = critical(r);
+            echo "  {r.name}: {r.value} {r.unit}  " + (flag == "" ? "ok" : flag);
+            if (flag != "") {
+                calls.append(new Callback(flagged_at: now()));
+            }
+        }
+    }
+}
+echo "Reply to the laboratory: " + hl7_field(ack(msg, why), "MSA-1") + " for " + hl7_field(ack(msg, why), "MSA-2");
+
+// the potassium call-back: phoned at once, read back, acknowledged 12 minutes later
+for (Callback c : calls) {
+    c.phone();
+    c.confirm_read_back();
+    wait(12 min);
+    echo "Call-back: " + chase(c);
+    c.acknowledge();
+    echo "Call-back: " + chase(c) + "; steps " + c.history;
+}

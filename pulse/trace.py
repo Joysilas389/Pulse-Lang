@@ -112,7 +112,7 @@ def check(decls: list, items: list) -> tuple:
     for name, r in tr.requirements.items():
         if not tr.satisfied.get(name):
             _err(diags, r, "TraceError", f"requirement {name} is not implemented: nothing says 'satisfies {name}'",
-                 f"add 'satisfies {name}' to the function, method or class that does it")
+                 f"add 'satisfies {name}' to the function, method, class or machine that does it")
         if not tr.verified.get(name):
             _err(diags, r, "TraceError", f"requirement {name} has no test: no test says 'verifies {name}'",
                  f'add a test that checks it: test "..." verifies {name} {{ assert ...; }}')

@@ -1,0 +1,221 @@
+// Use case 1: a paediatric emergency department.
+//
+// Every child who arrives is triaged (WHO ETAT categories), screened for sepsis with an
+// age-banded table Pulse proves complete, and, if septic, followed through a sepsis bundle
+// whose steps have deadlines measured from arrival. Fluid boluses and antibiotics are dosed by
+// weight with contracts, and every safety requirement is traced to its code and its test.
+//
+// Run:    pulse run examples/usecases/paediatric_ed/paediatric_ed.pulse
+// Tests:  pulse test examples/usecases/paediatric_ed/paediatric_ed.pulse
+// Trace:  pulse trace examples/usecases/paediatric_ed/paediatric_ed.pulse
+//
+// Teaching example only: thresholds follow common paediatric guidance but are not validated
+// for clinical use.
+
+// ---- what the system must do, and what could go wrong ------------------------------------
+requirement TRIAGE_ETAT "Children with an emergency sign are triaged as emergency, before anything else" risk high source "WHO ETAT";
+requirement HR_BANDS "Heart rate is judged against the child's age band, with no gaps between bands" risk high;
+requirement SEPSIS_SCREEN "A child with fever or hypothermia and two abnormal signs is flagged as possible sepsis" risk high;
+requirement BOLUS_DOSE "A fluid bolus is 10 mL/kg, never more than 500 mL" risk high source "FEAST trial era guidance";
+requirement ABX_DOSE "Ceftriaxone is 80 mg/kg once, never more than 4 g" risk high;
+requirement BUNDLE_ORDER "Bundle steps happen in order: recognised, cultures, antibiotics, reassessed" risk medium;
+requirement BUNDLE_DEADLINE "Antibiotics are due within 1 hour of arrival, and a late bundle is flagged" risk high;
+
+hazard MISSED_SEPSIS "A septic child waits in the queue" severity critical mitigated by TRIAGE_ETAT, HR_BANDS, SEPSIS_SCREEN;
+hazard FLUID_OVERLOAD "Too much fluid for a small child" severity critical mitigated by BOLUS_DOSE;
+hazard ANTIBIOTIC_ERROR "A wrong or late antibiotic dose" severity critical mitigated by ABX_DOSE, BUNDLE_ORDER, BUNDLE_DEADLINE;
+
+// ---- the child -----------------------------------------------------------------------------
+enum Triage { emergency, priority, queue }
+
+class Child {
+    confidential String name;
+    years age limit 0 years .. 16 years;
+    kg weight limit 0.5 kg .. 120 kg;
+    degC temp limit 25 degC .. 45 degC;
+    bpm hr limit 20 bpm .. 300 bpm;
+    breaths/min rr limit 0 breaths/min .. 120 breaths/min;
+    percent spo2 limit 40 percent .. 100 percent;
+    s cap_refill limit 0 s .. 20 s;
+    Bool convulsing = false;
+    Bool unconscious = false;
+}
+
+// ---- triage --------------------------------------------------------------------------------
+function Bool emergency_sign(Child c) satisfies TRIAGE_ETAT {
+    return c.convulsing or c.unconscious or c.spo2 < 90 percent or c.cap_refill > 3 s;
+}
+
+function Triage triage(Child c) satisfies TRIAGE_ETAT {
+    if (emergency_sign(c)) {
+        return Triage.emergency;
+    }
+    if (c.temp >= 39 degC or c.age < 0.25 years or abnormal_signs(c) >= 1) {
+        return Triage.priority;
+    }
+    return Triage.queue;
+}
+
+// ---- sepsis screening ----------------------------------------------------------------------
+/// The upper limit of a normal heart rate for the child's age.
+function bpm hr_upper(Child c) satisfies HR_BANDS {
+    return match c.age {
+        < 1 years              -> 180 bpm
+        1 years ..< 5 years    -> 140 bpm
+        5 years ..< 12 years   -> 130 bpm
+        >= 12 years            -> 110 bpm
+    };
+}
+
+function breaths/min rr_upper(Child c) satisfies HR_BANDS {
+    return match c.age {
+        < 1 years              -> 50 breaths/min
+        1 years ..< 5 years    -> 40 breaths/min
+        5 years ..< 12 years   -> 30 breaths/min
+        >= 12 years            -> 20 breaths/min
+    };
+}
+
+function Number abnormal_signs(Child c) satisfies SEPSIS_SCREEN {
+    return [c.hr > hr_upper(c), c.rr > rr_upper(c), c.cap_refill > 2 s, c.spo2 < 94 percent]
+        |> .count(x -> x);
+}
+
+function Bool possible_sepsis(Child c) satisfies SEPSIS_SCREEN {
+    var abnormal_temp = c.temp >= 38 degC or c.temp < 36 degC;
+    return abnormal_temp and abnormal_signs(c) >= 2;
+}
+
+// ---- weight-based doses --------------------------------------------------------------------
+function mL bolus(kg weight)
+    satisfies BOLUS_DOSE
+    requires weight >= 2 kg else "weigh the child: no bolus below 2 kg from this protocol"
+    ensures result <= 500 mL
+{
+    return min(weight * 10 mL/kg, 500 mL);
+}
+
+function mg ceftriaxone(kg weight)
+    satisfies ABX_DOSE
+    requires weight >= 2 kg else "neonates under 2 kg need a neonatal protocol"
+    ensures result <= 4 g
+{
+    return min(weight * 80 mg/kg, 4 g);
+}
+
+// ---- the sepsis bundle, with deadlines from arrival ------------------------------------------
+machine Bundle satisfies BUNDLE_ORDER {
+    states recognised, cultures_taken, antibiotics_given, reassessed;
+    final reassessed;
+
+    hours arrived = 0 hours;
+    hours antibiotics_at = 0 hours;
+
+    event take_cultures: recognised -> cultures_taken;
+    event give_antibiotics: cultures_taken -> antibiotics_given { this.antibiotics_at = now(); }
+    event reassess: antibiotics_given -> reassessed;
+}
+
+/// How long after arrival the antibiotics went in, and whether that met the 1-hour target.
+function Text deadline_report(Bundle b) satisfies BUNDLE_DEADLINE {
+    if (b.state == BundleState.recognised or b.state == BundleState.cultures_taken) {
+        var waited = now() - b.arrived;
+        return waited > 1 hours ? "LATE: no antibiotics after {waited.to(min)}" : "antibiotics due in {(1 hours - waited).to(min)}";
+    }
+    var took = b.antibiotics_at - b.arrived;
+    return took <= 1 hours ? "antibiotics at {took.to(min)}: on time" : "antibiotics at {took.to(min)}: LATE";
+}
+
+// ---- tests: each verifies a requirement ----------------------------------------------------
+test "an emergency sign means emergency, whatever else" verifies TRIAGE_ETAT {
+    var c = new Child(name: "A", age: 6 years, weight: 20 kg, temp: 37 degC, hr: 100 bpm,
+                      rr: 22 breaths/min, spo2: 88 percent, cap_refill: 1 s);
+    assert triage(c) == Triage.emergency;
+    var calm = new Child(name: "B", age: 6 years, weight: 20 kg, temp: 37 degC, hr: 100 bpm,
+                         rr: 22 breaths/min, spo2: 98 percent, cap_refill: 1 s);
+    assert triage(calm) == Triage.queue;
+}
+
+test "heart and breathing limits follow the age bands" verifies HR_BANDS {
+    var baby = new Child(name: "C", age: 0.5 years, weight: 7 kg, temp: 37 degC, hr: 170 bpm,
+                         rr: 45 breaths/min, spo2: 98 percent, cap_refill: 1 s);
+    assert hr_upper(baby) == 180 bpm;
+    assert abnormal_signs(baby) == 0;
+    var teen = new Child(name: "D", age: 14 years, weight: 50 kg, temp: 37 degC, hr: 120 bpm,
+                         rr: 24 breaths/min, spo2: 98 percent, cap_refill: 1 s);
+    assert hr_upper(teen) == 110 bpm;
+    assert abnormal_signs(teen) == 2;
+}
+
+test "fever with two abnormal signs is possible sepsis" verifies SEPSIS_SCREEN {
+    var c = new Child(name: "E", age: 3 years, weight: 14 kg, temp: 39.2 degC, hr: 165 bpm,
+                      rr: 48 breaths/min, spo2: 96 percent, cap_refill: 2 s);
+    assert possible_sepsis(c);
+    var cold = new Child(name: "F", age: 3 years, weight: 14 kg, temp: 37.0 degC, hr: 165 bpm,
+                         rr: 48 breaths/min, spo2: 96 percent, cap_refill: 2 s);
+    assert !possible_sepsis(cold);
+}
+
+test "bolus is 10 mL/kg, capped at 500 mL" verifies BOLUS_DOSE {
+    assert bolus(14 kg) == 140 mL;
+    assert bolus(70 kg) == 500 mL;
+}
+
+test "ceftriaxone is 80 mg/kg, capped at 4 g" verifies ABX_DOSE {
+    assert ceftriaxone(14 kg) == 1120 mg;
+    assert ceftriaxone(60 kg) == 4 g;
+}
+
+test "the bundle cannot skip cultures" verifies BUNDLE_ORDER {
+    var b = new Bundle();
+    assert throws "TransitionError" { b.give_antibiotics(); }
+    b.take_cultures();
+    b.give_antibiotics();
+    assert b.state == BundleState.antibiotics_given;
+}
+
+test "antibiotics after 1 hour are flagged late" verifies BUNDLE_DEADLINE {
+    var b = new Bundle(arrived: now());
+    wait(40 min);
+    assert deadline_report(b) == "antibiotics due in 20 min";
+    b.take_cultures();
+    wait(35 min);
+    assert deadline_report(b) == "LATE: no antibiotics after 75 min";
+    b.give_antibiotics();
+    assert deadline_report(b) == "antibiotics at 75 min: LATE";
+}
+
+// ---- a shift in the department ---------------------------------------------------------------
+var arrivals = [
+    new Child(name: "Ama", age: 2 years, weight: 12 kg, temp: 39.4 degC, hr: 168 bpm, rr: 46 breaths/min,
+              spo2: 95 percent, cap_refill: 3 s),
+    new Child(name: "Kofi", age: 7 years, weight: 23 kg, temp: 37.2 degC, hr: 96 bpm, rr: 20 breaths/min,
+              spo2: 99 percent, cap_refill: 1 s),
+    new Child(name: "Esi", age: 0.8 years, weight: 8 kg, temp: 38.6 degC, hr: 190 bpm, rr: 62 breaths/min,
+              spo2: 89 percent, cap_refill: 4 s, convulsing: true),
+    new Child(name: "Yaw", age: 11 years, weight: 34 kg, temp: 38.4 degC, hr: 118 bpm, rr: 26 breaths/min,
+              spo2: 97 percent, cap_refill: 2 s)
+];
+
+// seen in triage order: emergencies first
+arrivals.sort_by(c -> match triage(c) { emergency -> 0, priority -> 1, queue -> 2 });
+var n = 0;
+for (Child c : arrivals) {
+    n += 1;
+    var flag = possible_sepsis(c) ? "  POSSIBLE SEPSIS" : "";
+    echo "{n}. child aged {c.age}, {c.weight}: {triage(c)}{flag}";
+    if (possible_sepsis(c)) {
+        echo "     bolus {bolus(c.weight)} over 10 to 20 min, ceftriaxone {ceftriaxone(c.weight)} IV";
+    }
+}
+
+// the bundle for the first septic child, timed from arrival
+var bundle = new Bundle(arrived: now());
+wait(10 min);
+bundle.take_cultures();
+wait(25 min);
+echo "bundle: " + deadline_report(bundle);
+bundle.give_antibiotics();
+wait(30 min);
+bundle.reassess();
+echo "bundle: " + deadline_report(bundle) + "; steps " + bundle.history;
