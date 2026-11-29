@@ -17,7 +17,7 @@ AI suggestions inside a safety cage, all **before** the program runs.
 
 | | |
 | :--- | :--- |
-| [Tutorial: the Pulse guide](guide/00-start-here.md) | 25 chapters for beginners, from the first program to agents, records, the web and the Argon IDE |
+| [Tutorial: the Pulse guide](guide/00-start-here.md) | 31 chapters, from the first program to agents, records, the web, the Argon IDE and safety engineering (proven tables, contracts, state machines) |
 | [Cheat sheet](guide/24-cheat-sheet.md) | the whole language on one page |
 | [Topics by example](TOPICS.md) | the classic programming topics, shown the medical way |
 

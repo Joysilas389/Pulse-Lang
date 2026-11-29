@@ -75,6 +75,8 @@ class ActionDecl(Node):
     api_roles: list = field(default_factory=list)   # 'for "Doctor", "Nurse"': staff roles allowed
     private: bool = False
     doc: str | None = None
+    requires: list = field(default_factory=list)    # v2.7 contracts: Contract nodes checked on entry
+    ensures: list = field(default_factory=list)     # ... and on every return ('result' is the value)
 
 
 @dataclass
@@ -85,6 +87,8 @@ class ClassDecl(Node):
     methods: list
     follows: list = field(default_factory=list)    # protocols
     doc: str | None = None
+    invariants: list = field(default_factory=list)  # v2.7: Contract nodes true of every object
+    machine: Any = None                             # v2.7: the MachineDecl this class was made from
 
 
 @dataclass
@@ -381,3 +385,87 @@ class ProtocolDecl(Node):
 class Lambda(Node):
     params: list           # [(name, TypeRef | None)]
     body: Any
+
+
+# ---- v2.7: engineering ------------------------------------------------------
+@dataclass
+class Pattern(Node):
+    """One pattern of a match arm: a value (`emergency`, `"R50.9"`, `3`), a range
+    (`9 bpm .. 11 bpm`, or `9 bpm ..< 12 bpm` without its top) or a comparison (`< 9 bpm`)."""
+    kind: str                # "value" | "range" | "cmp"
+    value: Any = None        # the value, or the comparison's right side
+    op: str = ""             # cmp: < <= > >=
+    lo: Any = None
+    hi: Any = None
+    open_hi: bool = False    # range written with ..<
+
+
+@dataclass
+class MatchArm(Node):
+    patterns: list
+    body: Any
+
+
+@dataclass
+class Match(Node):
+    """match subject { pattern, ... -> value  ...  else -> value }  (an expression)"""
+    subject: Any
+    arms: list
+    default: Any = None
+
+
+@dataclass
+class Contract(Node):
+    """requires / ensures on a function, invariant in a class."""
+    kind: str                # "requires" | "ensures" | "invariant"
+    cond: Any
+    message: Any = None
+    text: str = ""           # the condition as written, for the error message
+
+
+@dataclass
+class Fail(Node):
+    """Stop with an error of a given kind (made by the compiler, e.g. for state machines)."""
+    kind: str
+    message: Any
+
+
+@dataclass
+class Retry(Node):
+    """retry 3 times every 2 s backoff 2 { ... } else (e) { ... }"""
+    times: Any
+    every: Any
+    backoff: Any
+    body: list
+    var: str | None = None
+    fallback: list | None = None
+
+
+@dataclass
+class UnitDecl(Node):
+    """unit gtt = 0.05 mL;   or   unit tablet;  (a new kind of count)"""
+    name: str
+    value: Any = None
+
+
+@dataclass
+class MachineEvent(Node):
+    name: str
+    params: list
+    sources: list            # state names; ["*"] for any state
+    target: str
+    guard: Any = None
+    body: list | None = None
+
+
+@dataclass
+class MachineDecl(Node):
+    """machine Infusion { states idle, running, done; final done; event start: idle -> running ... }"""
+    name: str
+    states: list             # [(name, line, col)]
+    finals: list
+    events: list             # MachineEvent
+    fields: list
+    methods: list
+    enter: dict = field(default_factory=dict)   # state -> statements run on entering it
+    doc: str | None = None

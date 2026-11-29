@@ -357,9 +357,45 @@ Agents only see de-identified data, every answer needs a reason, rules fence eve
 and a person signs off before anything is given. Specialist agents review each other with
 `review` and `panel()`.
 
+## 22. Pattern matching, contracts and state machines (v2.7)
+
+Most languages have a `match` (Rust, Kotlin, Scala, Python 3.10), design by contract (Eiffel,
+Ada/SPARK, D) and state machines as a library or a pattern. Pulse builds them in and checks
+them before running.
+
+```pulse
+var points = match rr {                          // pattern matching
+    < 9 breaths/min                    -> 3
+    9 breaths/min ..< 12 breaths/min   -> 1
+    >= 12 breaths/min                  -> 0
+};
+
+function mg dose(kg w) requires w > 0 kg ensures result <= 1 g {   // design by contract
+    return min(w * 15 mg/kg, 1 g);
+}
+
+machine Specimen {                               // a state machine
+    states collected, received, resulted, rejected;
+    final resulted, rejected;
+    event receive: collected -> received;
+    event result: received -> resulted;
+    event reject: collected, received -> rejected;
+}
+
+unit gtt = 0.05 mL;                              // your own units
+retry 3 times every 5 s backoff 2 { ... }        // retry with exponential backoff
+var total = outputs |> .filter(v -> v > 0 mL) |> sum;              // pipelines
+```
+
+**What Pulse adds:** number bands in a `match` are proved to have no gaps or overlaps (a
+classic bug in early-warning scores); literal calls that break a `requires` are refused before
+running; a machine with an unreachable state or a dead end is refused; every machine move is
+in the audit log; declared units are checked like built-in ones. Guide chapters 25 to 30.
+
 ## Still to come
 
 | Topic | Plan |
 | :--- | :--- |
 | Concurrency (threads) | not planned: handlers run one at a time, which keeps clinical logic predictable |
-| Compiling to a fast native program | later (Pulse runs on Python today) |
+| Compiling to a fast native program | partly done: the Rust bytecode engine (v2.0) runs every program about 37 times faster on loops |
+| Quantities with measurement uncertainty (`5.4 mmol/L ± 0.2`) | planned |

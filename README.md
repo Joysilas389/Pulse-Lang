@@ -1,7 +1,7 @@
 # Pulse
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
-![version](https://img.shields.io/badge/version-2.5.0-blue)
+![version](https://img.shields.io/badge/version-2.7.0-blue)
 ![licence](https://img.shields.io/badge/licence-Apache--2.0-green)
 
 **Pulse is a programming language for clinical software and medical AI agents.**
@@ -15,6 +15,10 @@ mistakes are caught early:
 - **Leaked patient data**: a confidential field sent to the screen, a file, a log, the web or an AI model.
 - **Unsafe AI advice**: a proposal with no reason, no safety constraint or no human sign-off.
 - **Impossible values**: a child who weighs 500 kg, or an ICD-10 code with a typo.
+- **Gaps in clinical tables**: a scoring `match` where a respiratory rate of 11.5 scores
+  nothing, or 140 mmHg is both "normal" and "high".
+- **Broken promises**: a call that breaks a function's `requires`, and state machines with a
+  state nothing can reach or nothing can leave.
 
 ```pulse
 class Patient {
@@ -96,7 +100,7 @@ sh install.sh
 pulse version
 ```
 
-On every system, `pulse version` should print `pulse 2.5.0`. If `pulse` is not found, use
+On every system, `pulse version` should print `pulse 2.7.0`. If `pulse` is not found, use
 `python -m pulse` instead (on Windows: `py -m pulse`). It works everywhere and does the same
 thing.
 
@@ -167,7 +171,7 @@ argon                             # the Pulse IDE in your browser
 | **[Documentation home](docs/index.md)** | Everything, organised like a reference manual |
 | [Installation](docs/get-started/install.md) | Windows, macOS, Linux and Android, step by step |
 | [Quick start](docs/get-started/quickstart.md) | Your first programs in ten minutes |
-| [Tutorials: the Pulse guide](docs/guide/00-start-here.md) | The whole language from the first line, in 25 chapters |
+| [Tutorials: the Pulse guide](docs/guide/00-start-here.md) | The whole language from the first line, in 31 chapters, including safety engineering: proven tables, contracts and state machines |
 | [Language reference](docs/reference/index.md) | Syntax, types, units, statements, classes, agents, privacy |
 | [Built-in function reference](docs/api/index.md) | Every function and method: signature, parameters, returns, errors, example |
 | [Command-line reference](docs/cli.md) | Every `pulse` command and option |

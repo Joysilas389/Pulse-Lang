@@ -986,6 +986,42 @@ program with a throwaway file folder and database, no web or AI calls, nobody to
   points at the call that asked.
 * `today()` follows the simulated clock (`wait()`) on both engines.
 
+## 9u. Version 2.7 additions: engineering for safety
+
+The full rules are in `docs/reference/engineering.md`; the tutorial is `docs/guide/25-match.md`
+to `30-worked-example.md`.
+
+* **`match`** (an expression): `match subject { pattern, ... -> value ... else -> value }`.
+  Patterns are values, ranges `a .. b` (both ends included) and `a ..< b` (top excluded), and
+  comparisons `< e`, `<= e`, `> e`, `>= e`. For number and quantity subjects whose bounds are
+  literals or top-level constants, the checker proves that no value is covered twice
+  (`BandOverlap`) and, without `else`, that every value is covered (`MissingCase`, with the
+  first gap and an example); a subject that is a field with a constant `limit` only needs its
+  limit covered. Enum and Bool matches must handle every value; other subjects need `else`.
+* **Contracts.** `requires cond [else msg]` and `ensures cond [else msg]` between a function's
+  signature and body (`result` is the returned value in `ensures`); `invariant cond [else msg]`
+  in a class, inherited by subclasses and checked after construction, after each non-private
+  method returns and after outside assignments to its fields. Failures are `ContractViolation`
+  (not catchable). Calls whose arguments are literals are checked against `requires` at
+  compile time. Agent actions can't have contracts.
+* **State machines.** `machine Name { states ...; final ...; event e(params): a, b -> c
+  when guard { block }; event e: * -> c; on enter s { block } fields functions }` declares an
+  enum `NameState` and a class `Name` with `state`, `history`, `can(event)`, `is_final()` and one
+  function per event. The checker rejects unreachable states, non-final dead ends, events from
+  final states, unknown or duplicate names, and assignments to `state`/`history`
+  (`MachineError`). A disallowed event or false guard is a catchable `TransitionError`.
+* **Unit declarations.** `unit gtt = 0.05 mL;` (a unit of an existing dimension) and
+  `unit tablet;` (a new dimension). Known in the declaring file and in files that import it.
+* **`retry N times [every T [backoff F]] { } [else [(e)] { }]`** repeats a block after
+  catchable errors, waiting `T` (multiplied by `F` each time) on the simulated clock; after the
+  last failure the error continues or the `else` block runs.
+* **Pipelines.** `x |> f(a)` is `f(x, a)`, `x |> f` is `f(x)`, `x |> .m(a)` is `x.m(a)`; lowest
+  precedence except `?:`.
+* New error kinds: `BandOverlap`, `ContractViolation`, `MachineError`, `TransitionError`
+  (catchable). `MissingCase` also covers incomplete matches.
+* Both engines run every construct with identical output, errors and audit entries
+  (`retry` and contracts run in a lowered form, `pulse/lowering.py`).
+
 ## 10. Privacy: PHI taint
 
 A value is **tainted** (contains PHI) if it comes from:
@@ -1040,7 +1076,10 @@ Verification errors stop the program before it runs. Runtime errors stop it wher
 | `FhirError` | a class cannot be loaded from FHIR: a field with no source, an unknown source, or an identifying field that is not `confidential` |
 | runtime: `Thrown` | a `throw "message"` that no `catch` handled |
 | api: `Unauthorized`, `Forbidden` | an api call without valid sign-in, or from a role it is not `for` |
-| `ConstError`, `MissingCase`, `CodeError` | a constant changed; an enum switch that forgets a value; an invalid clinical code |
+| `ConstError`, `MissingCase`, `CodeError` | a constant changed; a switch or match that forgets a value (or leaves a gap between bands); an invalid clinical code |
+| `BandOverlap`, `MachineError` | two match bands cover the same value; a state machine that can't work as written |
+| `ContractViolation` | a `requires`, `ensures` or `invariant` is false (at compile time for literal arguments; otherwise while running, not catchable) |
+| runtime: `TransitionError` | a machine event not allowed in the current state, or a false `when` guard (catchable) |
 | runtime: `AssertionFailed` | an `assert` was false (see `pulse test`) |
 | runtime: `DataError` | a CSV file or form value could not be read into the class |
 | runtime: `ModelError` | a `consult()` call failed or returned an unusable answer |
@@ -1049,4 +1088,5 @@ Verification errors stop the program before it runs. Runtime errors stop it wher
 ## 12. Not yet specified
 
 Reserved for later versions: native compilation, `@realtime` timing bounds, memory regions,
-capability tokens, `VitalStream` streaming types, FHIR serialization, and signed packages.
+capability tokens, `VitalStream` streaming types, quantities with measurement uncertainty
+(`5.4 mmol/L ± 0.2`), and signed packages.

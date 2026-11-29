@@ -3,6 +3,32 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9t).
 
+## v2.7
+
+Engineering for software that must not fail. Six additions, each checked before the program
+runs and each running identically on the Python and Rust engines:
+
+- **`match` with proven bands.** A `match` expression for values, ranges (`9 bpm ..< 12 bpm`)
+  and comparisons (`>= 25 bpm`). Pulse proves that number bands have no gaps and no overlaps,
+  naming the first gap with an example value (what does a respiratory rate of 11.5 score?),
+  and that enum matches handle every value. A field's `limit` shrinks what must be covered.
+  Scoring tables such as NEWS2 become tables (guide chapter 25).
+- **Contracts.** `requires` and `ensures` on functions and methods (`result` is the return
+  value), and `invariant` on classes, inherited by subclasses. A broken contract stops with
+  `ContractViolation`; calls with literal arguments are checked before running (chapter 26).
+- **State machines.** `machine` declares states, final states, events with guards, blocks and
+  `on enter` hooks. Pulse rejects unreachable states and dead ends; impossible moves are a
+  catchable `TransitionError`; every move is in the audit log; `match` on the state is checked
+  for every state (chapter 27).
+- **Your own units.** `unit gtt = 0.05 mL;` and `unit tablet;` (a new kind of count that never
+  mixes with anything else), usable in importing files (chapter 28).
+- **`retry`** with `every` and exponential `backoff`, and an `else` fallback, for unreliable
+  services; safety stops are never retried (chapter 29).
+- **Pipelines.** `readings |> .filter(...) |> sum |> round(1)` (chapter 29).
+- **Guide.** Six new chapters (25 to 30), ending with an early-warning system that uses
+  everything, with tests; a reference page (`docs/reference/engineering.md`); new entries in
+  the cheat sheet and error reference; `examples/engineering/`.
+
 ## v2.5
 
 - **Agent Manager.** Run up to 8 coding agents at once, each in its own private copy of the

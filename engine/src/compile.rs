@@ -72,6 +72,8 @@ pub enum Op {
     SetTrace,
     Emit(u32, u32),
     Consult(u32, u32),
+    /// v2.7: stop with an error of the kind named by a text constant; the message is on the stack
+    Raise(u32, u32),
 }
 
 #[derive(Clone)]
@@ -993,6 +995,12 @@ impl<'a> Compiler<'a> {
                 self.emit(Op::Throw(p));
             }
             "Try" => self.try_stmt(n),
+            "Fail" => {
+                self.expr(&n["message"]);
+                let kc = self.text_const(s(n, "kind"));
+                let p = self.pos(n);
+                self.emit(Op::Raise(kc, p));
+            }
             "Require" => {
                 self.expr(&n["cond"]);
                 let ok = self.emit(Op::JumpT(0));
@@ -1262,6 +1270,7 @@ impl<'a> Compiler<'a> {
                 self.emit(Op::Index(p));
             }
             "Call" => self.call(n),
+            "Match" => self.match_expr(n),
             "Lambda" => self.lambda(n),
             "Consult" => {
                 self.expr(&n["prompt"]);
@@ -1335,6 +1344,73 @@ impl<'a> Compiler<'a> {
         self.expr(&n["right"]);
         let p = self.pos(n);
         self.emit(Op::Bin(b, p));
+    }
+
+    /// v2.7: match subject { patterns -> value ... else -> value }
+    fn match_expr(&mut self, n: &J) {
+        self.expr(&n["subject"]);
+        let tmp = self.new_slot();
+        self.emit(Op::Store(tmp));
+        let mut ends = vec![];
+        for arm in n["arms"].as_array().into_iter().flatten() {
+            let mut hits = vec![];
+            for pat in arm["patterns"].as_array().into_iter().flatten() {
+                let p = self.pos(pat);
+                match s(pat, "kind") {
+                    "value" => {
+                        self.emit(Op::Load(tmp));
+                        self.expr(&pat["value"]);
+                        self.emit(Op::Bin(BinOp::Eq, p));
+                        hits.push(self.emit(Op::JumpT(0)));
+                    }
+                    "cmp" => {
+                        let op = match s(pat, "op") {
+                            "<" => BinOp::Lt,
+                            "<=" => BinOp::Le,
+                            ">" => BinOp::Gt,
+                            _ => BinOp::Ge,
+                        };
+                        self.emit(Op::Load(tmp));
+                        self.expr(&pat["value"]);
+                        self.emit(Op::Bin(op, p));
+                        hits.push(self.emit(Op::JumpT(0)));
+                    }
+                    _ => {
+                        self.emit(Op::Load(tmp));
+                        self.expr(&pat["lo"]);
+                        self.emit(Op::Bin(BinOp::Ge, p));
+                        let miss = self.emit(Op::JumpF(0));
+                        self.emit(Op::Load(tmp));
+                        self.expr(&pat["hi"]);
+                        let op = if pat["open_hi"].as_bool().unwrap_or(false) { BinOp::Lt } else { BinOp::Le };
+                        self.emit(Op::Bin(op, p));
+                        hits.push(self.emit(Op::JumpT(0)));
+                        self.patch(miss);
+                    }
+                }
+            }
+            let skip = self.emit(Op::Jump(0));
+            for h in hits {
+                self.patch(h);
+            }
+            self.expr(&arm["body"]);
+            ends.push(self.emit(Op::Jump(0)));
+            self.patch(skip);
+        }
+        if n["default"].is_null() {
+            let pre = self.text_const("no arm of this match covers ");
+            self.emit(Op::Const(pre));
+            self.emit(Op::Load(tmp));
+            self.emit(Op::Concat(2));
+            let kc = self.text_const("MissingCase");
+            let p = self.pos(n);
+            self.emit(Op::Raise(kc, p));
+        } else {
+            self.expr(&n["default"]);
+        }
+        for e in ends {
+            self.patch(e);
+        }
     }
 
     fn lambda(&mut self, n: &J) {
@@ -1552,6 +1628,20 @@ impl<'a> Compiler<'a> {
         }
         let p = self.pos(n);
         self.emit(Op::New(cid, p));
+        if cj["invariant"].as_bool().unwrap_or(false) {
+            // v2.7: a new object must keep its class's invariants
+            let tmp = self.new_slot();
+            self.emit(Op::Store(tmp));
+            self.emit(Op::Load(tmp));
+            let nid = self.name_id("__invariant");
+            let cs = self.callsite(nid, "__invariant", 0, vec![], n);
+            if let Some(&fid) = self.p.classes[cid as usize].methods.get("__invariant") {
+                self.st.last_mut().unwrap().calls.push(fid);
+            }
+            self.emit(Op::CallMethod(cs));
+            self.emit(Op::Pop);
+            self.emit(Op::Load(tmp));
+        }
     }
 }
 

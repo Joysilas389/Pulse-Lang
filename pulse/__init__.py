@@ -9,9 +9,10 @@ from .errors import CompileErrors, Diagnostic, PulseError
 from .interpreter import Interpreter
 from .parser import parse
 
-__version__ = "2.5.0"
+__version__ = "2.7.0"
 
-_DECLS = (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl, A.ProtocolDecl)
+_DECLS = (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl, A.ProtocolDecl,
+          A.MachineDecl, A.UnitDecl)
 
 
 STD_MODULES = {"ehr"}       # import ehr;  -> pulse/lib/ehr.pulse
@@ -136,6 +137,55 @@ def _builtin(src: str) -> list:
     return items
 
 
+def _preload_units(src: str, base_dir: str, lib_root: str | None, seen: set) -> None:
+    """v2.7: declare the units of imported files before the importing file is parsed, so that
+    a unit declared in a library can be written in the program that imports it."""
+    from .lexer import tokenize
+    from .parser import declare_units
+    from .checker import KNOWN_MODULES
+    from . import packages
+    try:
+        toks = tokenize(src)
+    except PulseError:
+        return
+    depth = 0
+    for i, t in enumerate(toks):
+        if t.kind == "SYMBOL" and t.value in "{}":
+            depth += 1 if t.value == "{" else -1
+            continue
+        if depth or not (t.kind == "KEYWORD" and t.value == "import") or i + 1 >= len(toks):
+            continue
+        n = toks[i + 1]
+        if n.kind == "STRING":
+            target = os.path.normpath(os.path.join(base_dir, n.value))
+        elif n.kind == "IDENT" and not (toks[i + 2].kind == "SYMBOL" and toks[i + 2].value == "."):
+            if n.value in STD_MODULES:
+                target = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", n.value + ".pulse")
+            elif n.value not in KNOWN_MODULES and lib_root:
+                target = packages.library_main(lib_root, n.value)
+            else:
+                target = None
+        else:
+            target = None
+        if not target:
+            continue
+        if not target.endswith(".pulse"):
+            target += ".pulse"
+        if target in seen:
+            continue
+        seen.add(target)
+        try:
+            with open(target, encoding="utf-8") as fh:
+                sub = fh.read()
+        except OSError:
+            continue
+        _preload_units(sub, os.path.dirname(target), lib_root, seen)
+        try:
+            declare_units(tokenize(sub))
+        except PulseError:
+            pass      # reported when the import itself is read
+
+
 def compile_for_tools(src: str, path: str | None = None, sources: dict | None = None,
                       lib_root: str | None = None):
     """Parse and verify without raising: (program | None, symbols | None, diagnostics).
@@ -143,6 +193,15 @@ def compile_for_tools(src: str, path: str | None = None, sources: dict | None = 
     Editor tools (the language server, Argon) use this so that go-to-definition and hover keep
     working while the program still has errors. `program` is None only if it can't be parsed."""
     sources = sources if sources is not None else {}
+    from .units import reset_custom_units
+    reset_custom_units()
+    base0 = os.path.dirname(os.path.abspath(path)) if path else os.getcwd()
+    if "unit" in src or "import" in src:
+        root0 = lib_root
+        if root0 is None:
+            from .packages import library_root
+            root0 = library_root(base0)
+        _preload_units(src, base0, root0, {os.path.normpath(os.path.abspath(path))} if path else set())
     try:
         prog = parse(src)
     except PulseError as e:
@@ -164,8 +223,21 @@ def compile_for_tools(src: str, path: str | None = None, sources: dict | None = 
     if any(isinstance(i, A.DepartmentDecl) for i in prog.items) and \
             not any(isinstance(i, A.ClassDecl) and i.name == "Referral" for i in prog.items):
         prog.items = _builtin(REFERRAL_CLASS) + prog.items
+    from .machines import lower as lower_machines
+    prog.items, mdiags = lower_machines(prog.items)
     diags, syms = check(prog)
-    return prog, syms, diags
+    diags = mdiags + diags
+    unique, seen_d = [], set()
+    # an unknown state already reported by the machine check is not reported again
+    seen_d = {("pos", d.line, d.col, d.file) for d in mdiags}
+    for d in diags:
+        if d.kind != "MachineError" and ("pos", d.line, d.col, d.file) in seen_d:
+            continue     # code shared by several generated functions is checked more than once
+        k = (d.kind, d.message, d.line, d.col, d.file)
+        if k not in seen_d:
+            seen_d.add(k)
+            unique.append(d)
+    return prog, syms, unique
 
 
 def compile_source(src: str, path: str | None = None, sources: dict | None = None, lib_root: str | None = None):

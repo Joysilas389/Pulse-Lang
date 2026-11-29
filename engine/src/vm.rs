@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 pub const MAX_LOOP: f64 = 10_000_000.0;
 const MAX_DEPTH: usize = 3000;
-const CATCHABLE: &[&str] = &["Thrown", "DataError", "KeyError", "IndexError", "ArithmeticError", "ModelError"];
+const CATCHABLE: &[&str] = &["Thrown", "DataError", "KeyError", "IndexError", "ArithmeticError", "ModelError", "TransitionError"];
 
 pub struct PErr {
     pub kind: String,
@@ -699,6 +699,11 @@ impl Vm {
                     Op::Throw(pos) => {
                         let v = self.stack.pop().unwrap();
                         return err("Thrown", self.fmt(&v), pos);
+                    }
+                    Op::Raise(kc, pos) => {
+                        let v = self.stack.pop().unwrap();
+                        let k = self.fmt(&self.p.consts[kc as usize]);
+                        return err(&k, self.fmt(&v), pos);
                     }
                     Op::AssertFail(pos) => {
                         let v = self.stack.pop().unwrap();

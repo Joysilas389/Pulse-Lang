@@ -202,15 +202,20 @@ class Checker:
                     self.err(a, "NameError", f"department {d.name} lists unknown agent '{a.value}'",
                              did_you_mean(a.value, self.syms.agents))
         self.global_consts = {}
+        self.global_const_values = {}
         for item in prog.items:                 # top-level constants are visible everywhere
             if isinstance(item, A.Let) and item.const:
                 self.s_Let(item)
                 self.global_consts[item.name] = self.scopes[0].pop(item.name)
+                q = self.const_value(item.expr)
+                if q is not None:
+                    self.global_const_values[item.name] = q
         self.scopes = [{}]
         # class methods first so their taint summaries exist before use
         for ci in self.syms.classes.values():
             for m in ci.decl.methods:
                 self.check_method(ci.methods[m.name], InstT(ci.name))
+            self.check_invariants(ci)
         for fn in self.syms.functions.values():
             self.check_method(fn, None)
             if fn.decl.api:
@@ -223,7 +228,7 @@ class Checker:
                 self.check_handler(h, hs[0])
         self.check_protocols()
         for item in prog.items:
-            if not isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl, A.ProtocolDecl)) and not (isinstance(item, A.Let) and item.const):
+            if not isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl, A.ProtocolDecl, A.UnitDecl)) and not (isinstance(item, A.Let) and item.const):
                 self.stmt(item)
         # for the Argon simulator: which top-level variables may be shown
         self.syms.top_vars = {n: (str(v.type), bool(v.taint)) for n, v in self.scopes[0].items()}
@@ -551,6 +556,7 @@ class Checker:
         saved_scopes, saved_ctx = self.scopes, self.ctx
         self.scopes = [{}]
         self.ctx = Ctx(ret=mi.ret, fn_name=mi.name, self_type=self_type, in_agent=in_agent)
+        self.ctx.generated = getattr(mi.decl, "generated", False)
         for (pname, ptype), p in zip(mi.params, mi.decl.params):
             if p.default is not None:
                 dt, dtaint = self.expr(p.default)
@@ -564,9 +570,28 @@ class Checker:
                          f"agent action '{mi.name}' accepts raw {ptype}, which contains confidential fields",
                          f"declare the parameter as Deidentified<{ptype}>; agents may only see de-identified data")
             self.declare(p, pname, ptype, t or self.phi_type(ptype))
+        decl = mi.decl
+        if (decl.requires or decl.ensures) and in_agent:
+            self.err((decl.requires or decl.ensures)[0], "SafetyCage",
+                     f"agent action '{mi.name}' can't have requires/ensures",
+                     "fence an agent's output with a 'constraint' instead")
+        for c in decl.requires:
+            self.contract(c)
         self.block(mi.decl.body)
         if not isinstance(mi.ret, NoneT) and not self.always_returns(mi.decl.body):
             self.err(mi.decl, "TypeError", f"action '{mi.name}' must return {mi.ret} on every path")
+        if decl.ensures:
+            self.push()
+            if "result" in [pn for pn, _ in mi.params]:
+                self.err(decl.ensures[0], "NameError", "a function with 'ensures' can't have a parameter called 'result'",
+                         "'result' is the value the function returns")
+            elif not isinstance(mi.ret, NoneT):
+                self.declare(decl.ensures[0], "result", mi.ret, self.ctx.returned_taint)
+            saved_pc = self.ctx.pc_taint
+            for c in decl.ensures:
+                self.contract(c)
+            self.ctx.pc_taint = saved_pc
+            self.pop()
         result = self.ctx.returned_taint
         self.scopes, self.ctx = saved_scopes, saved_ctx
         return result
@@ -845,6 +870,13 @@ class Checker:
         if obj_t.deid and fi.confidential:
             self.err(s.target, "PHILeak", f"'{s.target.name}' was removed by deidentify() and cannot be set")
             return
+        machine = self.syms.classes[obj_t.cls].decl.machine
+        if machine is not None and fi.name in ("state", "history") and not getattr(self.ctx, "generated", False):
+            self.err(s.target, "MachineError", f"the {fi.name} of machine {obj_t.cls} only changes through its events",
+                     "call an event, e.g. " + (f"{machine.events[0].name}()" if machine.events else "an event"))
+            return
+        if self.class_invariants(obj_t.cls) and not self.inside_class(obj_t.cls):
+            s.check_invariant = True
         if not self.assignable(fi.type, t):
             self.mismatch(s.expr, fi.type, t, f"field '{obj_t.cls}.{fi.name}'")
         if taint and not fi.confidential:
@@ -1037,6 +1069,331 @@ class Checker:
             self.err(s.message, "TypeError", f"require message must be Text, got {mt}")
         if mtaint:
             self.err(s.message, "PHILeak", "require message contains confidential data")
+
+    # ---- v2.7: contracts, invariants, state machines, retry, match -----------------------
+    def contract(self, c: A.Contract) -> None:
+        ct, _ = self.expr(c.cond)
+        if not isinstance(ct, (BoolT, AnyT)):
+            self.err(c.cond, "TypeError", f"'{c.kind}' needs a Bool condition, got {ct}")
+        if c.message is not None:
+            mt, mtaint = self.expr(c.message)
+            if not isinstance(mt, (TextT, AnyT)):
+                self.err(c.message, "TypeError", f"'{c.kind}' message must be Text, got {mt}")
+            if mtaint:
+                self.err(c.message, "PHILeak", f"'{c.kind}' message contains confidential data")
+
+    def check_invariants(self, ci: ClassInfo) -> None:
+        if not ci.decl.invariants:
+            return
+        saved_scopes, saved_ctx = self.scopes, self.ctx
+        self.scopes = [{}]
+        self.ctx = Ctx(fn_name=f"{ci.name} invariant", self_type=InstT(ci.name))
+        for c in ci.decl.invariants:
+            self.contract(c)
+        self.scopes, self.ctx = saved_scopes, saved_ctx
+
+    def class_invariants(self, cls: str) -> list:
+        """Every invariant an object of this class must keep: its own and its parents'."""
+        out, ci, seen = [], self.syms.classes.get(cls), set()
+        while ci is not None and ci.name not in seen:
+            seen.add(ci.name)
+            out = list(ci.decl.invariants) + out
+            ci = self.syms.classes.get(ci.parent) if ci.parent else None
+        return out
+
+    def static_contracts(self, call: A.Call, mi: MethodInfo, what: str) -> None:
+        """A call whose arguments are written as numbers is checked against the function's
+        'requires' before the program runs, like a literal 'limit'."""
+        if not mi.decl.requires:
+            return
+        env = dict(getattr(self, "global_const_values", {}))
+        for (pname, _), a in zip(mi.params, call.args):
+            env[pname] = self.const_value(a)
+        for k, a in call.kwargs.items():
+            env[k] = self.const_value(a)
+        for (pname, _), p in zip(mi.params, mi.decl.params):
+            if pname not in env and p.default is not None:
+                env[pname] = self.const_value(p.default)
+        for c in mi.decl.requires:
+            try:
+                ok = _const_eval(c.cond, env)
+            except Exception:   # noqa: BLE001 - anything unusual: leave it to run time
+                ok = None
+            if ok is False:
+                shown = ", ".join(str(env[pn]) if env.get(pn) is not None else "..." for pn, _ in mi.params)
+                why = f" ({c.message.value})" if isinstance(c.message, A.Str) else ""
+                self.err(call, "ContractViolation", f"{what} is called with ({shown}), which breaks 'requires {c.text}'{why}",
+                         "the function promises to work only when its 'requires' conditions hold")
+                return
+
+    def s_Fail(self, s: A.Fail) -> None:
+        mt, mtaint = self.expr(s.message)
+        if mtaint:
+            self.err(s.message, "PHILeak", "error message contains confidential data")
+
+    def s_UnitDecl(self, s) -> None:
+        self.err(s, "SyntaxError", "units are declared at the top level")
+
+    def s_Retry(self, s: A.Retry) -> None:
+        nt, _ = self.expr(s.times)
+        if not (isinstance(nt, AnyT) or isinstance(nt, NumT) and not nt.dims):
+            self.err(s.times, "TypeError", f"retry needs a number of times, got {nt}")
+        q = self.const_value(s.times)
+        if q is not None and (q.value < 1 or q.value != int(q.value)):
+            self.err(s.times, "TypeError", "retry needs a whole number of times, at least 1")
+        if s.every is not None:
+            et, _ = self.expr(s.every)
+            if not isinstance(et, AnyT) and not (isinstance(et, NumT) and et.dims == dims_of({"s": 1})):
+                self.err(s.every, "UnitError", f"'every' needs a time, e.g. every 30 s; got {et}")
+        if s.backoff is not None:
+            bt, _ = self.expr(s.backoff)
+            if not (isinstance(bt, AnyT) or isinstance(bt, NumT) and not bt.dims):
+                self.err(s.backoff, "TypeError", f"'backoff' multiplies the wait by a plain number, got {bt}")
+
+        def walk(stmts, depth):
+            for st in stmts or []:
+                if isinstance(st, (A.Break, A.Continue)) and depth == 0:
+                    self.err(st, "SyntaxError", f"'{'break' if isinstance(st, A.Break) else 'continue'}' can't leave a retry block",
+                             "set a variable and test it after the retry")
+                elif isinstance(st, (A.While, A.For, A.ForC)):
+                    walk(st.body, depth + 1)
+                elif isinstance(st, A.If):
+                    walk(st.then, depth)
+                    walk(st.els, depth)
+                elif isinstance(st, A.Try):
+                    walk(st.body, depth)
+                    walk(st.handler, depth)
+                    walk(st.final, depth)
+                elif isinstance(st, A.Switch):
+                    for _, b in st.cases:
+                        walk(b, depth)
+                    walk(st.default, depth)
+                elif isinstance(st, A.Retry):
+                    walk(st.body, depth)
+                    walk(st.fallback, depth)
+        walk(s.body, 0)
+        self.push()
+        self.block(s.body)
+        self.pop()
+        if s.fallback is not None:
+            self.push()
+            if s.var is not None:
+                self.declare(s, s.var, TEXT, False)
+            self.block(s.fallback)
+            self.pop()
+
+    def e_Match(self, e: A.Match):
+        st, staint = self.expr(e.subject)
+        numeric = isinstance(st, NumT)
+        rtype, taint = None, staint
+        bands = []           # (lo, lo_closed, hi, hi_closed, pattern) in SI units
+        all_const = True
+        seen = {}
+        has_ranges = False
+
+        def num_operand(node, what):
+            t, tt = self.expr(node)
+            if isinstance(t, AnyT) or isinstance(st, AnyT):
+                return None, tt
+            if not isinstance(t, NumT) or not numeric:
+                self.err(node, "TypeError", f"a {what} needs numbers, but the match is on {st}" if not numeric
+                         else f"a {what} needs a number, got {t}")
+                return None, tt
+            if t.dims != st.dims:
+                self.err(node, "UnitError", f"{t} can't be compared with {st} ({dim_name(t.dims)} vs {dim_name(st.dims)})")
+                return None, tt
+            q = self.const_value(node) if not isinstance(node, A.Name) else self.named_const(node)
+            return (q.si() if q is not None else None), tt
+
+        for arm in e.arms:
+            for p in arm.patterns:
+                if p.kind == "value":
+                    v = p.value
+                    if isinstance(st, EnumT) and isinstance(v, A.Name) and v.name in st.values and self.lookup(v.name) is None:
+                        v.enum_value = (st.name, v.name)
+                        key = v.name
+                    else:
+                        vt, vtaint = self.expr(v)
+                        taint = taint or vtaint
+                        if isinstance(vt, ClassRefT) or not (self.assignable(st, vt) or self.assignable(vt, st)):
+                            self.err(v, "TypeError", f"{vt} can't match a value of type {st}")
+                            continue
+                        key = None
+                        if isinstance(st, EnumT) and isinstance(v, A.Member):
+                            key = v.name
+                        elif isinstance(v, A.Str):
+                            key = repr(v.value)
+                        elif isinstance(v, A.Bool):
+                            key = str(v.value).lower()
+                        if numeric:
+                            q = self.named_const(v) if isinstance(v, A.Name) else self.const_value(v)
+                            if q is None:
+                                all_const = False
+                            else:
+                                bands.append((q.si(), True, q.si(), True, p))
+                    if key is not None:
+                        if key in seen:
+                            self.err(p, "BandOverlap", f"{key.strip(chr(39))} is matched twice in this match")
+                        seen[key] = p
+                    continue
+                has_ranges = True
+                if p.kind == "range":
+                    lo, t1 = num_operand(p.lo, "range")
+                    hi, t2 = num_operand(p.hi, "range")
+                    taint = taint or t1 or t2
+                    if lo is None or hi is None:
+                        all_const = False
+                        continue
+                    if lo > hi or (lo == hi and p.open_hi):
+                        self.err(p, "TypeError", "this range is empty: its start is above its end")
+                        continue
+                    bands.append((lo, True, hi, not p.open_hi, p))
+                else:
+                    v, t1 = num_operand(p.value, "comparison")
+                    taint = taint or t1
+                    if v is None:
+                        all_const = False
+                        continue
+                    inf = float("inf")
+                    bands.append({"<": (-inf, False, v, False, p), "<=": (-inf, False, v, True, p),
+                                  ">": (v, False, inf, False, p), ">=": (v, True, inf, False, p)}[p.op])
+            saved = self.ctx.pc_taint
+            self.ctx.pc_taint = saved or staint
+            bt, btaint = self.expr(arm.body)
+            self.ctx.pc_taint = saved
+            taint = taint or btaint
+            rtype = self.unify(rtype, bt, arm.body)
+        if e.default is not None:
+            saved = self.ctx.pc_taint
+            self.ctx.pc_taint = saved or staint
+            bt, btaint = self.expr(e.default)
+            self.ctx.pc_taint = saved
+            taint = taint or btaint
+            rtype = self.unify(rtype, bt, e.default)
+        if isinstance(st, AnyT):
+            return rtype or ANY, taint
+        if numeric and bands:
+            self.check_bands(e, st, bands, all_const)
+        elif has_ranges is False and e.default is None:
+            if isinstance(st, EnumT):
+                missing = [v for v in st.values if v not in seen]
+                e.exhaustive = not missing
+                if missing:
+                    self.err(e, "MissingCase", f"match on {st.name} has no arm for {', '.join(missing)}",
+                             "add the missing values, or an 'else -> ...' arm: a forgotten case is a silent clinical gap")
+            elif isinstance(st, BoolT):
+                missing = [v for v in ("true", "false") if v not in seen]
+                if missing:
+                    self.err(e, "MissingCase", f"match on a Bool has no arm for {missing[0]}")
+            else:
+                self.err(e, "MissingCase", f"a match on {st} needs an 'else -> ...' arm",
+                         "only numbers with fixed bands, enums and Bool can be proved complete")
+        return rtype or ANY, taint
+
+    def named_const(self, node):
+        """The value of a top-level 'const' written as a number, e.g. const LOW = 9 bpm."""
+        if any(node.name in sc for sc in self.scopes):
+            return None
+        return getattr(self, "global_const_values", {}).get(node.name)
+
+    def unify(self, rtype, bt, node):
+        if rtype is None or isinstance(rtype, AnyT):
+            return bt
+        if self.assignable(rtype, bt):
+            return rtype
+        if self.assignable(bt, rtype):
+            return bt
+        self.err(node, "TypeError", f"every arm of a match must give the same type: {rtype} and {bt}")
+        return rtype
+
+    def check_bands(self, e: A.Match, st, bands: list, all_const: bool) -> None:
+        """Prove that number bands neither overlap nor leave gaps (v2.7)."""
+        scale = 1.0
+        if st.units:
+            from .units import scale_of
+            scale = scale_of(st.units)
+        unit = format_units(st.units) if st.units else ""
+
+        def show(x):
+            from .units import _fmt_num
+            v = _fmt_num(round(x / scale, 10))
+            return f"{v} {unit}".rstrip()
+
+        def band(b):
+            lo, lc, hi, hc, _ = b
+            if lo == hi:
+                return show(lo)
+            if lo == float("-inf"):
+                return ("<= " if hc else "< ") + show(hi)
+            if hi == float("inf"):
+                return (">= " if lc else "> ") + show(lo)
+            return f"{show(lo)} {'..' if hc else '..<'} {show(hi)}"
+
+        order = sorted(bands, key=lambda b: (b[0], not b[1]))
+        for a, b in zip(order, order[1:]):
+            if a[2] > b[0] or (a[2] == b[0] and a[3] and b[1]):
+                at = b[0] if a[2] >= b[0] else a[2]
+                both = max(a[0], b[0])
+                self.err(b[4], "BandOverlap", f"{band(b)} overlaps {band(a)}: both match {show(both)}",
+                         "each value must belong to exactly one band; end one band where the next starts, "
+                         "e.g. 9 ..< 12 then 12 .. 20")
+                return
+        if e.default is not None:
+            return
+        if not all_const:
+            self.err(e, "MissingCase", "Pulse can't prove this match covers every value: some limits are not fixed numbers",
+                     "write the limits as numbers or consts, or add an 'else -> ...' arm")
+            return
+        inf = float("inf")
+        dlo, dhi, dlc, dhc = -inf, inf, False, False
+        dom = self.limit_domain(e.subject)
+        if dom is not None:
+            dlo, dhi = dom
+            dlc = dhc = True
+        cur, need = dlo, dlc
+        for lo, lc, hi, hc, _ in order:
+            if hi < cur or (hi == cur and not hc and not need):
+                continue
+            if lo > cur or (lo == cur and need and not lc):
+                self.gap(e, cur, need, lo, lc, show, dom is not None)
+                return
+            if hi > cur:
+                cur, need = hi, not hc
+            elif hi == cur and hc:
+                need = False
+            if cur >= dhi and not (cur == dhi and need and dhc):
+                return
+        if cur < dhi or (cur == dhi and need and dhc):
+            self.gap(e, cur, need, dhi, False, show, dom is not None)
+
+    def gap(self, e, a, a_open_needed, b, b_closed, show, limited):
+        inf = float("inf")
+        if a == -inf:
+            what = f"values below {show(b)}" if b_closed else f"values up to {show(b)}"
+        elif b == inf:
+            what = f"{show(a)} and above" if a_open_needed else f"values above {show(a)}"
+        elif a == b:
+            what = show(a)
+        else:
+            lo = f"from {show(a)}" if a_open_needed else f"above {show(a)}"
+            hi = f"below {show(b)}" if b_closed else f"up to {show(b)}"
+            mid = show((a + b) / 2)
+            what = f"values {lo} and {hi} (for example {mid})"
+        hint = "close the gap (a band written a ..< b stops just before b, so the next band can start at b), " \
+               "or add an 'else -> ...' arm"
+        self.err(e, "MissingCase", f"this match does not cover {what}", hint)
+
+    def limit_domain(self, subject):
+        """A field with a constant 'limit' only ever holds values inside it."""
+        if not isinstance(subject, A.Member):
+            return None
+        fd = getattr(subject, "ref_node", None)
+        if not isinstance(fd, A.FieldDecl) or fd.limit_lo is None:
+            return None
+        lo, hi = self.const_value(fd.limit_lo), self.const_value(fd.limit_hi)
+        if lo is None or hi is None:
+            return None
+        return lo.si(), hi.si()
 
     def s_ExprStmt(self, s: A.ExprStmt) -> None:
         self.expr(s.expr)
@@ -2088,6 +2445,13 @@ class Checker:
                 if mi.decl.private and not self.inside_class(mi.owner):
                     self.err(f, "PrivateAccess", f"'{f.name}' is private to {mi.owner}")
                 taints = self.check_args(e, mi.params, f"{ot.cls}.{f.name}()", defaults=self.defaults(mi))
+                self.static_contracts(e, mi, f"{ot.cls}.{f.name}()")
+                if f.name == "can" and ci.decl.machine is not None and getattr(mi.decl, "generated", False) \
+                        and len(e.args) == 1 and isinstance(e.args[0], A.Str):
+                    evs = [ev.name for ev in ci.decl.machine.events]
+                    if e.args[0].value not in evs:
+                        self.err(e.args[0], "NameError", f"machine {ci.name} has no event '{e.args[0].value}'",
+                                 did_you_mean(e.args[0].value, evs) or ("events: " + ", ".join(evs) if evs else None))
                 return mi.ret, self.call_taint(e, mi, ot, taints, f"{ot.cls}.{f.name}()")
             if isinstance(ot, ProtoT):
                 pd = self.syms.protocols[ot.name]
@@ -2212,6 +2576,7 @@ class Checker:
             if ft.name in self.syms.functions:
                 mi = self.syms.functions[ft.name]
                 taints = self.check_args(e, mi.params, f"{ft.name}()", defaults=self.defaults(mi))
+                self.static_contracts(e, mi, f"{ft.name}()")
                 return mi.ret, self.call_taint(e, mi, None, taints, f"{ft.name}()")
             return self.builtin(e, ft.name)
         self.err(e, "TypeError", f"{ft} is not callable")
@@ -2244,6 +2609,9 @@ class Checker:
         taint = False
         for k, a in e.kwargs.items():
             fi = ci.fields.get(k)
+            if ci.decl.machine is not None and k in ("state", "history"):
+                self.err(a, "MachineError", f"machine {ci.name} always starts in '{ci.decl.machine.states[0][0]}'")
+                continue
             at, ataint = self.expr(a)
             if fi is None:
                 self.err(a, "NameError", f"{ci.name} has no field '{k}'", did_you_mean(k, ci.fields))
@@ -2676,6 +3044,49 @@ class Checker:
                          "a person must confirm, not the agent")
             return BOOL, False
         raise AssertionError(name)
+
+
+def _const_eval(n, env):
+    """Work out a 'requires' condition from numbers written in the call. Returns True, False,
+    a Quantity, or None when it depends on something only known while running."""
+    if isinstance(n, A.Num):
+        return Quantity(n.value, dict(n.units or {}))
+    if isinstance(n, A.Bool):
+        return n.value
+    if isinstance(n, A.Name):
+        return env.get(n.name)
+    if isinstance(n, A.Unary):
+        v = _const_eval(n.expr, env)
+        if v is None:
+            return None
+        if n.op == "not":
+            return (not v) if isinstance(v, bool) else None
+        return Quantity(-v.value, v.units) if isinstance(v, Quantity) else None
+    if isinstance(n, A.Binary):
+        if n.op in ("and", "or"):
+            a, b = _const_eval(n.left, env), _const_eval(n.right, env)
+            if n.op == "and":
+                if a is False or b is False:
+                    return False
+                return True if a is True and b is True else None
+            if a is True or b is True:
+                return True
+            return False if a is False and b is False else None
+        a, b = _const_eval(n.left, env), _const_eval(n.right, env)
+        if not isinstance(a, Quantity) or not isinstance(b, Quantity):
+            return None
+        if dims_of(a.units) != dims_of(b.units):
+            return None
+        x, y = a.si(), b.si()
+        if n.op == "+":
+            return Quantity(a.value + b.convert(a.units).value, a.units)
+        if n.op == "-":
+            return Quantity(a.value - b.convert(a.units).value, a.units)
+        same = abs(x - y) <= 1e-12 * max(abs(x), abs(y))
+        ops = {"<": x < y and not same, "<=": x <= y or same, ">": x > y and not same, ">=": x >= y or same,
+               "==": same, "!=": not same}
+        return ops.get(n.op)
+    return None
 
 
 def _fhir_problems(checker, ci, item: bool = False) -> list:
