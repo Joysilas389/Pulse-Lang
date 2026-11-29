@@ -3,6 +3,21 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9v).
 
+## v2.12
+
+**Use cases**: complete medical programs written only in Pulse, in `examples/usecases/`
+and listed in [Use cases](usecases.md). Each states its requirements and hazards, passes its
+tests and `pulse trace`, and gives the same output on both engines:
+
+- a paediatric emergency department (triage, sepsis screen, weight-based doses, a timed
+  sepsis bundle);
+- medication safety (allergies, interactions, kidney function, daily limits, an AI dose
+  suggestion with a nurse's sign-off, an audit log);
+- a laboratory results interface (HL7 v2 messages and acknowledgements, right patient, strict
+  units, critical limits, a call-back escalated after 30 minutes).
+
+State machines now take `satisfies` too: `machine Bundle satisfies BUNDLE_ORDER { ... }`.
+
 ## v2.11
 
 **Argon in your browser**, at [joysilas389.github.io/Pulse-Lang/](https://joysilas389.github.io/Pulse-Lang/):

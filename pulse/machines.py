@@ -234,6 +234,7 @@ def _build(m: A.MachineDecl, names: list, finals: list, start: str) -> list:
 
     cls = A.ClassDecl(L, C, m.name, None, fields, methods, [], m.doc)
     cls.machine = m
+    cls.satisfies = getattr(m, "satisfies", [])
     for item in (enum, cls):
         for attr in ("library", "stdlib", "builtin"):
             if hasattr(m, attr):

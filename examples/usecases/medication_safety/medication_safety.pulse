@@ -1,0 +1,214 @@
+// Use case 2: medication safety on an adult ward.
+//
+// Prescriptions pass through the checks a pharmacist makes (allergies, interactions, kidney
+// function, the 24-hour maximum) before an AI dose suggestion is even considered. The AI only
+// proposes: Pulse's constraints fence the proposal in, a nurse must sign it off, and every
+// dose given lands in a tamper-evident audit log.
+//
+// Run:    pulse run --mock examples/usecases/medication_safety/answers.json examples/usecases/medication_safety/medication_safety.pulse
+// Tests:  pulse test examples/usecases/medication_safety/medication_safety.pulse
+// Trace:  pulse trace examples/usecases/medication_safety/medication_safety.pulse
+//
+// Teaching example only: not validated for clinical use.
+
+requirement ALLERGY_BLOCK "A drug the patient is allergic to, or one of its class, is never prescribed" risk high;
+requirement INTERACTION_BLOCK "Warfarin with an NSAID or a macrolide, or two serotonergic drugs, are refused" risk high source "BNF interactions";
+requirement RENAL_DOSE "Kidney function (Cockcroft-Gault) sets the gentamicin interval, and stops it below 20 mL/min" risk high;
+requirement DAILY_LIMIT "Paracetamol: at most 1 g a dose, 4 g a day, and 4 hours between doses" risk high;
+requirement AUDIT_CHAIN "Every dose given is in the audit log, and the log's hash chain is intact" risk medium;
+
+hazard ANAPHYLAXIS "A severe allergic reaction to a prescribed drug" severity critical mitigated by ALLERGY_BLOCK;
+hazard BLEEDING "Bleeding from warfarin combined with an NSAID" severity critical mitigated by INTERACTION_BLOCK;
+hazard NEPHROTOXICITY "Kidney damage from gentamicin given too often" severity serious mitigated by RENAL_DOSE;
+hazard LIVER_FAILURE "Paracetamol overdose" severity critical mitigated by DAILY_LIMIT, AUDIT_CHAIN;
+
+// ---- the patient and the prescription -----------------------------------------------------
+class Patient {
+    confidential String name;
+    confidential String hospital_number;
+    Number age limit 16 .. 110;
+    kg weight limit 30 kg .. 250 kg;
+    Bool female;
+    Number creatinine_umol limit 20 .. 2000;       // serum creatinine, micromol/L
+    List<String> allergies = [];
+    List<String> current = [];                      // drugs already prescribed
+}
+
+class Drug {
+    String name;
+    String drug_class;
+}
+
+const List<Drug> FORMULARY = [
+    new Drug(name: "amoxicillin", drug_class: "penicillin"),
+    new Drug(name: "flucloxacillin", drug_class: "penicillin"),
+    new Drug(name: "clarithromycin", drug_class: "macrolide"),
+    new Drug(name: "doxycycline", drug_class: "tetracycline"),
+    new Drug(name: "ibuprofen", drug_class: "nsaid"),
+    new Drug(name: "naproxen", drug_class: "nsaid"),
+    new Drug(name: "warfarin", drug_class: "anticoagulant"),
+    new Drug(name: "sertraline", drug_class: "ssri"),
+    new Drug(name: "tramadol", drug_class: "serotonergic opioid"),
+    new Drug(name: "gentamicin", drug_class: "aminoglycoside"),
+    new Drug(name: "paracetamol", drug_class: "analgesic")
+];
+
+function Text class_of(Text drug) {
+    for (Drug d : FORMULARY) {
+        if (d.name == drug) {
+            return d.drug_class;
+        }
+    }
+    return "unknown";
+}
+
+// ---- the pharmacist's checks ----------------------------------------------------------------
+/// The reason a drug can't be prescribed for this patient, or "" if it can.
+function Text allergy_problem(Patient p, Text drug) satisfies ALLERGY_BLOCK {
+    for (String a : p.allergies) {
+        if (a == drug) {
+            return "allergic to {drug}";
+        }
+        if (a == class_of(drug)) {
+            return "{drug} is a {a}, and the patient is allergic to {a}s";
+        }
+    }
+    return "";
+}
+
+function Text interaction_problem(Patient p, Text drug) satisfies INTERACTION_BLOCK {
+    var serotonergic = ["ssri", "serotonergic opioid"];
+    for (String other : p.current) {
+        var pair = [class_of(drug), class_of(other)];
+        if (pair.contains("anticoagulant") and pair.contains("nsaid")) {
+            return "{drug} with {other}: bleeding risk";
+        }
+        if (pair.contains("anticoagulant") and pair.contains("macrolide")) {
+            return "{drug} with {other}: raises the INR, bleeding risk";
+        }
+        if (serotonergic.contains(class_of(drug)) and serotonergic.contains(class_of(other))) {
+            return "{drug} with {other}: serotonin syndrome risk";
+        }
+    }
+    return "";
+}
+
+/// Creatinine clearance in mL/min (Cockcroft-Gault, actual body weight).
+function Number crcl(Patient p) satisfies RENAL_DOSE {
+    var factor = p.female ? 1.04 : 1.23;
+    return round((140 - p.age) * (p.weight / 1 kg) * factor / p.creatinine_umol, 0);
+}
+
+/// How often gentamicin may be given, from kidney function.
+function Text gentamicin_interval(Patient p) satisfies RENAL_DOSE {
+    return match crcl(p) {
+        < 20         -> "do not give: ask the renal team"
+        20 ..< 40    -> "every 48 hours, check levels"
+        40 ..< 60    -> "every 36 hours, check levels"
+        >= 60        -> "every 24 hours"
+    };
+}
+
+function Text check(Patient p, Text drug) {
+    if (class_of(drug) == "unknown") {
+        return "{drug} is not in the formulary";
+    }
+    for (Text problem : [allergy_problem(p, drug), interaction_problem(p, drug)]) {
+        if (problem != "") {
+            return problem;
+        }
+    }
+    return "";
+}
+
+// ---- the AI may propose a dose; Pulse decides if it may be given ---------------------------
+agent DoseAdvisor {
+    function mg paracetamol(Deidentified<Patient> p) satisfies DAILY_LIMIT {
+        var answer = consult("Suggest one oral paracetamol dose for an adult of {p.weight}.", expect: mg);
+        return answer.value because answer.reason;
+    }
+
+    constraint per_dose(mg dose, Deidentified<Patient> p) {
+        require dose <= 1 g else "more than 1 g in one dose";
+        require dose <= p.weight * 15 mg/kg else "more than 15 mg/kg";
+    }
+
+    constraint schedule(mg dose, Deidentified<Patient> p) {
+        require doses_given(p, within: 4 hours) == 0 else "the last dose was less than 4 hours ago";
+        require total_given(p, within: 24 hours) + dose <= 4 g else "over 4 g in 24 hours";
+    }
+}
+
+/// Give a proposal only after a nurse signs it off; every step goes into the audit log.
+function Bool give(Proposal<mg> proposal, Text nurse) satisfies AUDIT_CHAIN {
+    if (proposal.status == "blocked") {
+        return false;                 // a blocked proposal can't be signed off or given
+    }
+    signoff(proposal, by: nurse, role: "Nurse");
+    administer(proposal);
+    return true;
+}
+
+/// The paracetamol rule written out, so it can be tested without an AI.
+function Bool paracetamol_allowed(mg dose, kg weight, mg given_today, hours since_last) satisfies DAILY_LIMIT {
+    return dose <= 1 g and dose <= weight * 15 mg/kg and given_today + dose <= 4 g and since_last >= 4 hours;
+}
+
+// ---- tests ------------------------------------------------------------------------------------
+function Patient test_patient() {
+    return new Patient(name: "T", hospital_number: "H0", age: 70, weight: 72 kg, female: false,
+                       creatinine_umol: 110, allergies: ["penicillin"], current: ["warfarin", "sertraline"]);
+}
+
+test "a penicillin allergy blocks every penicillin" verifies ALLERGY_BLOCK {
+    assert allergy_problem(test_patient(), "amoxicillin") == "amoxicillin is a penicillin, and the patient is allergic to penicillins";
+    assert allergy_problem(test_patient(), "flucloxacillin") != "";
+    assert allergy_problem(test_patient(), "clarithromycin") == "";
+}
+
+test "warfarin with an NSAID and two serotonergic drugs are refused" verifies INTERACTION_BLOCK {
+    assert interaction_problem(test_patient(), "ibuprofen") == "ibuprofen with warfarin: bleeding risk";
+    assert interaction_problem(test_patient(), "tramadol") == "tramadol with sertraline: serotonin syndrome risk";
+    assert interaction_problem(test_patient(), "clarithromycin") == "clarithromycin with warfarin: raises the INR, bleeding risk";
+    assert interaction_problem(test_patient(), "paracetamol") == "";
+}
+
+test "kidney function sets the gentamicin interval" verifies RENAL_DOSE {
+    assert crcl(test_patient()) == 56;
+    assert gentamicin_interval(test_patient()) == "every 36 hours, check levels";
+    var failing = new Patient(name: "U", hospital_number: "H1", age: 80, weight: 60 kg, female: true,
+                              creatinine_umol: 400);
+    assert gentamicin_interval(failing) == "do not give: ask the renal team";
+}
+
+test "paracetamol limits per dose, per day and between doses" verifies DAILY_LIMIT {
+    assert paracetamol_allowed(1 g, 72 kg, 0 mg, 24 hours);
+    assert !paracetamol_allowed(1.5 g, 72 kg, 0 mg, 24 hours);
+    assert !paracetamol_allowed(1 g, 72 kg, 3.5 g, 6 hours);
+    assert !paracetamol_allowed(1 g, 72 kg, 0 mg, 2 hours);
+    assert !paracetamol_allowed(1 g, 50 kg, 0 mg, 24 hours);
+}
+
+test "the audit log's hash chain verifies" verifies AUDIT_CHAIN {
+    assert verify_audit();
+}
+
+// ---- a ward round ------------------------------------------------------------------------------
+var p = new Patient(name: "Kwame Mensah", hospital_number: "KBTH-20417", age: 70, weight: 72 kg,
+                    female: false, creatinine_umol: 110, allergies: ["penicillin"],
+                    current: ["warfarin", "sertraline"]);
+
+echo "Kidney function: CrCl {crcl(p)} mL/min; gentamicin {gentamicin_interval(p)}";
+for (Text drug : ["amoxicillin", "clarithromycin", "doxycycline", "ibuprofen", "tramadol", "paracetamol"]) {
+    var problem = check(p, drug);
+    echo problem == "" ? "  {drug}: OK to prescribe" : "  {drug}: REFUSED ({problem})";
+}
+
+var proposal = DoseAdvisor().paracetamol(p.deidentify());
+echo "AI proposal: {proposal.value} ({proposal.trace})";
+var given = give(proposal, "Nurse Akua Owusu");
+echo "Given: {given}";
+wait(2 hours);
+var early = DoseAdvisor().paracetamol(p.deidentify());
+echo "Two hours later: {early.status}";
+echo "Audit log intact: {verify_audit()}";

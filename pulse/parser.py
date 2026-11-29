@@ -271,7 +271,8 @@ class Parser:
                 self.peek(2).kind == "STRING":
             return self.trace_decl()
         if t.kind == "IDENT" and t.value == "machine" and self.peek().kind == "IDENT" and \
-                self.peek(2).kind == "SYMBOL" and self.peek(2).value == "{":
+                ((self.peek(2).kind == "SYMBOL" and self.peek(2).value == "{") or
+                 (self.peek(2).kind == "IDENT" and self.peek(2).value == "satisfies")):
             return self.machine_decl()
         if self.at_kw("import"):
             self.next()
@@ -344,6 +345,7 @@ class Parser:
         """v2.7: a state machine. See pulse/machines.py for what it becomes."""
         t = self.next()
         name = self.ident("machine name").value
+        sat = self.satisfies_list()
         self.sym("{")
         states, finals, events, fields, methods, enter = [], [], [], [], [], {}
         while not self.at_sym("}"):
@@ -422,7 +424,9 @@ class Parser:
         if not states:
             raise PulseError("SyntaxError", f"machine {name} needs its states", t.line, t.col,
                              "e.g. states idle, running, done;  (the first one is where it starts)")
-        return A.MachineDecl(t.line, t.col, name, states, finals, events, fields, methods, enter, t.doc)
+        decl = A.MachineDecl(t.line, t.col, name, states, finals, events, fields, methods, enter, t.doc)
+        decl.satisfies = sat
+        return decl
 
     def protocol_decl(self) -> A.ProtocolDecl:
         t = self.next()
