@@ -352,3 +352,35 @@ pre.gitmsg { white-space: pre-wrap; font: 12.5px var(--mono); }
 .mg-card .row { display: flex; gap: 6px; margin: 4px 0 0 16px; }
 #agent-setup .row { display: flex; gap: 6px; }
 @keyframes mgpulse { 50% { opacity: .35; } }
+
+/* ---- v2.6: AI in the editor, preview, spending ---- */
+.tb.ai { color: var(--accent, #2ec4a6); }
+.ai-ghost { position: absolute; left: 10px; white-space: pre; font: inherit; pointer-events: none; }
+.ai-ghost .pad { visibility: hidden; }
+.ai-ghost .g { color: var(--muted); opacity: .75; font-style: italic; }
+#st-ai { font: inherit; font-size: 12px; padding: 0 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg3, transparent); color: var(--ok); cursor: pointer; }
+#st-ai.hidden { display: none; }
+#ai-ins { width: 100%; }
+.ai-settings { margin-top: 10px; font-size: 13px; }
+.ai-settings label { display: block; margin: 6px 0; }
+.ai-settings label.check { display: flex; gap: 6px; align-items: flex-start; }
+.ai-spend { margin-top: 10px; font-size: 12px; }
+.ag-spend { margin-left: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ag-spend.near { color: var(--warn, #e0a030); font-weight: 600; }
+#preview-view { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+#preview-view.hidden { display: none; }
+.pv-head { display: flex; gap: 4px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.pv-head select { max-width: 200px; }
+.pv-info { font-size: 12px; padding: 4px 8px; }
+.pv-info.bad { color: var(--err); white-space: pre-wrap; }
+#pv-frame { flex: 1; width: 100%; border: none; background: #fff; min-height: 300px; }
+#pv-frame.hidden, #pv-api.hidden, #pv-log.hidden { display: none; }
+#pv-api { flex: 1; overflow: auto; padding: 6px 8px; }
+.pv-fn { border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin-bottom: 8px; }
+.pv-fn label { display: block; margin: 4px 0; font-size: 13px; }
+.pv-fn input { width: 100%; }
+.pv-sig { margin-bottom: 4px; font-size: 13px; }
+.pv-reply { margin: 6px 0 0; font-size: 12px; white-space: pre-wrap; }
+.pv-reply.good { border-left: 3px solid var(--ok); padding-left: 6px; }
+.pv-reply.bad { border-left: 3px solid var(--err); padding-left: 6px; }
+.pv-reply.hidden { display: none; }

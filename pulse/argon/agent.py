@@ -28,7 +28,7 @@ import tempfile
 import threading
 import time
 
-from ..llm import LLMError, Tool, make_provider
+from ..llm import LLMError, Tool, cost_of, make_provider, price_of
 
 PULSE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv", ".idea", ".mypy_cache", ".pytest_cache", ".argon"}
@@ -64,6 +64,9 @@ Rules you must follow:
 - Prove your work: write `test` blocks (in a *_test.pulse file that imports the code), run them
   with run_tests, and use simulate to see what a program prints. Use debug to inspect values
   when something is wrong.
+- Web apps: for a program that uses form()/choose()/confirm() (run with `pulse app`) or has
+  `api function`s (run with `pulse serve`), use preview to start the real server and look at
+  what users see: the page and its answers, or real API calls and their JSON replies.
 - Never print, save or send confidential patient data; use pseudonymize(), deidentify() or
   declassify(value, reason: ...) only where the user's task really needs it.
 - Medical content must be accurate. Name the guideline or source in a /// comment when you
@@ -114,6 +117,15 @@ TOOLS = [
     Tool("debug", "Run a .pulse program until it reaches `line`, then return the variables there and the values of "
          "the given expressions.", _schema({"path": S, "line": {"type": "integer"},
                                             "expressions": {"type": "array", "items": S}}, ["path", "line", "expressions"])),
+    Tool("preview", "Start the real web server for a .pulse program and use it like a user. mode 'app' (pulse app: "
+         "a page with forms): give `answers` in order, one per question the page asks (an object of field: value "
+         "for a form, the option text for a choice, {\"approve\": true} for a review); you get each page as text. "
+         "mode 'api' (pulse serve): give `calls` [{\"function\": NAME, \"args\": {...}}]; you get the list of api "
+         "functions and each JSON reply. AI models are never called; consult() answers come from `mock` (a JSON "
+         "answers file of the project) if given.",
+         _schema({"path": S, "mode": {"type": "string", "enum": ["app", "api"]},
+                  "answers": {"type": "array", "items": {}}, "calls": {"type": "array", "items": {"type": "object"}},
+                  "mock": S}, ["path", "mode"])),
     Tool("format", "Tidy a .pulse file's layout with pulse fmt (the meaning never changes).", _schema({"path": S}, ["path"])),
     Tool("read_docs", "Read Pulse documentation. topic: 'index' for the list, or a page such as 'guide/16-agents', "
          "'api/text', 'reference/types', 'LIBRARIES'.", _schema({"topic": S}, ["topic"])),
@@ -143,8 +155,13 @@ class AgentStop(Exception):
 
 
 class AgentSession:
-    def __init__(self, app, provider: str, model: str | None, mode: str = "review", conv=None, title: str = ""):
+    def __init__(self, app, provider: str, model: str | None, mode: str = "review", conv=None, title: str = "",
+                 budget: float | None = None):
         self.app = app
+        self.provider = provider
+        self.usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
+        self.cost = 0.0
+        self.budget = budget if budget and budget > 0 else None
         self.id = secrets.token_hex(6)
         self.title = title or "Agent"
         self.created = time.time()
@@ -166,6 +183,7 @@ class AgentSession:
         self._copy_project()
         prov = make_provider(provider, model) if conv is None else None
         self.label = prov.label if prov else "scripted"
+        self.price = price_of(provider, getattr(prov, "model", "") or (model or ""))
         knowledge = next((t for t in (_read(os.path.join(app.root, k)) for k in KNOWLEDGE_FILES) if t), None)
         self.conv = conv or prov.conversation(system_prompt(os.path.basename(app.root), knowledge), TOOLS)
         self.thread = threading.Thread(target=self._loop, daemon=True)
@@ -258,6 +276,7 @@ class AgentSession:
                     "waiting": waiting, "pending": len(pending), "pending_errors": errors,
                     "accepted": sum(1 for c in self.changes.values() if c["status"] == "accepted"),
                     "plan": [plan_done, len(self.plan)], "last": (self.last_error or self.last_text)[:300],
+                    "spend": self.spend(),
                     "created": self.created, "files": sorted(pending)[:20]}
 
     def read(self, since: int):
@@ -297,7 +316,14 @@ class AgentSession:
         self.conv.add_user(text)
         for _ in range(MAX_ROUNDS):
             self._check_stop()
+            if self.budget is not None and self.price is not None and self.cost >= self.budget:
+                self.emit({"type": "limit", "cost": round(self.cost, 4), "budget": self.budget,
+                           "text": f"Spending limit reached: ${self.cost:.2f} of ${self.budget:.2f}. "
+                                   "Raise the limit to let it continue."})
+                self.last_error = f"Spending limit reached (${self.budget:.2f})"
+                return
             turn = self.conv.step()
+            self._count(turn.usage)
             self._check_stop()
             if turn.text:
                 self.emit({"type": "assistant", "text": turn.text})
@@ -323,6 +349,34 @@ class AgentSession:
             if finished:
                 return
         self.emit({"type": "error", "text": f"Stopped after {MAX_ROUNDS} steps. Send a message to let it continue."})
+
+    def _count(self, usage: dict) -> None:
+        if not usage:
+            return
+        with self.lock:
+            for k in self.usage:
+                self.usage[k] += int(usage.get(k, 0) or 0)
+            c = cost_of(self.usage, self.price)
+            self.cost = c if c is not None else 0.0
+        self.emit({"type": "usage", **self.spend()})
+
+    def spend(self) -> dict:
+        """Tokens used so far and what they cost (None when the price of the model is unknown)."""
+        u = self.usage
+        return {"tokens": u["input"] + u["output"] + u["cache_read"] + u["cache_write"], "input": u["input"],
+                "output": u["output"], "cache_read": u["cache_read"], "cache_write": u["cache_write"],
+                "cost": round(self.cost, 4) if self.price is not None else None, "budget": self.budget}
+
+    def set_budget(self, budget) -> dict:
+        try:
+            b = float(budget) if budget not in (None, "") else None
+        except (TypeError, ValueError):
+            raise ToolProblem("the limit must be a number of dollars, e.g. 2.50")
+        self.budget = b if b and b > 0 else None
+        if self.last_error.startswith("Spending limit"):
+            self.last_error = ""
+        self.emit({"type": "usage", **self.spend()})
+        return self.spend()
 
     def _drain_inbox(self) -> list:
         out = []
@@ -550,6 +604,28 @@ class AgentSession:
         self.emit({"type": "artifact", "kind": "simulation", "path": rel, "ok": not res.get("stopped") and not res.get("problems"),
                    "text": text[:4000]})
         return text
+
+    def t_preview(self, path: str, mode: str = "app", answers: list | None = None, calls: list | None = None,
+                  mock: str | None = None) -> str:
+        from .preview import Preview, PreviewError, agent_env, walk_api, walk_app
+        rel, full = self.spath(path, must_exist=True)
+        mock_full = self.spath(mock, must_exist=True)[1] if mock else None
+        try:
+            pv = Preview(self.shadow, rel, mode, agent_env(self.app.env()), mock=mock_full)
+        except PreviewError as e:
+            text = f"the {mode} did not start:\n{e}"
+            self.emit({"type": "artifact", "kind": "preview", "path": rel, "ok": False, "text": text[:4000]})
+            return text
+        try:
+            text = walk_app(pv, answers or []) if mode == "app" else walk_api(pv, calls or [])
+        except PreviewError as e:
+            text = str(e)
+        finally:
+            pv.stop()
+        text = text.replace(self.shadow + os.sep, "")
+        bad = "HTTP 5" in text or "Stopped by Pulse" in text
+        self.emit({"type": "artifact", "kind": "preview", "path": rel, "ok": not bad, "text": text[:4000]})
+        return text[:30000]
 
     def t_debug(self, path: str, line: int, expressions: list) -> str:
         rel, full = self.spath(path, must_exist=True)
@@ -898,7 +974,7 @@ class AgentMixin:
     def _agents(self) -> dict:
         return self.__dict__.setdefault("_agent_sessions", {})
 
-    def agent_start(self, provider: str, model: str, mode: str, task: str) -> dict:
+    def agent_start(self, provider: str, model: str, mode: str, task: str, budget=None) -> dict:
         from .ide import ApiProblem
         live = self._agents()
         if len(live) >= MAX_SESSIONS:
@@ -906,14 +982,18 @@ class AgentMixin:
         title = next((ln.strip() for ln in (task or "").splitlines() if ln.strip()), "New agent")
         title = title if len(title) <= 70 else title[:67] + "..."
         try:
-            s = AgentSession(self, provider, model or None, mode, title=title)
+            b = float(budget) if budget not in (None, "") else None
+        except (TypeError, ValueError):
+            raise ApiProblem("the spending limit must be a number of dollars, e.g. 1.50")
+        try:
+            s = AgentSession(self, provider, model or None, mode, title=title, budget=b)
         except LLMError as e:
             raise ApiProblem(str(e))
         self._agents()[s.id] = s
         s.emit({"type": "started", "label": s.label, "mode": s.mode})
         if task:
             s.send(task)
-        return {"id": s.id, "label": s.label, "mode": s.mode}
+        return {"id": s.id, "label": s.label, "mode": s.mode, "spend": s.spend()}
 
     def agent(self, aid: str) -> AgentSession:
         from .ide import ApiProblem
@@ -949,7 +1029,8 @@ class AgentMixin:
         for r in rows:
             for f in r["files"]:
                 overlaps.setdefault(f, []).append(r["id"])
-        return {"agents": rows, "needs_you": needs, "max": MAX_SESSIONS,
+        spent = [r["spend"]["cost"] for r in rows if r["spend"]["cost"] is not None]
+        return {"agents": rows, "needs_you": needs, "max": MAX_SESSIONS, "spent": round(sum(spent), 4),
                 "overlaps": {f: ids for f, ids in overlaps.items() if len(ids) > 1},
                 "knowledge": next((k for k in KNOWLEDGE_FILES if os.path.isfile(os.path.join(self.root, k))), None)}
 
@@ -982,6 +1063,13 @@ class AgentMixin:
 
     def agent_decide(self, aid: str, did: str, approve: bool) -> dict:
         return self.agent(aid).decide(did, approve)
+
+    def agent_budget(self, aid: str, budget) -> dict:
+        from .ide import ApiProblem
+        try:
+            return self.agent(aid).set_budget(budget)
+        except ToolProblem as e:
+            raise ApiProblem(str(e))
 
     def agent_stop(self, aid: str) -> dict:
         self.agent(aid).stop()

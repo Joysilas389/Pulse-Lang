@@ -241,8 +241,8 @@ function makeEditor() {
     ta.dispatchEvent(new Event("input"));
   };
   ta.addEventListener("scroll", E.sync);
-  ta.addEventListener("input", () => { E.render(); onEdit(); completeUpdate(); });
-  ["click", "keyup", "select"].forEach(ev => ta.addEventListener(ev, () => { E.sync(); if (ev === "click") completeHide(); infoSoon(); }));
+  ta.addEventListener("input", () => { E.render(); onEdit(); completeUpdate(); if (window.AI) AI.typed(E); });
+  ["click", "keyup", "select"].forEach(ev => ta.addEventListener(ev, () => { E.sync(); if (ev === "click") completeHide(); if (ev !== "keyup" && window.AI) AI.moved(E); infoSoon(); }));
   ta.addEventListener("keydown", e => editorKey(e, E));
   gutter.addEventListener("mousemove", e => {
     const g = e.target.closest(".gl"); const tab = E.tab;
@@ -263,6 +263,7 @@ function editorKey(e, E) {
   const ta = E.ta, v = ta.value, a = ta.selectionStart, b = ta.selectionEnd;
   const mod = e.ctrlKey || e.metaKey;
   if (completeKey(e)) return;
+  if (window.AI && AI.key(e, E)) return;
   if (window.IDE && IDE.key(e, E)) return;
   if (mod && e.key === "s") { e.preventDefault(); saveActive(); return; }
   if (mod && e.key === "Enter") { e.preventDefault(); runActive("run"); return; }

@@ -21,6 +21,8 @@
     <button class="tb" id="btn-debug" title="Debug: stop at breakpoints and step line by line (F5)">Debug</button>
     <button class="tb" id="btn-test" title="Run the file's tests">Test</button>
     <button class="tb" id="btn-doc" title="Clinical safety summary (pulse doc)">Safety doc</button>
+    <button class="tb ai" id="btn-ai" title="Ask AI to change the selected code (Ctrl+K)">&#10022; AI</button>
+    <button class="tb" id="btn-preview" title="Preview the web page or API of this file">Preview</button>
     <button class="tb" id="btn-agents" title="Agent Manager: every agent and what needs you">Agents <span id="btn-agents-n" class="badge"></span></button>
   </header>
 
@@ -100,7 +102,7 @@
     <div class="splitter v" data-target="right"></div>
 
     <aside id="right" class="pane">
-      <div class="panel-head"><span class="rtabs"><button data-right="sim" class="on">Simulator</button><button data-right="agent">Agent <span id="agent-badge" class="badge"></span></button></span><span id="sim-status" class="status"></span></div>
+      <div class="panel-head"><span class="rtabs"><button data-right="sim" class="on">Simulator</button><button data-right="agent">Agent <span id="agent-badge" class="badge"></span></button><button data-right="preview">Preview</button></span><span id="sim-status" class="status"></span></div>
       <div class="subtabs" id="sim-tabs">
         <button data-sim="output" class="on">Output</button>
         <button data-sim="variables">Variables</button>
@@ -110,6 +112,22 @@
         <button data-sim="audit">Audit</button>
       </div>
       <div id="sim-body"><p class="muted">Open a Pulse file: it runs here safely as you type. Nothing real is written, saved or sent.</p></div>
+      <div id="preview-view" class="hidden">
+        <div class="pv-head">
+          <select id="pv-mode" title="What to preview">
+            <option value="app">Web page (pulse app)</option>
+            <option value="api">API functions (pulse serve)</option>
+          </select>
+          <button id="pv-start" class="primary mini">&#9654; Preview</button>
+          <button id="pv-stop" class="mini" disabled>&#9632; Stop</button>
+          <button id="pv-open" class="mini" disabled title="Open the preview in its own browser tab">Open</button>
+          <button id="pv-reload" class="mini" disabled title="Reload the page">&#8635;</button>
+        </div>
+        <div id="pv-info" class="muted pv-info">Runs the open file as a real web page (programs that use form, choose or confirm) or as an API (programs with api functions), on this device only.</div>
+        <iframe id="pv-frame" class="hidden" title="Preview of the web page"></iframe>
+        <div id="pv-api" class="hidden"></div>
+        <pre id="pv-log" class="hidden"></pre>
+      </div>
       <div id="agent-view" class="hidden">
         <div id="agent-setup">
           <p class="muted">The agent writes Pulse for you, checks every change with Pulse, tests it, and shows you each file to accept or reject. Your files change only when you accept.</p>
@@ -121,11 +139,13 @@
             <option value="review">I review every change</option>
             <option value="auto">Apply changes that pass Pulse's checks</option>
           </select></label>
+          <label>Spending limit in dollars <input id="ag-limit" inputmode="decimal" placeholder="no limit" autocomplete="off"></label>
+          <div class="hint">It stops when it has spent this much, and you can raise the limit to let it go on. Leave empty for no limit.</div>
           <label>What should it build? <textarea id="ag-task" rows="4" placeholder="e.g. Write a library for paediatric paracetamol dosing by weight, with tests"></textarea></label>
           <div class="row"><button id="ag-start" class="primary">Start</button><button id="ag-back" class="hidden">Back to my agents</button></div>
         </div>
         <div id="agent-session" class="hidden">
-          <div class="ag-head"><span id="ag-label"></span><span class="spacer"></span>
+          <div class="ag-head"><span id="ag-label"></span><span id="ag-spend" class="ag-spend"></span><span class="spacer"></span>
             <button id="ag-review" class="mini" title="Review the changed files">Changes <span id="ag-count" class="badge"></span></button>
             <button id="ag-stop" class="mini" title="Stop the agent">&#9632; Stop</button>
             <button id="ag-all" class="mini" title="Agent Manager: every agent and what needs you">All</button>
@@ -192,6 +212,7 @@
   <footer id="statusbar">
     <span id="st-msg">Ready</span>
     <span class="spacer"></span>
+    <button id="st-ai" class="hidden" title="Take the AI suggestion (Tab)">&#10022; Accept suggestion</button>
     <span id="st-problems"></span>
     <span id="st-pos"></span>
     <span id="st-ver"></span>
@@ -218,5 +239,6 @@
 <script src="argon.js"></script>
 <script src="ide.js"></script>
 <script src="agent.js"></script>
+<script src="ai.js"></script>
 </body>
 </html>

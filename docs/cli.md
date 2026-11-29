@@ -27,6 +27,7 @@ command's options.
 | [`remove`](#pulse-remove) | Remove libraries |
 | [`libs`](#pulse-libs) | List installed and available libraries |
 | [`argon`](#pulse-argon) | Open the Argon IDE in your browser |
+| [`agent`](#pulse-agent) | The coding agent in the terminal |
 | [`version`](#pulse-version) | Print the Pulse version |
 
 ## Exit codes
@@ -52,6 +53,7 @@ Every command uses the same exit codes, so scripts and CI can rely on them:
 | `PULSE_PSEUDONYM_KEY` | `pseudonymize()` | The secret key behind pseudonyms. Set your own in production. |
 | `PULSE_ENGINE` | `run`, `test` | The path of the Rust engine, if it is not in `engine/target/release` |
 | `PULSE_REGISTRY` | `install`, `libs` | A library registry folder or URL to use first |
+| `PULSE_AGENT_PRICE` | `agent`, `argon` | `"input,output"`: a model's price in dollars per million tokens, for services whose price Argon doesn't know |
 | `NO_COLOR` | all | Turn off coloured output |
 
 ---
@@ -372,6 +374,30 @@ pulse argon [--port PORT] [--no-browser] [FOLDER]
 | `--port PORT` | The port (default `7700`) |
 | `--no-browser` | Don't try to open a browser; open the printed address yourself |
 
+## pulse agent
+
+The Argon coding agent in the terminal: it plans, writes Pulse, checks every change, runs the
+tests and previews, and then lets you accept or reject each changed file. See
+[the coding agent](AGENT.md#in-the-terminal-pulse-agent).
+
+```
+pulse agent [TASK] [--provider NAME] [--model NAME] [--limit DOLLARS] [--auto] [--dir FOLDER]
+```
+
+```sh
+export ANTHROPIC_API_KEY=sk-ant-...
+pulse agent "Add a daily maximum check to dose.pulse" --limit 2
+```
+
+| Option | Meaning |
+| :--- | :--- |
+| `TASK` | What to build (asked if left out) |
+| `--provider NAME` | The model service (default: the first with a key set) |
+| `--model NAME` | The model (default for Claude: `claude-opus-5-5`) |
+| `--limit DOLLARS` | Stop when it has spent this much |
+| `--auto` | Apply changes that pass every Pulse check without asking |
+| `--dir FOLDER` | The project folder (default: the current folder) |
+
 ## pulse debug
 
 Run a program in the debugger: it pauses at breakpoints so you can look at variables and go
@@ -411,4 +437,4 @@ pulse dap
 
 ## pulse version
 
-Print the Pulse version, for example `pulse 2.5.0`. `pulse --version` does the same.
+Print the Pulse version, for example `pulse 2.6.0`. `pulse --version` does the same.

@@ -69,9 +69,48 @@ The **Agent** tab (next to **Simulator**) is an AI agent that writes Pulse for y
 or any other model service. It plans, writes, checks every change with Pulse, tests and
 simulates, then shows you each file to accept or reject. It can also write libraries and
 install, uninstall, publish or retire them, asking you first. Set your model's key in the
-terminal before starting Argon. Several agents can work at once, each in its own copy of the
+terminal before starting Argon. Each agent shows what it has spent and stops at the
+spending limit you set. Several agents can work at once, each in its own copy of the
 project; the **Agents** button opens the Agent Manager, which lists everything waiting for
 you. See [the coding agent](AGENT.md).
+
+## AI in the editor
+
+Argon has AI inside the editor, as well as the agents:
+
+- **Ask AI (Ctrl+K, or the ✦ AI button).** Select some code, or just put the cursor where new
+  code should go, and say what to change ("add a check that the weight is between 2 kg and
+  150 kg"). The model writes the new code; Pulse checks the whole file with the change
+  *before you see it*, and if the change brought new errors the model is asked once more to
+  fix them. You see the diff and Pulse's verdict, then press **Accept** or **Reject**. Nothing
+  is saved until you save, and Ctrl+Z undoes an accepted change.
+- **Suggestions as you type.** Switch them on under *Model and suggestions* in the Ask AI
+  window. After a short pause at the end of a line, the model proposes the next few lines in
+  grey. **Tab** takes them (on a phone, tap **✦ Accept suggestion** at the bottom); any other
+  key, or Esc, ignores them. They are off until you switch them on, because each suggestion
+  is a small paid call. With Claude they use `claude-haiku-5-5`, which is fast and cheap,
+  unless you name another model.
+
+Both use the model service you choose in the Ask AI window, with the key you set in the
+terminal (see [the coding agent](AGENT.md#set-it-up)). The window shows what the editor's AI
+has cost this session.
+
+## Preview a web app
+
+**Preview** (in the toolbar, or the Preview tab on the right) runs the open file as a real
+web app on this device and shows it beside the code:
+
+- **Web page**, for programs that ask with `form`, `choose`, `pick` or `confirm`: the page
+  `pulse app` serves, which you can fill in right there. **Open** shows it in its own
+  browser tab.
+- **API functions**, for programs with `api function`s: the functions `pulse serve` offers,
+  each with a box per input and a **Call** button that shows the JSON reply. Functions that
+  need a role ask for a staff name and PIN.
+
+Argon picks the right kind from the code. After an edit, save and press **Restart**. The
+preview listens on this device only and stops when you press **Stop** or close Argon. Unlike
+the simulator it is the real program: files and records it saves are real, and `consult`
+uses your key.
 
 ## Find your way around the code
 
