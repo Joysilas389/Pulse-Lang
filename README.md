@@ -1,7 +1,7 @@
 # Pulse
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
-![version](https://img.shields.io/badge/version-2.13.0-blue)
+![version](https://img.shields.io/badge/version-2.14.0-blue)
 ![licence](https://img.shields.io/badge/licence-Apache--2.0-green)
 
 **Pulse is a programming language for clinical software and medical AI agents.**
@@ -100,7 +100,7 @@ sh install.sh
 pulse version
 ```
 
-On every system, `pulse version` should print `pulse 2.13.0`. If `pulse` is not found, use
+On every system, `pulse version` should print `pulse 2.14.0`. If `pulse` is not found, use
 `python -m pulse` instead (on Windows: `py -m pulse`). It works everywhere and does the same
 thing.
 
@@ -201,6 +201,7 @@ pulse argon --install             # add Argon to your desktop / app menu as an a
 python -m unittest discover -s tests       # the test suite
 python tools/guide_check.py                # every documentation example
 python tools/engine_check.py               # both engines agree (needs the Rust engine)
+python tools/bug_hunt.py 20000             # alter the examples 20000 ways each and look for bugs
 ```
 
 ## Project layout

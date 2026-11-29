@@ -9,7 +9,7 @@ use std::io::Write;
 use std::rc::Rc;
 
 pub const MAX_LOOP: f64 = 10_000_000.0;
-const MAX_DEPTH: usize = 3000;
+const MAX_DEPTH: usize = 201; // the main program + 200 nested calls, as in the Python engine (MAX_CALL_DEPTH)
 const CATCHABLE: &[&str] = &["Thrown", "DataError", "KeyError", "IndexError", "ArithmeticError", "ModelError", "TransitionError"];
 
 pub struct PErr {

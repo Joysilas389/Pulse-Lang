@@ -28,6 +28,7 @@ can be handled with `try` and `catch` (chapter 10).
 | [MachineError](#machineerror) | before | a state machine with an unreachable state, a dead end or an unknown state |
 | [ModelError](#modelerror) | while, catchable | the AI call failed or gave an unusable answer |
 | [NameError](#nameerror) | before | an unknown name |
+| [RecursionLimit](#recursionlimit) | while | a function that calls itself without stopping |
 | [NominalTypeError](#nominaltypeerror) | before | two clinical types mixed up |
 | [PHILeak](#phileak) | before | confidential data could reach an output |
 | [PhysiologicalLimit](#physiologicallimit) | while | an impossible value, such as a 160 kg child |
@@ -143,6 +144,13 @@ value worked out while running gives `PhysiologicalLimit` instead.)
 
 A loop ran more than ten million times, or event handlers kept triggering each other.
 **Fix:** make sure the loop's condition eventually becomes false.
+
+### RecursionLimit
+
+A function called itself (or functions called each other) more than 200 levels deep, which
+usually means a recursive function has no case that stops. **Fix:** give it a case that
+returns without calling itself, and make each call get closer to that case. Both engines
+stop at the same depth.
 
 ### MissingCase
 

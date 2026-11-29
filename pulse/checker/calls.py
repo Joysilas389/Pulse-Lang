@@ -403,7 +403,7 @@ class CallsRules:
         if name == "date":
             if need(1, 'date() takes Text like "2024-03-14"') and not is_text(0):
                 self.err(e.args[0], "TypeError", "date() needs Text like \"2024-03-14\"")
-            elif isinstance(e.args[0], A.Str):
+            elif e.args and isinstance(e.args[0], A.Str):
                 import datetime as _dt
                 try:
                     _dt.date.fromisoformat(e.args[0].value.strip())
@@ -562,6 +562,8 @@ class CallsRules:
                      did_you_mean(f.name, methods) or (f"available: {', '.join(methods)}" if methods else None))
             return ANY, otaint
         # plain calls ----------------------------------------------------------
+        if isinstance(f, A.Name):
+            f.is_callee = True                 # a built-in name is fine here, but not as a value
         ft, _ = self.expr(f)
         if isinstance(ft, AnyT):
             for a in list(e.args) + list(e.kwargs.values()):
@@ -584,7 +586,7 @@ class CallsRules:
                 at, taint = self.expr(e.args[0])
                 if not isinstance(at, (TextT, AnyT)):
                     self.err(e.args[0], "TypeError", f"{ft.name}(...) needs Text, got {at}")
-                elif isinstance(e.args[0], A.Str):
+                elif e.args and isinstance(e.args[0], A.Str):
                     from .. import codes
                     why = codes.problem(ft.name, e.args[0].value.strip().upper() if ft.name in ("ICD10", "ICD11")
                                         else e.args[0].value.strip())
@@ -800,7 +802,7 @@ class CallsRules:
             if len(args) != 1 or set(kw) - {"encrypted"} or not isinstance(args[0][0], TextT) or \
                     ("encrypted" in kw and not isinstance(kw["encrypted"][0], (BoolT, AnyT))):
                 self.err(e, "TypeError", 'records() needs a file name, e.g. records("ward.db") or records("ward.db", encrypted: true)')
-            elif isinstance(e.args[0], A.Str):
+            elif e.args and isinstance(e.args[0], A.Str):
                 self.check_secret_url(e.args[0], "PULSE_DB_PASSWORD")
                 target = e.args[0].value
                 if target.startswith(("postgres://", "postgresql://")):

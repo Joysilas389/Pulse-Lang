@@ -46,6 +46,8 @@ fn json_float(v: f64) -> String {
 }
 
 fn plain_num(v: f64, bounded: bool) -> String {
+    // 15 significant digits: drops float noise (7.000000000000001 is 7), as the Python engine does
+    let v = if v.is_finite() && v != 0.0 { format!("{:.14e}", v).parse::<f64>().unwrap_or(v) } else { v };
     if v.is_finite() && v == v.trunc() && (!bounded || v.abs() < 9007199254740992.0) {
         json_int(v)
     } else {

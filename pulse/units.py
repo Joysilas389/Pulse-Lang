@@ -7,6 +7,8 @@ checker compares; scales are only needed at runtime for conversion.
 """
 from __future__ import annotations
 
+import math
+
 from dataclasses import dataclass, field
 
 # base dimensions
@@ -230,11 +232,19 @@ def combine(a: dict[str, int], b: dict[str, int], sign: int = 1) -> tuple[dict[s
 def round_half_up(v: float, digits: int = 0) -> float:
     """Round as people do on paper: 2.5 -> 3, 244.5 -> 245, -2.5 -> -3 (not Python's 2.5 -> 2)."""
     from decimal import ROUND_HALF_UP, Decimal
+    if not math.isfinite(v) or abs(v) >= 1e15:
+        return v                    # no digits after the point to round (and Decimal would overflow)
     q = Decimal(1).scaleb(-digits)
     return float(Decimal(repr(v)).quantize(q, rounding=ROUND_HALF_UP))
 
 
 def _fmt_num(v: float) -> str:
+    if not math.isfinite(v):
+        return f"{v:g}"
+    v = float(f"{v:.12g}")          # drop float noise (0.0012499999999 is 0.00125), as the Rust engine does
+    r = round(v)
+    if r != v and abs(v - r) <= 1e-9 * abs(v):   # float noise: 1000088.0000000001 is 1000088
+        v = float(r)
     if v == int(v) and abs(v) < 1e15:
         return str(int(v))
     return f"{v:.4g}" if abs(v) < 1e-3 or abs(v) >= 1e6 else f"{round(v, 4):g}"

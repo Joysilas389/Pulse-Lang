@@ -55,8 +55,11 @@ pub fn call(vm: &mut Vm, name: &str, args: Vec<Value>, kw: Vec<(String, Value)>,
         "verify_audit" => Ok(Value::Bool(vm.audit.verify())),
         "round" => match &args[0] {
             Value::Num(x, u) => {
-                let d = args.get(1).map(num).unwrap_or(0.0) as i32;
-                Ok(Value::Num(round_half_up(*x, d), u.clone()))
+                let df = args.get(1).map(num).unwrap_or(0.0);
+                if !(0.0..=15.0).contains(&df) || df != df.trunc() {
+                    return mk_err("ArithmeticError", "round() keeps 0 to 15 decimal places".into(), pos);
+                }
+                Ok(Value::Num(round_half_up(*x, df as i32), u.clone()))
             }
             _ => Ok(Value::None),
         },
@@ -372,8 +375,66 @@ fn idx(v: &Value, size: usize, allow_end: bool, pos: u32) -> R<usize> {
     Ok(i as usize)
 }
 
+/// The rules both engines apply the same way (pulse/patterns.py): a '{' must start a count
+/// such as {2} or {1,3}, and counts stop at 1000.
+fn pattern_problem(pat: &str) -> Option<String> {
+    let b: Vec<char> = pat.chars().collect();
+    let (mut i, mut in_class) = (0usize, false);
+    while i < b.len() {
+        let c = b[i];
+        if c == '\\' {
+            i += 2;
+            continue;
+        }
+        if in_class {
+            if c == ']' {
+                in_class = false;
+            }
+        } else if c == '[' {
+            in_class = true;
+            if b.get(i + 1) == Some(&']') {
+                i += 1;
+            }
+        } else if c == '{' {
+            let mut j = i + 1;
+            let mut lo = String::new();
+            while j < b.len() && b[j].is_ascii_digit() { lo.push(b[j]); j += 1; }
+            let mut hi: Option<String> = None;
+            let mut comma = false;
+            if j < b.len() && b[j] == ',' {
+                comma = true;
+                j += 1;
+                let mut h = String::new();
+                while j < b.len() && b[j].is_ascii_digit() { h.push(b[j]); j += 1; }
+                if !h.is_empty() { hi = Some(h); }
+            }
+            if lo.is_empty() || j >= b.len() || b[j] != '}' {
+                return Some("a { must start a count like {2} or {1,3}; write \\{ for a brace itself".into());
+            }
+            let lo_n: f64 = lo.parse().unwrap_or(f64::MAX);
+            let hi_n: f64 = hi.as_ref().map(|h| h.parse().unwrap_or(f64::MAX)).unwrap_or(lo_n);
+            if lo_n > 1000.0 || hi_n > 1000.0 {
+                return Some("counts above 1000 are not allowed".into());
+            }
+            if comma && hi.is_some() && hi_n < lo_n {
+                let shown: String = b[i..=j].iter().collect();
+                return Some(format!("in {shown} the second number must not be smaller than the first"));
+            }
+            i = j + 1;
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
 fn regex(pat: &str, pos: u32) -> R<regex::Regex> {
-    regex::Regex::new(pat).or_else(|e| mk_err("DataError", format!("'{}' is not a valid pattern: {}", pat, e), pos))
+    if let Some(why) = pattern_problem(pat) {
+        return mk_err("DataError", format!("'{}' is not a valid pattern: {}", pat, why), pos);
+    }
+    regex::Regex::new(pat).or_else(|_| {
+        mk_err("DataError", format!("'{}' is not a valid pattern: check the brackets and special characters", pat), pos)
+    })
 }
 
 fn sort_key_cmp(vm: &Vm, a: &Value, b: &Value) -> std::cmp::Ordering {
@@ -432,7 +493,9 @@ pub fn std_method(vm: &mut Vm, name: &str, obj: Value, args: Vec<Value>, kw: Vec
                 }
                 "is_empty" => Value::Bool(s.is_empty()),
                 "matches" => {
-                    let re = regex(&format!("^(?:{})$", text(&args[0])), pos)?;
+                    let pat = text(&args[0]);
+                    regex(&pat, pos)?;            // checked as written, so messages show the user's pattern
+                    let re = regex(&format!("^(?:{})$", pat), pos)?;
                     Value::Bool(re.is_match(s))
                 }
                 "find_all" => {
@@ -455,6 +518,13 @@ pub fn std_method(vm: &mut Vm, name: &str, obj: Value, args: Vec<Value>, kw: Vec
                                 } else {
                                     break;
                                 }
+                            }
+                            let n: usize = d.parse().unwrap_or(usize::MAX);
+                            let groups = re.captures_len() - 1;
+                            if n > groups {
+                                let orig = text(&args[1]);
+                                return mk_err("DataError", format!("bad replacement '{}': the pattern has {} group{}, so there is no ${}",
+                                    orig, groups, if groups != 1 { "s" } else { "" }, d), pos);
                             }
                             out.push_str(&format!("${{{d}}}"));
                         } else if c == '$' {

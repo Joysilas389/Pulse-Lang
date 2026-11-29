@@ -404,6 +404,11 @@ pub fn py_round(v: f64, n: usize) -> f64 {
 
 /// How Pulse prints a number: whole numbers without a point, others to 4 decimals.
 pub fn fmt_num(v: f64) -> String {
+    // drop float noise (0.0012499999999 is 0.00125), as the Python engine does
+    let v = if v.is_finite() && v != 0.0 { format!("{:.11e}", v).parse::<f64>().unwrap_or(v) } else { v };
+    let r = v.round();
+    // float noise: 1000088.0000000001 is 1000088 (the same rule as the Python engine)
+    let v = if v.is_finite() && r != v && (v - r).abs() <= 1e-9 * v.abs() { r } else { v };
     if v.is_finite() && v == v.trunc() && v.abs() < 1e15 {
         return format!("{}", v as i64);
     }

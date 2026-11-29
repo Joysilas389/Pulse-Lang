@@ -75,8 +75,14 @@ class ExpressionsRules:
             return FuncT(e.name), False
         if e.name in CONSTANTS:
             return CONSTANTS[e.name], False
-        if e.name in BUILTINS:
+        if e.name in BUILTINS and getattr(e, "is_callee", False):
             return FuncT(e.name), False
+        if e.name in BUILTINS:
+            # a built-in used without brackets: it is not a value (and was never declared)
+            self.err(e, "NameError", f"'{e.name}' is not defined: it is the name of a built-in function",
+                     f"to call the function write {e.name}(...); for your own value, declare it first "
+                     f"(var {e.name}_count = ...) or pick another name")
+            return ANY, False
         self.err(e, "NameError", f"'{e.name}' is not defined", did_you_mean(e.name, self.visible_names()))
         return ANY, False
 
