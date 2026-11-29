@@ -98,6 +98,25 @@ class WebArgon(Argon):
         self.terminals[tid] = InlineRun(text.replace("\n", "\r\n"), code)
         return {"id": tid, "command": f"pulse {what} {self.rel(p)}"}
 
+    def simulate(self, rel: str, content: str) -> dict:
+        """The simulator in-process: the browser has no separate processes. Pulse's own loop
+        limit stops a program that never ends."""
+        from .simulate import simulate
+        p = self.path(rel, must_exist=False)
+        old = os.getcwd()
+        try:
+            os.chdir(os.path.dirname(p) or self.root)
+            res = simulate(p, content)
+        finally:
+            os.chdir(old)
+        for d in res.get("problems", []) + ([res["stopped"]] if res.get("stopped") else []):
+            if d.get("file") and os.path.isabs(d["file"]):
+                try:
+                    d["file"] = self.rel(os.path.realpath(d["file"]))
+                except ValueError:
+                    pass
+        return res
+
 
 _app: WebArgon | None = None
 

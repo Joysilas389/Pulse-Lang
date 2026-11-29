@@ -3,6 +3,11 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9v).
 
+## v2.12.1
+
+- Browser Argon: the live simulator works (it ran in a separate process, which browsers
+  don't have; it now runs inside the page). GitHub's real-browser test now checks it.
+
 ## v2.12
 
 **Use cases**: complete medical programs written only in Pulse, in `examples/usecases/`

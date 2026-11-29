@@ -463,4 +463,4 @@ pulse dap
 
 ## pulse version
 
-Print the Pulse version, for example `pulse 2.12.0`. `pulse --version` does the same.
+Print the Pulse version, for example `pulse 2.12.1`. `pulse --version` does the same.
