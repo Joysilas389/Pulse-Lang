@@ -1,0 +1,88 @@
+// An infusion pump controller: a state machine with guards and alarms, contracts on the
+// rate calculation, an invariant on the bag, and drops per minute as a declared unit.
+// Run: pulse run examples/engineering/infusion_pump.pulse
+
+unit gtt = 0.05 mL;          // a standard giving set: 20 drops per mL
+
+class Bag {
+    String fluid;
+    mL volume;
+    mL given = 0 mL;
+    invariant this.given >= 0 mL;
+    invariant this.given <= this.volume else "more given than the bag holds";
+
+    function mL left() { return this.volume - this.given; }
+}
+
+function mL/hours rate_for(mL volume, hours time)
+    requires volume > 0 mL else "nothing to give"
+    requires time >= 0.5 hours else "faster than 30 minutes needs a bolus order, not an infusion"
+    ensures result <= 500 mL/hours else "over 500 mL/hours: check the order"
+{
+    return volume / time;
+}
+
+machine Pump {
+    states idle, running, paused, alarm, done;
+    final done;
+
+    mL/hours rate = 0 mL/hours;
+    Text last_alarm = "";
+
+    event start(mL/hours r): idle -> running when r > 0 mL/hours and r <= 999 mL/hours {
+        this.rate = r;
+    }
+    event pause: running -> paused;
+    event resume: paused -> running;
+    event occlusion: running, paused -> alarm { this.last_alarm = "occlusion"; }
+    event air: running -> alarm { this.last_alarm = "air in line"; }
+    event silence: alarm -> paused;
+    event finish: running, paused -> done;
+    event stop: * -> done;
+
+    on enter alarm {
+        alert("Pump alarm: " + this.last_alarm, level: "urgent", key: "pump");
+    }
+    on enter running {
+        clear_alert("pump");
+    }
+}
+
+function void run_for(Pump p, Bag b, hours t) {
+    if (p.state == PumpState.running) {
+        var amount = min(p.rate * t, b.left());
+        b.given += amount;
+        wait(t);
+        if (b.left() == 0 mL) {
+            p.finish();
+        }
+    } else {
+        wait(t);
+    }
+}
+
+var bag = new Bag(fluid: "0.9% saline", volume: 1000 mL);
+var pump = new Pump();
+var rate = rate_for(bag.volume, 8 hours);
+echo "Order: {bag.volume} {bag.fluid} over 8 hours = {rate}";
+echo "On a gravity set that is " + round(rate.to(gtt/min), 0);
+
+pump.start(rate);
+run_for(pump, bag, 2 hours);
+pump.occlusion();
+echo "after 2 hours: {pump.state} ({pump.last_alarm}), {bag.given} given";
+pump.silence();
+run_for(pump, bag, 15 min);
+pump.resume();
+run_for(pump, bag, 6 hours);
+echo "after {now().to(hours)}: {pump.state}, {bag.given} given, {bag.left()} left";
+echo "states: " + pump.history;
+
+try {
+    pump.resume();
+} catch (e) {
+    echo "refused: " + e;
+}
+
+var fast = rate_for(250 mL, 0.5 hours);
+echo "250 mL over 30 minutes = {fast}, the fastest this controller accepts";

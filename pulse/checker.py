@@ -1272,7 +1272,7 @@ class Checker:
             rtype = self.unify(rtype, bt, e.default)
         if isinstance(st, AnyT):
             return rtype or ANY, taint
-        if numeric and bands:
+        if numeric and (bands or not all_const):
             self.check_bands(e, st, bands, all_const)
         elif has_ranges is False and e.default is None:
             if isinstance(st, EnumT):
