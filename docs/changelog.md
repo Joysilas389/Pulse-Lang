@@ -3,6 +3,20 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9u).
 
+## v2.9
+
+Argon as an app:
+
+- **`pulse argon --install`** adds an Argon icon on Windows (desktop and Start menu), macOS
+  (Applications and Launchpad), Linux (app menu and desktop) and Android (Termux:Widget). No
+  administrator rights are needed; `pulse argon --uninstall` removes it.
+- **The icon opens Argon in its own window** (an app window where Chrome, Edge, Brave or
+  Chromium is installed), on a **Pulse Projects** folder made for you. There is no command
+  window and no address to copy.
+- **One Argon per folder.** Clicking the icon again shows the Argon already running. Argon
+  stops by itself five minutes after its window is closed.
+- **Install guide** for each system: [Argon as an app](get-started/install.md#argon-as-an-app).
+
 ## v2.8.2
 
 - **The checker is split into parts.** The 164 KB `pulse/checker.py` is now the

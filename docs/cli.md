@@ -369,14 +369,17 @@ simulator, a debugger, a Git panel, the coding agent, a terminal and the guide. 
 same.
 
 ```
-pulse argon [--port PORT] [--no-browser] [FOLDER]
+pulse argon [--port PORT] [--no-browser] [--app] [--install] [--uninstall] [FOLDER]
 ```
 
 | Option | Meaning |
 | :--- | :--- |
-| `FOLDER` | The project folder to open (default: the current folder) |
+| `FOLDER` | The project folder to open (default: the current folder; with `--app` or `--install`, **Pulse Projects** in your home folder) |
 | `--port PORT` | The port (default `7700`) |
 | `--no-browser` | Don't try to open a browser; open the printed address yourself |
+| `--install` | Add Argon to the desktop and app menu (Windows, macOS, Linux) or Termux:Widget. See [Argon as an app](get-started/install.md#argon-as-an-app). |
+| `--uninstall` | Remove those icons (projects are kept) |
+| `--app` | What the icon runs: open Argon in an app window, reuse the Argon already open for this folder, and stop five minutes after its window is closed |
 
 ## pulse agent
 
@@ -441,4 +444,4 @@ pulse dap
 
 ## pulse version
 
-Print the Pulse version, for example `pulse 2.8.2`. `pulse --version` does the same.
+Print the Pulse version, for example `pulse 2.9.0`. `pulse --version` does the same.

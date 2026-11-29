@@ -161,6 +161,8 @@ class Argon(NavMixin, DebugMixin, GitMixin, AgentMixin, AssistMixin):
     def __init__(self, root: str):
         self.root = os.path.realpath(root)
         self.token = secrets.token_urlsafe(24)
+        self.last_seen = time.time()         # the last API call (the page pings every minute)
+        self.stopping = threading.Event()
         self.terminals: dict = {}
         self.compiled: dict = {}      # path -> (prog, syms) of the last version that compiled
         self.bin = self._make_bin()
@@ -609,6 +611,7 @@ def make_handler(app: Argon):
                 return self._json(403, {"error": "Argon only answers its own page, not other websites"})
             if not self._authorized():
                 return self._json(401, {"error": "missing or wrong Argon token: open the address Argon printed"})
+            app.last_seen = time.time()
             q = {k: v[-1] for k, v in parse_qs(url.query).items()}
             try:
                 data = self._body() if method == "POST" else {}
@@ -622,6 +625,8 @@ def make_handler(app: Argon):
                 self._json(500, {"error": f"{e.strerror or e}"})
 
         def _route(self, method, route, q, d):
+            if route == "ping":
+                return {"ok": True}
             if route == "info":
                 return {"version": __version__, "root": app.root, "name": os.path.basename(app.root)}
             if route == "tree":
@@ -782,11 +787,23 @@ def make_handler(app: Argon):
     return H
 
 
-def main(folder: str = ".", port: int = 7700, open_browser: bool = True) -> int:
+IDLE_STOP = 300      # an app-mode Argon stops this many seconds after its window last spoke to it
+
+
+def main(folder: str = ".", port: int = 7700, open_browser: bool = True, app_mode: bool = False) -> int:
+    from . import launcher
+    if app_mode:
+        folder = launcher.prepare_folder(folder)
     root = os.path.abspath(folder)
     if not os.path.isdir(root):
         print(f"argon: {folder} is not a folder", file=sys.stderr)
         return 1
+    if app_mode:
+        url = launcher.find_running(root)
+        if url:                              # already open for this folder: just show it again
+            print(f"Argon is already running for {root}:\n  {url}")
+            launcher.open_window(url)
+            return 0
     app = Argon(root)
     server = None
     for p in range(port, port + 20):
@@ -804,20 +821,28 @@ def main(folder: str = ".", port: int = 7700, open_browser: bool = True) -> int:
     print(f"Argon {__version__}: the Pulse IDE")
     print(f"Project: {root}")
     print(f"\n  Open this address in your browser:\n  {url}\n")
-    print("Keep this window open while you use Argon. Press Ctrl+C here to stop it.")
+    if app_mode:
+        launcher.write_state(root, port, app.token)
+        print(f"Argon stops by itself {IDLE_STOP // 60} minutes after you close its window.")
+
+        def watchdog():
+            while not app.stopping.wait(min(15, IDLE_STOP / 3)):
+                if time.time() - app.last_seen > IDLE_STOP:
+                    server.shutdown()
+                    return
+        threading.Thread(target=watchdog, daemon=True).start()
+    else:
+        print("Keep this window open while you use Argon. Press Ctrl+C here to stop it.")
     if open_browser:
-        try:
-            if shutil.which("termux-open-url"):
-                subprocess.Popen(["termux-open-url", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            else:
-                webbrowser.open(url)
-        except Exception:
-            pass
+        launcher.open_window(url)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nArgon stopped.")
     finally:
+        app.stopping.set()
+        if app_mode:
+            launcher.clear_state(root, app.token)
         for t in app.terminals.values():
             t.close()
         app.preview_stop()
@@ -831,8 +856,40 @@ def cli(argv=None) -> int:
     ap.add_argument("folder", nargs="?", default=".", help="project folder (default: this folder)")
     ap.add_argument("--port", type=int, default=7700)
     ap.add_argument("--no-browser", action="store_true", help="don't try to open a browser")
+    add_app_flags(ap)
     ns = ap.parse_args(argv)
-    return main(ns.folder, ns.port, not ns.no_browser)
+    return run_cli(ns)
+
+
+def add_app_flags(ap) -> None:
+    ap.add_argument("--app", action="store_true",
+                    help="open as an app window, reusing a running Argon; stops when its window is closed")
+    ap.add_argument("--install", action="store_true",
+                    help="add Argon to your desktop and app menu (folder: ~/Pulse Projects unless given)")
+    ap.add_argument("--uninstall", action="store_true", help="remove the shortcuts --install made")
+
+
+def run_cli(ns) -> int:
+    from . import launcher
+    folder = ns.folder
+    if ns.install:
+        try:
+            made = launcher.install(None if folder in (None, ".") else folder)
+        except OSError as e:
+            print(f"argon: {e}", file=sys.stderr)
+            return 1
+        where = {"Windows": "on your desktop and in the Start menu", "Darwin": "in Applications (Launchpad)",
+                 "Termux": "in the Termux:Widget list (add the Termux:Widget to your home screen)"}
+        print(f"Argon is installed {where.get(launcher.system(), 'in your app menu and on your desktop')}."
+              if made else "Nothing was made.")
+        return 0 if made else 1
+    if ns.uninstall:
+        gone = launcher.uninstall()
+        print("Argon's shortcuts are removed; your projects are untouched." if gone else "No shortcuts were found.")
+        return 0
+    if ns.app and folder in (None, "."):
+        folder = launcher.default_folder() if not os.path.isfile(os.path.join(os.getcwd(), "pulse.json")) else "."
+    return main(folder, ns.port, not ns.no_browser, app_mode=ns.app)
 
 
 if __name__ == "__main__":

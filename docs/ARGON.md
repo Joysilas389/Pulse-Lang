@@ -17,6 +17,18 @@ for you; otherwise copy it into your phone's browser. Keep the Termux window ope
 work; press Ctrl+C there to stop Argon. `argon some/folder` opens another folder, and
 `--port 7800` picks another port.
 
+### Or install it as an app
+
+```sh
+pulse argon --install
+```
+
+adds an **Argon** icon to the desktop and Start menu (Windows), Applications (macOS), the
+app menu (Linux) or the Termux:Widget list (Android). The icon opens Argon in its own window
+on your **Pulse Projects** folder, reuses it if it is already open, and stops it five minutes
+after you close the window. `pulse argon --uninstall` removes the icons. See
+[Argon as an app](get-started/install.md#argon-as-an-app).
+
 ## The screen
 
 | Area | What it does |
