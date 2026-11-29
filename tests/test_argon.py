@@ -243,6 +243,22 @@ class ArgonServer(unittest.TestCase):
         c.close()
         return r.status, (json.loads(data) if data and r.getheader("Content-Type", "").startswith("application/json") else data)
 
+    def test_editor_tool_routes(self):
+        src = 'kg w = 16 kg;\necho "Dose: " + w * 15 mg/kg;\n'
+        st, r = self.call("nav/definition", {"path": "ward.pulse", "content": src, "line": 2, "col": 17})
+        self.assertEqual((st, r["loc"]["line"]), (200, 1))
+        st, r = self.call("nav/references", {"path": "ward.pulse", "content": src, "line": 1, "col": 4})
+        self.assertEqual(len(r["refs"]), 2)
+        st, r = self.call("nav/fixes", {"path": "ward.pulse", "content": "kg w = 1 kgg;\n"})
+        self.assertEqual(r["problems"][0]["fixes"][0]["new"], "kg")
+        st, r = self.call("debug/cmd", {"id": "nope", "cmd": "continue"})
+        self.assertEqual(st, 400)                     # a plain message, not a crash
+        self.assertIn("ended", r["error"])
+        if shutil.which("git"):
+            st, r = self.call("git/status", {})
+            self.assertEqual(st, 200)
+            self.assertIn("repo", r)
+
     def test_token_required(self):
         self.assertEqual(self.call("tree", token=False)[0], 401)
 

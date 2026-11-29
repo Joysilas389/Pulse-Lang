@@ -1,0 +1,97 @@
+{
+  "name": "pulse-lang",
+  "displayName": "Pulse",
+  "description": "The Pulse medical programming language: errors as you type (units, patient privacy, the AI safety cage), go to definition, rename, quick fixes and a debugger.",
+  "version": "2.3.0",
+  "publisher": "pulse-lang",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Joysilas389/Pulse-Lang.git"
+  },
+  "homepage": "https://github.com/Joysilas389/Pulse-Lang/blob/main/docs/tools/editors.md",
+  "engines": {
+    "vscode": "^1.82.0"
+  },
+  "categories": ["Programming Languages", "Debuggers", "Formatters", "Linters"],
+  "keywords": ["pulse", "medical", "clinical", "healthcare", "fhir"],
+  "activationEvents": ["onLanguage:pulse", "onDebugResolve:pulse", "workspaceContains:**/*.pulse"],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "pulse",
+        "aliases": ["Pulse", "pulse"],
+        "extensions": [".pulse"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "pulse",
+        "scopeName": "source.pulse",
+        "path": "./syntaxes/pulse.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "Pulse",
+      "properties": {
+        "pulse.command": {
+          "type": "string",
+          "default": "",
+          "description": "How to start Pulse, e.g. \"pulse\" or \"python -m pulse\". Empty: try pulse, then python -m pulse (py -m pulse on Windows)."
+        },
+        "pulse.engine": {
+          "type": "string",
+          "enum": ["auto", "python", "rust"],
+          "default": "auto",
+          "description": "Engine for Pulse: Run File and Pulse: Run Tests."
+        }
+      }
+    },
+    "commands": [
+      { "command": "pulse.run", "title": "Pulse: Run File", "icon": "$(play)" },
+      { "command": "pulse.check", "title": "Pulse: Check File" },
+      { "command": "pulse.test", "title": "Pulse: Run Tests" },
+      { "command": "pulse.debug", "title": "Pulse: Debug File", "icon": "$(debug-alt)" },
+      { "command": "pulse.argon", "title": "Pulse: Open in Argon" },
+      { "command": "pulse.restart", "title": "Pulse: Restart Language Server" }
+    ],
+    "menus": {
+      "editor/title": [
+        { "command": "pulse.run", "when": "resourceLangId == pulse", "group": "navigation" },
+        { "command": "pulse.debug", "when": "resourceLangId == pulse", "group": "navigation" }
+      ]
+    },
+    "breakpoints": [{ "language": "pulse" }],
+    "debuggers": [
+      {
+        "type": "pulse",
+        "label": "Pulse",
+        "languages": ["pulse"],
+        "configurationAttributes": {
+          "launch": {
+            "required": ["program"],
+            "properties": {
+              "program": { "type": "string", "description": "The .pulse file to debug.", "default": "${file}" },
+              "stopOnEntry": { "type": "boolean", "description": "Stop at the first line.", "default": false },
+              "mock": { "type": "string", "description": "An answers.json file for consult() (no AI model is called)." }
+            }
+          }
+        },
+        "initialConfigurations": [
+          { "type": "pulse", "request": "launch", "name": "Debug this Pulse file", "program": "${file}" }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Pulse: debug the current file",
+            "body": { "type": "pulse", "request": "launch", "name": "Debug this Pulse file", "program": "^\"\\${file}\"" }
+          }
+        ]
+      }
+    ]
+  },
+  "dependencies": {
+    "vscode-languageclient": "9.0.1"
+  }
+}

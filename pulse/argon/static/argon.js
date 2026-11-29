@@ -204,6 +204,7 @@ function makeEditor() {
     for (const h of E.findHits || []) {
       marks.append(el("div", { class: "findhit", style: `top:${(h.line) * E.lineH + 4}px;left:${h.col * E.charW + 10}px;width:${h.len * E.charW}px` }));
     }
+    if (window.IDE) IDE.marks(E, tab);
   };
   E.sync = () => {
     layer.style.transform = `translate(${-ta.scrollLeft}px, ${-ta.scrollTop}px)`;
@@ -262,6 +263,7 @@ function editorKey(e, E) {
   const ta = E.ta, v = ta.value, a = ta.selectionStart, b = ta.selectionEnd;
   const mod = e.ctrlKey || e.metaKey;
   if (completeKey(e)) return;
+  if (window.IDE && IDE.key(e, E)) return;
   if (mod && e.key === "s") { e.preventDefault(); saveActive(); return; }
   if (mod && e.key === "Enter") { e.preventDefault(); runActive("run"); return; }
   if (mod && (e.key === " " || e.code === "Space")) { e.preventDefault(); completeUpdate(true); return; }
@@ -480,7 +482,7 @@ function activate(path) {
     $("#editor-host").append(el("div", { class: "docview md", html: "" }));
     $(".docview").innerHTML = markdown(tab.markdown);
   } else {
-    if (!editor) editor = makeEditor();
+    if (!editor) { editor = makeEditor(); if (window.IDE) IDE.editor(editor); }
     editor.root.classList.remove("hidden");
     editor.tab = tab;
     editor.ta.value = tab.content;
@@ -557,6 +559,7 @@ async function runCheck() {
     t.problems = r.problems; if (r.outline) t.outline = r.outline;
     if (editor.tab === t) editor.renderMarks();
     renderProblems(); renderTabs(); renderOutline();
+    if (window.IDE) IDE.checked(t);
   } catch (e) { status("Check failed: " + e.message); }
 }
 
@@ -636,6 +639,7 @@ function renderProblems() {
       el("span", { class: "loc", text: `${p.file && t && p.file !== t.path ? p.file + ":" : ""}${p.line}:${p.col}` }),
       el("span", {}, el("b", { text: p.kind + " " }), p.message, p.hint ? el("span", { class: "hint", text: p.hint }) : null));
     row.addEventListener("click", () => { if (!p.file || p.file === t.path) editor.goto(p.line, p.col); else openFile(p.file, p.line, p.col); });
+    if (window.IDE) IDE.problemExtras(row, p, t);
     list.append(row);
   }
 }
@@ -936,15 +940,15 @@ function showPanel(name) {
   $$("#left .mtabs button").forEach(b => b.classList.toggle("on", b.dataset.panel === name));
   if (name === "libs") loadLibs();
   if (name === "docs") loadDocs();
+  if (name === "git" && window.IDE) IDE.gitRefresh();
 }
 function showBottom(name) {
   S.bottom = name;
   $$("#bottom-tabs button[data-bottom]").forEach(b => b.classList.toggle("on", b.dataset.bottom === name));
-  $("#bottom-run").classList.toggle("hidden", name !== "run");
-  $("#bottom-terminal").classList.toggle("hidden", name !== "terminal");
-  $("#bottom-problems").classList.toggle("hidden", name !== "problems");
+  $$("#bottom .bottom-body").forEach(b => b.classList.toggle("hidden", b.id !== "bottom-" + name));
   $("#run-tools").classList.toggle("hidden", name !== "run");
   $("#term-tools").classList.toggle("hidden", name !== "terminal");
+  const dt = $("#debug-tools"); if (dt) dt.classList.toggle("hidden", name !== "debug");
   if (name === "terminal") termEnsure();
 }
 function isMobile() { return matchMedia("(max-width: 820px)").matches; }
@@ -1004,7 +1008,7 @@ async function start() {
   if (!TOKEN) showTokenHelp();
   // mobile tabs for the left area
   const mt = el("div", { class: "subtabs mtabs" });
-  [["project", "Files"], ["structure", "Outline"], ["libs", "Libraries"], ["docs", "Docs"]].forEach(([p, label]) =>
+  [["project", "Files"], ["structure", "Outline"], ["libs", "Libraries"], ["docs", "Docs"], ["git", "Git"]].forEach(([p, label]) =>
     mt.append(el("button", { "data-panel": p, class: p === "project" ? "on" : "", onclick: () => showPanel(p) }, label)));
   $("#left").prepend(mt);
   if (!isMobile()) mt.classList.add("hidden");

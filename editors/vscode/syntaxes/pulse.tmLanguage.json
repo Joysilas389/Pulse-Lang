@@ -1,0 +1,269 @@
+{
+ "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+ "name": "Pulse",
+ "scopeName": "source.pulse",
+ "patterns": [
+  {
+   "include": "#comments"
+  },
+  {
+   "include": "#strings"
+  },
+  {
+   "include": "#declarations"
+  },
+  {
+   "include": "#keywords"
+  },
+  {
+   "include": "#numbers"
+  },
+  {
+   "include": "#constants"
+  },
+  {
+   "include": "#types"
+  },
+  {
+   "include": "#builtins"
+  },
+  {
+   "include": "#calls"
+  },
+  {
+   "include": "#operators"
+  },
+  {
+   "include": "#variables"
+  }
+ ],
+ "repository": {
+  "comments": {
+   "patterns": [
+    {
+     "name": "comment.block.documentation.pulse",
+     "begin": "/\\*\\*",
+     "end": "\\*/"
+    },
+    {
+     "name": "comment.block.pulse",
+     "begin": "/\\*",
+     "end": "\\*/"
+    },
+    {
+     "name": "comment.line.documentation.pulse",
+     "match": "///.*$"
+    },
+    {
+     "name": "comment.line.double-slash.pulse",
+     "match": "//.*$"
+    }
+   ]
+  },
+  "strings": {
+   "patterns": [
+    {
+     "name": "string.quoted.double.pulse",
+     "begin": "\"",
+     "end": "\"",
+     "patterns": [
+      {
+       "name": "constant.character.escape.pulse",
+       "match": "\\\\[ntr\\\"\\\\]"
+      },
+      {
+       "name": "constant.character.escape.pulse",
+       "match": "\\{\\{|\\}\\}"
+      },
+      {
+       "name": "meta.interpolation.pulse",
+       "begin": "\\{",
+       "end": "\\}",
+       "beginCaptures": {
+        "0": {
+         "name": "punctuation.section.interpolation.begin.pulse"
+        }
+       },
+       "endCaptures": {
+        "0": {
+         "name": "punctuation.section.interpolation.end.pulse"
+        }
+       },
+       "patterns": [
+        {
+         "include": "#numbers"
+        },
+        {
+         "include": "#keywords"
+        },
+        {
+         "include": "#builtins"
+        },
+        {
+         "include": "#calls"
+        },
+        {
+         "include": "#operators"
+        },
+        {
+         "include": "#variables"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "string.quoted.single.pulse",
+     "begin": "'",
+     "end": "'"
+    }
+   ]
+  },
+  "declarations": {
+   "patterns": [
+    {
+     "match": "\\b(class|agent|protocol|interface|enum|department)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+     "captures": {
+      "1": {
+       "name": "storage.type.pulse"
+      },
+      "2": {
+       "name": "entity.name.type.pulse"
+      }
+     }
+    },
+    {
+     "match": "\\b(type)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=",
+     "captures": {
+      "1": {
+       "name": "storage.type.pulse"
+      },
+      "2": {
+       "name": "entity.name.type.pulse"
+      }
+     }
+    },
+    {
+     "match": "\\b(constraint|review)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+     "captures": {
+      "1": {
+       "name": "keyword.other.safety.pulse"
+      },
+      "2": {
+       "name": "entity.name.function.pulse"
+      }
+     }
+    },
+    {
+     "match": "\\b(function|action)\\s+(?:([A-Za-z_][A-Za-z0-9_/<>^*]*)\\s+)?([A-Za-z_][A-Za-z0-9_]*)\\s*\\(",
+     "captures": {
+      "1": {
+       "name": "storage.type.function.pulse"
+      },
+      "2": {
+       "name": "entity.name.type.pulse"
+      },
+      "3": {
+       "name": "entity.name.function.pulse"
+      }
+     }
+    }
+   ]
+  },
+  "keywords": {
+   "patterns": [
+    {
+     "name": "keyword.other.safety.pulse",
+     "match": "\\b(confidential|limit|constraint|require|review|object|because|signoff|by|fhir)\\b"
+    },
+    {
+     "name": "keyword.control.pulse",
+     "match": "\\b(if|else|elseif|while|for|foreach|in|as|break|continue|return|switch|case|default|try|catch|finally|throw|emit|on|when|assert|throws|test)\\b"
+    },
+    {
+     "name": "storage.type.pulse",
+     "match": "\\b(class|agent|action|function|fn|protocol|interface|enum|type|const|var|let|import|department|staff|agents|api|extends|inherits|implements|follows|new|private|protected|public|static|void)\\b"
+    },
+    {
+     "name": "keyword.operator.word.pulse",
+     "match": "\\b(and|or|not)\\b"
+    },
+    {
+     "name": "variable.language.pulse",
+     "match": "\\b(this|self|super|parent)\\b"
+    }
+   ]
+  },
+  "numbers": {
+   "patterns": [
+    {
+     "match": "\\b([0-9]+(?:\\.[0-9]+)?)(?:\\s*((?:percent|breaths|months|hours|weeks|month|years|cmH2O|beats|hour|days|week|year|mmol|umol|mmHg|degC|mcg|min|day|mol|kPa|bpm|GHS|USD|EUR|GBP|NGN|KES|kg|mg|ng|cm|mm|dL|mL|uL|ms|Pa|IU|g|m|L|s|h)(?:\\s*(?:/|\\*)\\s*(?:percent|breaths|months|hours|weeks|month|years|cmH2O|beats|hour|days|week|year|mmol|umol|mmHg|degC|mcg|min|day|mol|kPa|bpm|GHS|USD|EUR|GBP|NGN|KES|kg|mg|ng|cm|mm|dL|mL|uL|ms|Pa|IU|g|m|L|s|h)|\\^[0-9]+)*))?\\b",
+     "captures": {
+      "1": {
+       "name": "constant.numeric.pulse"
+      },
+      "2": {
+       "name": "support.constant.unit.pulse"
+      }
+     }
+    }
+   ]
+  },
+  "constants": {
+   "patterns": [
+    {
+     "name": "constant.language.pulse",
+     "match": "\\b(true|false|null|none|HIPAA_SAFE_HARBOR|GDPR)\\b"
+    }
+   ]
+  },
+  "types": {
+   "patterns": [
+    {
+     "name": "support.type.pulse",
+     "match": "\\b(Number|Text|Bool|Date|List|Map|Set|Queue|String|string|int|integer|long|float|double|boolean|bool|Integer|Double|ArrayList|HashMap|Deidentified|Proposal|ICD10|ICD11|LOINC|SNOMED)\\b"
+    },
+    {
+     "name": "entity.name.type.pulse",
+     "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+    }
+   ]
+  },
+  "builtins": {
+   "patterns": [
+    {
+     "name": "support.function.builtin.pulse",
+     "match": "\\b(abs|accept|administer|age_days|age_months|age_years|alert|alerts|append_text|audit_log|ceil|choose|clear_alert|complete|confirm|consult|date|declassify|decline|doses_given|echo|erf|exp|export_fhir|extract|file_exists|find|find_by_id|floor|form|format|from_json|given_doses|handover|has_consent|hl7_field|hl7_segments|http_get|http_post|id_of|inbox|is_number|lgamma|ln|load|load_fhir|log|log10|max|mentions|min|now|number|panel|pick|pow|print|pseudonymize|queue|random_int|random_seed|range|read_json|read_text|records|redact|refer|resolve|responsible|round|same_patient|save|set|sha256|shuffle|signoff|sqrt|sum|text|to_json|today|total_given|verify_audit|versions_of|wait|write_json|write_text)\\b(?=\\s*\\()"
+    },
+    {
+     "name": "support.function.builtin.pulse",
+     "match": "\\becho\\b"
+    }
+   ]
+  },
+  "calls": {
+   "patterns": [
+    {
+     "name": "entity.name.function.call.pulse",
+     "match": "\\b[a-z_][A-Za-z0-9_]*(?=\\s*\\()"
+    }
+   ]
+  },
+  "operators": {
+   "patterns": [
+    {
+     "name": "keyword.operator.pulse",
+     "match": "->|=>|\\?|::|\\.\\.|==|!=|<=|>=|&&|\\|\\||\\+\\+|--|[-+*/%<>=!]=?"
+    }
+   ]
+  },
+  "variables": {
+   "patterns": [
+    {
+     "name": "variable.other.pulse",
+     "match": "\\$?[a-z_][A-Za-z0-9_]*"
+    }
+   ]
+  }
+ }
+}

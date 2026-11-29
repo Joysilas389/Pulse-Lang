@@ -309,7 +309,7 @@ pulse libs
 ## pulse argon
 
 Open the Argon IDE in your browser: a file tree, an editor that checks as you type, a live
-simulator, a terminal and the guide. See [Argon](ARGON.md). The `argon` command does the
+simulator, a debugger, a Git panel, a terminal and the guide. See [Argon](ARGON.md). The `argon` command does the
 same.
 
 ```
@@ -322,6 +322,43 @@ pulse argon [--port PORT] [--no-browser] [FOLDER]
 | `--port PORT` | The port (default `7700`) |
 | `--no-browser` | Don't try to open a browser; open the printed address yourself |
 
+## pulse debug
+
+Run a program in the debugger: it pauses at breakpoints so you can look at variables and go
+on line by line. See [the debugger](DEBUGGER.md) for the commands you type at each pause.
+
+```
+pulse debug FILE [-b LINE]... [--mock ANSWERS.json] [--json]
+```
+
+| Option | Meaning |
+| :--- | :--- |
+| `-b LINE`, `--break LINE` | Pause at this line. Give it several times for several lines. Without it, the debugger pauses on the first line. |
+| `--mock ANSWERS.json` | Answer `consult()` from a file instead of the AI model |
+| `--json` | Speak JSON lines instead of the terminal commands (used by Argon) |
+
+Exit code 0 when the program finishes or you stop it, 1 when it has errors (nothing is run), 2
+when it stops with an error while running.
+
+## pulse lsp
+
+Run the Pulse language server on standard input and output. Editors start it themselves to
+show Pulse's errors, quick fixes, go to definition, find uses and rename. See
+[Pulse in other editors](EDITORS.md).
+
+```
+pulse lsp
+```
+
+## pulse dap
+
+Run the Pulse debug adapter (the Debug Adapter Protocol) on standard input and output. The VS
+Code extension starts it when you press F5. See [the debugger](DEBUGGER.md).
+
+```
+pulse dap
+```
+
 ## pulse version
 
-Print the Pulse version, for example `pulse 2.2.1`. `pulse --version` does the same.
+Print the Pulse version, for example `pulse 2.3.0`. `pulse --version` does the same.

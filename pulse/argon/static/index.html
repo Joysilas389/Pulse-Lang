@@ -18,6 +18,7 @@
     </label>
     <button class="tb" id="btn-save" title="Save (Ctrl+S)">Save</button>
     <button class="tb run" id="btn-run" title="Run in the terminal (Ctrl+Enter)">&#9654; Run</button>
+    <button class="tb" id="btn-debug" title="Debug: stop at breakpoints and step line by line (F5)">Debug</button>
     <button class="tb" id="btn-test" title="Run the file's tests">Test</button>
     <button class="tb" id="btn-doc" title="Clinical safety summary (pulse doc)">Safety doc</button>
   </header>
@@ -28,6 +29,7 @@
       <button data-panel="structure" title="Structure of this file">Outline</button>
       <button data-panel="libs" title="Pulse libraries">Libraries</button>
       <button data-panel="docs" title="Documentation">Docs</button>
+      <button data-panel="git" title="Source control: commit, push and pull">Git <span id="git-count" class="badge"></span></button>
     </nav>
 
     <aside id="left" class="pane">
@@ -48,6 +50,16 @@
       <section class="panel hidden" id="panel-libs">
         <div class="panel-head"><span>Pulse libraries</span><span class="actions"><button id="libs-refresh">&#8635;</button></span></div>
         <div id="libs" class="list"></div>
+      </section>
+      <section class="panel hidden" id="panel-git">
+        <div class="panel-head"><span>Git <small id="git-branch"></small></span>
+          <span class="actions">
+            <button id="git-pull" title="Pull: get new commits from the remote">&#8595; Pull</button>
+            <button id="git-push" title="Push: send your commits to the remote">&#8593; Push</button>
+            <button id="git-refresh" title="Refresh">&#8635;</button>
+          </span>
+        </div>
+        <div id="git" class="list"></div>
       </section>
       <section class="panel hidden" id="panel-docs">
         <div class="panel-head"><span>Documentation</span></div>
@@ -73,7 +85,9 @@
           <p>The IDE for Pulse, the medical programming language.</p>
           <p>Open a <code>.pulse</code> file from the project on the left, or create one with <b>+ File</b>.</p>
           <p class="keys"><kbd>Ctrl</kbd>+<kbd>S</kbd> save &nbsp; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> run &nbsp;
-            <kbd>Ctrl</kbd>+<kbd>Space</kbd> suggestions &nbsp; <kbd>Ctrl</kbd>+<kbd>/</kbd> comment &nbsp; <kbd>Ctrl</kbd>+<kbd>F</kbd> find</p>
+            <kbd>Ctrl</kbd>+<kbd>Space</kbd> suggestions &nbsp; <kbd>Ctrl</kbd>+<kbd>/</kbd> comment &nbsp; <kbd>Ctrl</kbd>+<kbd>F</kbd> find<br>
+            <kbd>F12</kbd> go to definition &nbsp; <kbd>Shift</kbd>+<kbd>F12</kbd> find uses &nbsp; <kbd>F2</kbd> rename &nbsp;
+            <kbd>Ctrl</kbd>+<kbd>.</kbd> quick fix &nbsp; <kbd>F5</kbd> debug &nbsp; tap a line number for a breakpoint</p>
         </div>
       </div>
       <div id="symbar" aria-label="Symbols">
@@ -104,12 +118,21 @@
       <button data-bottom="run" class="on">Run</button>
       <button data-bottom="terminal">Terminal</button>
       <button data-bottom="problems">Problems <span id="prob-count" class="badge"></span></button>
+      <button data-bottom="debug">Debug</button>
+      <button data-bottom="uses">Uses</button>
       <span class="spacer"></span>
       <span id="run-tools">
         <button id="run-again" title="Run again">&#8635; Rerun</button>
         <button id="run-stop" title="Stop the program" disabled>&#9632; Stop</button>
         <button id="run-copy" title="Copy the output (or just the part you selected)">&#10697; Copy</button>
         <button id="run-clear" title="Clear">Clear</button>
+      </span>
+      <span id="debug-tools" class="hidden">
+        <button id="dbg-go" title="Start or continue (F5)">&#9654; Start</button>
+        <button id="dbg-next" title="Next line, stepping over calls (F10)" disabled>&#8631; Next</button>
+        <button id="dbg-in" title="Step into a function (F11)" disabled>&#8600; Into</button>
+        <button id="dbg-stepout" title="Step out of this function (Shift+F11)" disabled>&#8599; Out</button>
+        <button id="dbg-stop" title="Stop debugging (Shift+F5)" disabled>&#9632; Stop</button>
       </span>
       <span id="term-tools" class="hidden">
         <button id="term-int" title="Stop the running command (Ctrl+C)">Ctrl+C</button>
@@ -126,6 +149,16 @@
       <div id="term-line"><span class="prompt">&gt;</span><input id="term-in" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="type a command, e.g. pulse libs"></div>
     </div>
     <div id="bottom-problems" class="bottom-body hidden"><div id="problems" class="list"></div></div>
+    <div id="bottom-debug" class="bottom-body hidden">
+      <div class="dbg-cols">
+        <div class="dbg-col"><div class="group">Call stack</div><div id="dbg-stack" class="list"></div></div>
+        <div class="dbg-col wide"><div class="group">Variables</div><div id="dbg-vars" class="list"></div></div>
+        <div class="dbg-col wide"><div class="group">Output</div><pre id="dbg-out"></pre>
+          <div id="dbg-line"><span class="prompt">value of &gt;</span><input id="dbg-eval" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="an expression, e.g. weight * 2, then Enter"></div>
+        </div>
+      </div>
+    </div>
+    <div id="bottom-uses" class="bottom-body hidden"><div id="uses" class="list"><p class="muted" style="padding:6px 10px">Put the cursor on a name and press Shift+F12 (or long-press it and choose Find uses) to see everywhere it is used.</p></div></div>
   </section>
 
   <div id="infobar" aria-live="polite"></div>
@@ -153,6 +186,8 @@
 </div>
 <div id="complete" class="hidden" role="listbox"></div>
 <div id="tip" class="hidden"></div>
+<div id="ctxmenu" class="hidden" role="menu"></div>
 <script src="argon.js"></script>
+<script src="ide.js"></script>
 </body>
 </html>
