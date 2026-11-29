@@ -214,5 +214,38 @@ class TestAuditFixes(unittest.TestCase):
         self.assertIn("## Parity matrix", self.read("docs", "ENGINE.md"))
 
 
+class TestCheckerParts(unittest.TestCase):
+    """v2.8.2: the checker is a package of parts with the same public names."""
+
+    def test_same_names_and_every_rule_present(self):
+        import pulse.checker as C
+        for name in ("Checker", "check", "Symbols", "ClassInfo", "MethodInfo", "AgentInfo", "BUILTINS",
+                     "METHOD_ALIASES", "KNOWN_MODULES", "STDLIB_FUNCS", "DEPT_FUNCS", "ALERT_FUNCS", "ALERT_LEVELS"):
+            self.assertTrue(hasattr(C, name), name)
+        parts = ("core", "declarations", "type_rules", "unit_rules", "privacy", "contracts", "match_rules",
+                 "statements", "expressions", "calls")
+        seen = {}
+        for p in parts:
+            mod = __import__(f"pulse.checker.{p}", fromlist=["x"])
+            mixin = next(v for k, v in vars(mod).items() if k.endswith("Rules") and isinstance(v, type)
+                         and v.__module__ == mod.__name__)
+            self.assertIn(mixin, C.Checker.__mro__)
+            for m in vars(mixin):
+                if callable(vars(mixin)[m]) and not m.startswith("__"):
+                    self.assertNotIn(m, seen, f"{m} is in both {seen.get(m)} and {p}")
+                    seen[m] = p
+        self.assertGreater(len(seen), 100)
+        self.assertEqual(seen["check_bands"], "match_rules")
+        self.assertEqual(seen["declassify"], "privacy")
+
+    def test_checker_still_rejects_unsafe_programs(self):
+        from pulse import compile_source
+        from pulse.errors import CompileErrors
+        for src, kind in (("let x = 5 mg + 2 mL;\n", "UnitError"),):
+            with self.assertRaises(CompileErrors) as cm:
+                compile_source(src, "t.pulse")
+            self.assertIn(kind, str([d.kind for d in cm.exception.diags]))
+
+
 if __name__ == "__main__":
     unittest.main()
