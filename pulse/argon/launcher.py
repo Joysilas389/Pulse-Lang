@@ -216,10 +216,12 @@ def windows_script() -> str:
     return (
         "$ErrorActionPreference = 'Stop'\n"
         "$sh = New-Object -ComObject WScript.Shell\n"
-        "$places = @([Environment]::GetFolderPath('Desktop'), "
-        "(Join-Path ([Environment]::GetFolderPath('Programs')) ''))\n"
+        "$menu = [Environment]::GetFolderPath('Programs')\n"
+        "if (-not $menu) { $menu = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs' }\n"
+        "$places = @([Environment]::GetFolderPath('Desktop'), $menu)\n"
         "foreach ($dir in $places) {\n"
         "  if (-not $dir) { continue }\n"
+        "  if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }\n"
         "  $lnk = $sh.CreateShortcut((Join-Path $dir 'Argon.lnk'))\n"
         "  $lnk.TargetPath = $env:ARGON_TARGET\n"
         "  $lnk.Arguments = $env:ARGON_ARGS\n"
@@ -308,7 +310,8 @@ def uninstall(sysname: str | None = None, out=print) -> list:
         if ps:
             r = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-Command",
                                 "foreach ($d in @([Environment]::GetFolderPath('Desktop'), "
-                                "[Environment]::GetFolderPath('Programs'))) { $p = Join-Path $d 'Argon.lnk'; "
+                                "[Environment]::GetFolderPath('Programs'), (Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs'))) "
+                                "{ if (-not $d) { continue }; $p = Join-Path $d 'Argon.lnk'; "
                                 "if (Test-Path $p) { Remove-Item $p; Write-Output $p } }"],
                                capture_output=True, text=True, timeout=60)
             gone = [line.strip() for line in r.stdout.splitlines() if line.strip()]

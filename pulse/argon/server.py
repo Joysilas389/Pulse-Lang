@@ -835,6 +835,7 @@ def main(folder: str = ".", port: int = 7700, open_browser: bool = True, app_mod
         print("Keep this window open while you use Argon. Press Ctrl+C here to stop it.")
     if open_browser:
         launcher.open_window(url)
+    app.last_seen = time.time()              # the idle clock starts now, not while starting up
     try:
         server.serve_forever()
     except KeyboardInterrupt:
