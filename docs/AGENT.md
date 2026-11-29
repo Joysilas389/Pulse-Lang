@@ -45,11 +45,13 @@ needs a model that supports tool calling; small local models may struggle with b
 
 1. Open the **Agent** tab on the right (on a phone: **Agent** at the bottom).
 2. Choose the model service and model.
-3. Choose how changes are applied:
+3. Set a **spending limit** in dollars (1 by default; empty for no limit). The agent stops
+   when it has spent that much, and you can raise the limit to let it go on.
+4. Choose how changes are applied:
    - **I review every change** (the default): nothing in your project changes until you accept it.
    - **Apply changes that pass Pulse's checks**: files that pass every check are saved for you as
      they are written; files with errors still wait for you.
-4. Say what to build and press **Start**.
+5. Say what to build and press **Start**.
 
 While it works you see:
 
@@ -61,6 +63,11 @@ While it works you see:
   output.
 - **Requests**: when it wants to install, uninstall, publish or retire a library, or commit
   to Git, it asks first. Press **Approve** or **Decline**.
+- **What it has spent**, next to its name: dollars and tokens so far, out of your limit.
+  When it reaches the limit it stops and asks; press **Raise the limit** to let it go on.
+- **Previews**: for a web app it starts the real `pulse app` or `pulse serve` and uses it
+  like a person would, filling in the forms or calling the api functions, and shows you
+  what came back.
 - **A walkthrough** at the end: what it changed, how it tested it, and what you should check.
 
 You can reply at any time in the box at the bottom, for example to ask for more, or to say
@@ -85,6 +92,22 @@ The number on the button counts the things waiting for you. The manager shows:
   stopped by an error, how far through its plan it is, and its last words. **Open** shows its
   feed, **Stop** stops it, **End** closes it (it asks first if changes are still waiting).
 - **Write project knowledge**, which opens `PULSE.md` (see below), creating it if needed.
+
+## What it costs
+
+Each agent counts the tokens its model uses and, for models whose price Argon knows, what
+they cost. Argon knows Anthropic's list prices for Claude (per million tokens: Opus 5.5
+$4 in / $20 out, Sonnet 5.5 $2 / $10, Haiku 5.5 $0.10 / $0.50, Fable 5.2 $8 / $40, with
+cheaper cached input). Models on your device (Ollama, LM Studio) are free. For other
+services, tell Argon the price in the terminal before starting it, in dollars per million
+input and output tokens:
+
+```sh
+export PULSE_AGENT_PRICE="2.50,10"
+```
+
+Without a price, Argon shows tokens only and a spending limit cannot apply. The figures are
+estimates from the published prices; your bill from the service is what counts.
 
 ## Review the changes
 
@@ -111,6 +134,32 @@ The agent can write a whole library and take it through its life:
 
 The same steps work in the terminal: see [writing a library](LIBRARIES.md#writing-a-library).
 
+## In the terminal: pulse agent
+
+The same agent works without a browser, which is handy in Termux:
+
+```sh
+cd ~/my-clinic
+export ANTHROPIC_API_KEY=sk-ant-...
+pulse agent "Write a paracetamol dose function for children, with tests"
+```
+
+It prints its plan and each step as it works and asks before installs, removals and
+commits (type `y` to approve). When it finishes a turn it lists the changed files:
+type `a` to accept every file that passes Pulse's checks, `e` to go through them one by one,
+`d` to see the diffs, or press Enter to leave them. Then type a follow-up, or press Enter to
+end. Type `limit 3` to raise the spending limit to $3 and let it continue.
+
+| Option | Meaning |
+| :--- | :--- |
+| `--provider NAME` | `claude`, `openai`, `gemini`, `openrouter`, `groq`, `deepseek`, `mistral`, `together`, `ollama`, `lmstudio` or `custom` (default: the first service with a key set) |
+| `--model NAME` | the model (default for Claude: `claude-opus-5-5`) |
+| `--limit DOLLARS` | stop when it has spent this much |
+| `--auto` | apply changes that pass every Pulse check without asking |
+| `--dir FOLDER` | the project (default: this folder) |
+
+Changes you don't accept are thrown away when it ends.
+
 ## What keeps it safe
 
 - **A private copy.** The agent works in a copy of your project. Your files change only when
@@ -121,7 +170,9 @@ The same steps work in the terminal: see [writing a library](LIBRARIES.md#writin
   units, patient-data privacy and AI safety. The result goes back to the model so it can fix
   the errors, and you see it next to the change.
 - **Safe running.** Its simulations write files only to a throwaway folder and never call the
-  internet or the AI model. Tests and the debugger run in the private copy.
+  internet or the AI model. Tests, previews and the debugger run in the private copy, and
+  previews get no AI keys, so they can never spend money.
+- **A spending limit.** It stops at the limit you set and asks before going further.
 - **You approve what matters.** Installing or removing libraries (unless you chose auto mode),
   publishing, retiring and Git commits always wait for your answer.
 - **Keys stay in the terminal.** Argon tells the page only *whether* a key is set.

@@ -668,6 +668,14 @@ def main(argv=None) -> int:
     p_argon.add_argument("folder", nargs="?", default=".")
     p_argon.add_argument("--port", type=int, default=7700)
     p_argon.add_argument("--no-browser", action="store_true", help="don't try to open a browser")
+    p_agent = sub.add_parser("agent", help="the coding agent in the terminal: it writes and checks Pulse for you")
+    p_agent.add_argument("task", nargs="?", help="what to build (asked if left out)")
+    p_agent.add_argument("--provider", help="model service: claude, openai, gemini, openrouter, groq, deepseek, "
+                         "mistral, together, ollama, lmstudio or custom (default: the first with a key set)")
+    p_agent.add_argument("--model", help="model name (default for Claude: claude-opus-5-5)")
+    p_agent.add_argument("--auto", action="store_true", help="apply changes that pass every Pulse check without asking")
+    p_agent.add_argument("--limit", type=float, metavar="DOLLARS", help="stop when it has spent this much (e.g. 2)")
+    p_agent.add_argument("--dir", default=".", help="the project folder (default: this folder)")
     p_explain = sub.add_parser("explain", help="explain an error kind, e.g. pulse explain UnitError")
     p_explain.add_argument("kind", nargs="?")
     sub.add_parser("version", help="print the Pulse version")
@@ -719,6 +727,9 @@ def main(argv=None) -> int:
     if ns.command == "argon":
         from .argon.server import main as argon_main
         return argon_main(ns.folder, ns.port, not ns.no_browser)
+    if ns.command == "agent":
+        from .argon.terminal_agent import run as agent_run
+        return agent_run(ns.dir, ns.task, ns.provider, ns.model, ns.auto, ns.limit)
     if ns.command == "explain":
         return cmd_explain(ns.kind)
     print(f"pulse {__version__}")

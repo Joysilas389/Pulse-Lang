@@ -10,12 +10,13 @@
   // ---- the Simulator / Agent switch --------------------------------------------------------
   function showRight(which) {
     $$("#right .rtabs button").forEach(b => b.classList.toggle("on", b.dataset.right === which));
-    const agent = which === "agent";
+    const agent = which === "agent", sim = which === "sim";
     $("#agent-view").classList.toggle("hidden", !agent);
-    $("#sim-tabs").classList.toggle("hidden", agent);
-    $("#sim-body").classList.toggle("hidden", agent);
-    $("#sim-status").classList.toggle("hidden", agent);
-    $("#right").classList.toggle("agent-on", agent);
+    $("#preview-view").classList.toggle("hidden", which !== "preview");
+    $("#sim-tabs").classList.toggle("hidden", !sim);
+    $("#sim-body").classList.toggle("hidden", !sim);
+    $("#sim-status").classList.toggle("hidden", !sim);
+    $("#right").classList.toggle("agent-on", !sim);
     if (agent && !A.providers.length) loadProviders();
     if (agent && A.id) setTimeout(() => $("#ag-input").focus({ preventScroll: true }), 0);
   }
@@ -61,12 +62,13 @@
   async function start() {
     const provider = $("#ag-provider").value, model = $("#ag-model").value.trim(), mode = $("#ag-mode").value;
     const task = $("#ag-task").value.trim();
+    const budget = $("#ag-limit").value.trim();
     if (!task) { $("#ag-task").focus(); return status("Say what the agent should build"); }
-    save("model." + provider, model); save("mode", mode);
+    save("model." + provider, model); save("mode", mode); save("limit", budget);
     for (const x of S.tabs) if (x.kind === "file" && (editor && editor.tab === x ? editor.ta.value : x.content) !== x.saved) await saveTab(x);
     $("#ag-start").disabled = true;
     try {
-      const r = await api("agent/start", { provider, model, mode, task });
+      const r = await api("agent/start", { provider, model, mode, task, budget });
       $("#ag-task").value = "";
       openSession(r.id, `${r.label} · ${r.mode === "auto" ? "auto-apply" : "review"}`);
       watchAll();
@@ -74,9 +76,35 @@
     finally { $("#ag-start").disabled = false; }
   }
   // ---- several agents ---------------------------------------------------------------------
+  // ---- what the agent has spent ---------------------------------------------------------------
+  const money = sp => {
+    if (!sp) return "";
+    const t = sp.tokens >= 1000 ? `${(sp.tokens / 1000).toFixed(1)}k tokens` : `${sp.tokens} tokens`;
+    if (sp.cost == null) return t;
+    return `$${sp.cost.toFixed(sp.cost < 1 ? 3 : 2)}${sp.budget ? " of $" + sp.budget.toFixed(2) : ""} · ${t}`;
+  };
+  function showSpend(sp) {
+    A.spend = sp;
+    const m = $("#ag-spend"); if (!m) return;
+    m.textContent = money(sp);
+    m.classList.toggle("near", !!(sp && sp.budget && sp.cost != null && sp.cost >= sp.budget * 0.8));
+    m.title = sp && sp.cost == null ? "The price of this model is unknown: set PULSE_AGENT_PRICE=\"input,output\" (dollars per million tokens) to count it" :
+      "What this agent has spent so far" + (sp && sp.budget ? "; it stops at the limit" : "");
+  }
+  async function raiseLimit(id, current) {
+    const v = prompt("New spending limit in dollars (empty for no limit):", current ? (current * 2).toFixed(2) : "");
+    if (v === null) return;
+    try {
+      const sp = await api("agent/budget", { id, budget: v.trim().replace(/^\$/, "") });
+      if (id === A.id) { showSpend(sp); send("Continue where you stopped."); }
+      else api("agent/send", { id, text: "Continue where you stopped." }).catch(() => {});
+      refreshList();
+    } catch (e) { status(e.message); alert(e.message); }
+  }
+
   function openSession(id, label) {
-    Object.assign(A, { id, next: 0, changes: [], plan: null, toolRows: {}, busy: false });
-    $("#ag-feed").innerHTML = "";
+    Object.assign(A, { id, next: 0, changes: [], plan: null, toolRows: {}, busy: false, spend: null });
+    $("#ag-feed").innerHTML = ""; showSpend(null);
     $("#ag-label").textContent = label || "";
     $("#agent-setup").classList.add("hidden"); $("#agent-session").classList.remove("hidden");
     showRight("agent"); if (isMobile()) showView("agent");
@@ -110,7 +138,7 @@
   async function refreshList() {
     try {
       const r = await api("agent/list", {});
-      M.agents = r.agents; M.needs = r.needs_you; M.overlaps = r.overlaps; M.knowledge = r.knowledge; M.max = r.max;
+      M.agents = r.agents; M.needs = r.needs_you; M.overlaps = r.overlaps; M.knowledge = r.knowledge; M.max = r.max; M.spent = r.spent;
       $("#btn-agents-n").textContent = M.needs || "";
       if (!A.busy) $("#agent-badge").textContent = M.needs || pendingCount() || "";
       if (M.open) renderManager();
@@ -132,6 +160,12 @@
   function closeManagerIfOpen() {
     if (M.open) { $("#modal").classList.add("hidden"); }
   }
+  // The agent's last words on a manager card: escaped, with `code` styled and **bold** markers dropped.
+  function lastLine(text) {
+    const d = el("div", { class: "mg-last" });
+    d.innerHTML = esc(text).replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/`([^`\n]+)`/g, "<code>$1</code>");
+    return d;
+  }
   function renderManager() {
     if ($("#modal").classList.contains("hidden") || !$("#modal").classList.contains("manager")) { M.open = false; $("#modal").classList.remove("manager"); watchAll(); return; }
     const body = $("#modal-body"); body.innerHTML = "";
@@ -139,7 +173,8 @@
     body.append(el("div", { class: "row mg-top" },
       el("button", { class: "primary", onclick: () => { closeManagerIfOpen(); newAgent(); } }, "+ New agent"),
       el("button", { onclick: editKnowledge, title: "The notes every agent reads first" }, M.knowledge ? `Project knowledge (${M.knowledge})` : "Write project knowledge (PULSE.md)")));
-    body.append(el("p", { class: "muted mg-help", text: "Each agent works in its own private copy of the project, so several can work at once. Nothing reaches your files until you accept it." }));
+    body.append(el("p", { class: "muted mg-help", text: "Each agent works in its own private copy of the project, so several can work at once. Nothing reaches your files until you accept it." +
+      (M.spent ? ` All open agents together have spent $${M.spent.toFixed(M.spent < 1 ? 3 : 2)}.` : "") }));
     // what needs the person
     const needs = [];
     for (const r of M.agents) {
@@ -163,11 +198,14 @@
         el("div", { class: "mg-line" }, el("span", { class: "mg-dot" }), el("b", { text: r.title }), el("span", { class: "spacer" }),
           el("span", { class: "mg-state", text: STATE[r.state] || r.state })),
         el("div", { class: "muted mg-meta", text: `${r.label} · ${r.mode === "auto" ? "auto-apply" : "review"}` +
-          (r.plan[1] ? ` · plan ${r.plan[0]}/${r.plan[1]}` : "") + (r.pending ? ` · ${r.pending} to review` : "") + (r.accepted ? ` · ${r.accepted} accepted` : "") }),
-        r.last ? el("div", { class: "mg-last", text: r.last }) : null);
+          (r.plan[1] ? ` · plan ${r.plan[0]}/${r.plan[1]}` : "") + (r.pending ? ` · ${r.pending} to review` : "") + (r.accepted ? ` · ${r.accepted} accepted` : "") +
+          (r.spend && r.spend.tokens ? ` · ${money(r.spend)}` : "") }),
+        r.last ? lastLine(r.last) : null);
       const btns = el("div", { class: "row" },
         el("button", { class: "mini primary", onclick: () => { closeManagerIfOpen(); openSession(r.id, `${r.label} · ${r.mode === "auto" ? "auto-apply" : "review"}`); } }, r.id === A.id ? "Showing" : "Open"));
       if (r.state === "working") btns.append(el("button", { class: "mini", onclick: () => api("agent/stop", { id: r.id }).then(refreshList) }, "Stop"));
+      if (r.spend && r.spend.budget && r.spend.cost != null && r.spend.cost >= r.spend.budget)
+        btns.append(el("button", { class: "mini", onclick: () => raiseLimit(r.id, r.spend.budget) }, "Raise limit"));
       btns.append(el("button", { class: "mini", onclick: () => endSession(r.id) }, "End"));
       card.append(btns);
       body.append(card);
@@ -199,7 +237,7 @@
     delete_file: "Deleted", check: "Checked", run_tests: "Ran tests in", simulate: "Simulated", debug: "Debugged",
     format: "Formatted", read_docs: "Read the docs:", update_plan: "Updated the plan", library_new: "Created library",
     library_check: "Checked library", library_install: "Install", library_remove: "Uninstall", library_publish: "Publish",
-    library_retire: "Retire", git_status: "Looked at Git", git_commit: "Commit", finish: "Finished",
+    library_retire: "Retire", git_status: "Looked at Git", git_commit: "Commit", finish: "Finished", preview: "Previewed",
   };
   function toolLine(ev) {
     const a = ev.args || {};
@@ -233,6 +271,13 @@
       }
       case "note": add(el("div", { class: "ag-note", text: ev.text })); break;
       case "error": add(el("div", { class: "ag-note err", text: ev.text })); break;
+      case "usage": showSpend(ev); break;
+      case "limit": {
+        const id = A.id;
+        add(el("div", { class: "ag-card action" }, el("div", { class: "ag-card-title", text: ev.text }),
+          el("div", { class: "row" }, el("button", { class: "primary", onclick: () => raiseLimit(id, ev.budget) }, "Raise the limit"))));
+        break;
+      }
       case "status":
         A.busy = ev.state === "working";
         $("#ag-stop").disabled = !A.busy;
@@ -271,7 +316,7 @@
       }
       add(card); return;
     }
-    const title = { tests: "Tests", simulation: "Simulation", library_check: "Library check" }[ev.kind] || ev.kind;
+    const title = { tests: "Tests", simulation: "Simulation", library_check: "Library check", preview: "Preview" }[ev.kind] || ev.kind;
     const card = el("div", { class: "ag-card art " + (ev.ok ? "good" : "bad") },
       el("div", { class: "ag-card-title" }, `${ev.ok ? "✓" : "✗"} ${title}: `, el("code", { text: ev.path || "" })),
       el("pre", { class: "hidden", text: ev.text || "" }));
@@ -408,5 +453,6 @@
   watchAll();
   $("#ag-review").addEventListener("click", openReview);
   const m = load("mode"); if (m) $("#ag-mode").value = m;
-  window.AGENT = { show: () => showRight("agent"), hide: () => showRight("sim") };
+  const lim = load("limit"); $("#ag-limit").value = lim === null ? "1" : lim;
+  window.AGENT = { show: () => showRight("agent"), hide: () => { if (!$("#preview-view").classList.contains("hidden")) return; showRight("sim"); }, showRight };
 })();
