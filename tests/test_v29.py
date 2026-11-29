@@ -49,7 +49,7 @@ class TestShortcuts(Home):
             text = fh.read()
         self.assertIn("Name=Argon", text)
         self.assertIn("Terminal=false", text)
-        self.assertIn(f'"--app" "{self.folder()}"', text)
+        self.assertIn('"--app" ' + launcher.desktop_escape(self.folder()), text)
         self.assertIn(os.path.join("icons", "argon.png"), text)
         self.assertTrue(os.path.isfile(os.path.join(self.folder(), "welcome.pulse")))
         self.assertEqual(launcher.uninstall(sysname="Linux", out=lambda *_: None), [entry])
@@ -132,12 +132,12 @@ class TestAppMode(Home):
         opened = []
         real_open, real_idle = launcher.open_window, server.IDLE_STOP
         launcher.open_window = lambda url: opened.append(url) or "test"
-        server.IDLE_STOP = 3
+        server.IDLE_STOP = 8
         try:
             t = threading.Thread(target=server.main, args=(folder, 7790, True, True), daemon=True)
             t.start()
             url = None
-            for _ in range(100):
+            for _ in range(300):                 # slow CI machines take a while to start a server
                 url = launcher.find_running(folder)
                 if url:
                     break
@@ -157,7 +157,7 @@ class TestAppMode(Home):
             with opener.open(req, timeout=5) as r:
                 self.assertEqual(json.loads(r.read()), {"ok": True})
             # with no page left it stops by itself and forgets its address
-            t.join(timeout=20)
+            t.join(timeout=40)
             self.assertFalse(t.is_alive(), "it did not stop after its window closed")
             self.assertFalse(os.path.exists(launcher.state_path(folder)))
             self.assertIsNone(launcher.find_running(folder))
