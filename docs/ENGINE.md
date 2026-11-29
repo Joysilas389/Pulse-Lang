@@ -46,8 +46,8 @@ tests, dates, clinical codes, JSON, files, HL7 v2, CSV and FHIR, and also:
   `decline`, `complete` and `responsible`;
 - **text tools**: `redact`, `mentions` and `extract`, with the same rules as before.
 
-`tools/engine_check.py` runs 188 programs (every guide example, every program in
-`examples/`, every library's tests) on both engines: all 188 give the same output and
+`tools/engine_check.py` runs 333 programs (every guide example, every program in
+`examples/`, every library's tests) on both engines: all 333 give the same output and
 errors, and none falls back to Python.
 
 ## The host bridge: the outside world
@@ -102,3 +102,30 @@ python tools/engine_check.py -v
 
 runs every guide example, every program in `examples/` and every library's tests on both
 engines and compares the results. CI runs it on every push; a single difference fails the run.
+
+For each program it compares the printed output, the test results, and any runtime error:
+its kind (such as `UnitError`, `PrivacyError` or `ContractViolation`), its message and its
+line. CI runs it with `--strict`, so a program the Rust engine can't run (a fallback) also
+fails the run. Programs the checker rejects are not run on either engine, because both share
+one checker; programs that need someone typing answers are skipped too. The summary line
+counts both.
+
+## Parity matrix
+
+What runs where, as of Pulse 2.8.1.
+
+| Part | Python engine | Rust engine | Checked by |
+| :--- | :---: | :---: | :--- |
+| Checking (units, privacy, safety cage, contracts, `match` bands, machines) | yes | shared (Python front end) | one implementation, nothing to drift |
+| The whole language, tests, audit log, events | yes | yes | `engine_check --strict`: 333 programs |
+| HL7 v2, CSV, JSON, dates, clinical codes | yes | yes | `engine_check` |
+| AI (`consult`), people (`form`, `choose`, `pick`, `confirm`), records, FHIR files, web requests | yes | through the host bridge (Python does only the outside call) | `engine_check`, `tests/test_engine.py` |
+| `pulse app`, `pulse serve`, `pulse call`, `pulse repl` | yes | not yet | the same results; they are not sped up |
+| `test` blocks that ask a person or open records | yes | not yet | `pytest` |
+
+**Why the Python engine stays.** The Python engine is the reference: it is what runs when Rust
+is not built (for example on a phone without the Rust toolchain), and the checker, which is
+where Pulse's safety guarantees live, is shared by both engines. Making Rust the only
+runtime would need the checker in Rust too, and a second checker would be a far bigger
+drift risk than a second runner. So the plan is the reverse: one checker, two runners, and
+`engine_check --strict` proving on every push that the runners agree.

@@ -12,3 +12,4 @@ examples/ehr/clinic.db
 *_safety.md
 pulse_modules/
 examples/clinical-trial/out/
+*.vsix

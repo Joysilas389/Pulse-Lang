@@ -228,9 +228,11 @@ class ArgonServer(unittest.TestCase):
         else:
             os.environ["PULSE_REGISTRY"] = cls.old_reg
 
-    def call(self, route, body=None, token=True, host="127.0.0.1"):
+    def call(self, route, body=None, token=True, host="127.0.0.1", origin=None):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
-        headers = {"Host": host}
+        headers = {"Host": host if ":" in host or host != "127.0.0.1" else f"127.0.0.1:{self.port}"}
+        if origin is not None:
+            headers["Origin"] = origin
         if token:
             headers["X-Argon-Token"] = self.app.token
         if body is not None:
@@ -264,6 +266,15 @@ class ArgonServer(unittest.TestCase):
 
     def test_other_hosts_refused(self):
         self.assertEqual(self.call("tree", host="evil.example")[0], 403)
+
+    def test_other_websites_refused(self):
+        own = f"http://127.0.0.1:{self.port}"
+        self.assertEqual(self.call("tree", origin=own)[0], 200)
+        for bad in ("https://evil.example", "null", f"http://127.0.0.1:{self.port + 1}",
+                    f"http://evil.example:{self.port}", f"https://127.0.0.1:{self.port}"):
+            self.assertEqual(self.call("tree", origin=bad)[0], 403, bad)
+            self.assertEqual(self.call("file", {"path": "x.pulse", "content": "x"}, origin=bad)[0], 403, bad)
+        self.assertFalse(os.path.exists(os.path.join(self.app.root, "x.pulse")))
 
     def test_page_served(self):
         c = http.client.HTTPConnection("127.0.0.1", self.port)

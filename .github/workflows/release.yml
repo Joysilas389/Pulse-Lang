@@ -1,0 +1,44 @@
+# Builds the VS Code extension and attaches it to a GitHub Release, so no binary lives in Git.
+# Runs when a version tag such as v2.8.1 is pushed, or by hand from the Actions tab.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create or update (for example v2.8.1)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  vsix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install the extension's runtime dependency (from package-lock.json)
+        run: cd editors/vscode && npm ci --omit=dev
+      - name: Build the .vsix
+        run: python tools/build_vsix.py
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          files=$(ls editors/vscode/*.vsix)
+          sha256sum $files > editors/vscode/SHA256SUMS.txt
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $files editors/vscode/SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" $files editors/vscode/SHA256SUMS.txt --title "Pulse $TAG" \
+              --notes "See docs/changelog.md for what changed. The .vsix is the VS Code extension."
+          fi

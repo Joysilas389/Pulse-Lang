@@ -27,13 +27,14 @@ use `python -m pulse lsp` (on Windows `py -m pulse lsp`) in the settings below.
 
 The Pulse extension adds colours, the language server and the [debugger](DEBUGGER.md).
 
-1. Download `pulse-lang-2.3.0.vsix` from the repository's `editors/vscode` folder (or use the
-   copy in your clone of Pulse-Lang).
+1. Download `pulse-lang-2.3.0.vsix` from the
+   [Releases page](https://github.com/Joysilas389/Pulse-Lang/releases). To build it from your
+   clone instead: `cd editors/vscode && npm ci --omit=dev`, then `python tools/build_vsix.py`.
 2. In VS Code open the **Extensions** view, click **...** at the top, choose
    **Install from VSIX...** and pick the file. Or, in a terminal:
 
    ```sh
-   code --install-extension editors/vscode/pulse-lang-2.3.0.vsix
+   code --install-extension pulse-lang-2.3.0.vsix
    ```
 
 3. Open a folder with `.pulse` files.
