@@ -100,14 +100,15 @@ class AssistMixin:
         return turn
 
     def _check_text(self, full: str, text: str) -> dict:
-        from ..lang import Analysis
+        from ..lang import Analysis, norm
+        mine = norm(full)
         try:
             an = Analysis(text, full)
         except RecursionError:
             return {"errors": 1, "warnings": 0, "problems": [{"severity": "error", "line": 1, "col": 1,
                                                                 "kind": "SyntaxError", "message": "nested too deeply"}]}
         probs = [{"severity": getattr(d, "severity", "error"), "line": d.line, "col": d.col, "kind": d.kind,
-                  "message": d.message, "hint": d.hint} for d in an.diagnostics if not d.file or d.file == full]
+                  "message": d.message, "hint": d.hint} for d in an.diagnostics if not d.file or norm(d.file) == mine]
         errors = sum(p["severity"] == "error" for p in probs)
         return {"errors": errors, "warnings": len(probs) - errors, "problems": probs[:30]}
 
