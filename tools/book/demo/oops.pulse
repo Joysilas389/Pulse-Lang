@@ -1,0 +1,8 @@
+// A slip the coding friend can explain
+var weight = 16 kg;
+var dose = weight * 15 mg/kg;
+
+if (dose > 1000) {
+    echo "too much";
+}
+echo dose;

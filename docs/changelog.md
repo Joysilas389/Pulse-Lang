@@ -3,6 +3,25 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9v).
 
+## v2.15
+
+**Pulse Notes, the Pulse book.** One downloadable PDF with the whole language, Argon and the
+use cases, laid out like the "notes" books programmers use for Java and PHP: a contents page
+with page numbers, numbered chapters and sections, and every example followed by its output.
+
+- Part I is the guide (chapter numbers kept, so "see chapter 11" still means chapter 11).
+  Part II is Argon: a new guided tour with pictures of the real Argon (`docs/book/argon-tour.md`),
+  then the Argon, debugger and agent manuals. Part III has each use case with what it prints,
+  its tests and its full source. The appendices are the command-line, install and library
+  references.
+- `python tools/build_book.py` builds it: the screenshots are taken from a running Argon, the
+  PDF is printed by Chromium, and the contents and the PDF bookmarks get each section's page.
+- GitHub builds it on every push and publishes it with Argon in the browser at
+  https://joysilas389.github.io/Pulse-Lang/pulse-notes.pdf, so anything new in Pulse or Argon is
+  in the next copy. The README links to it.
+- The examples in `docs/book/` are checked by `tools/guide_check.py` and `tools/engine_check.py`
+  like the rest of the docs; `tests/test_book.py` checks the book's structure.
+
 ## v2.14
 
 **Bug sweep.** Every example program was altered automatically tens of thousands of times
