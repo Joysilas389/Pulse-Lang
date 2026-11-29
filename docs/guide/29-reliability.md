@@ -155,7 +155,8 @@ example.pulse:10:35: runtime error [PhysiologicalLimit] Infusion.rate = 600 mL/h
 
 ## Rules for retry
 
-- The number of times is a whole number, at least 1. It may be a variable.
+- The number of times is a whole number, at least 1. It may be a variable: then it is checked
+  when the retry starts, and 0 or 2.5 stops the program with a `TypeError`.
 - `every` takes a time (`every 30 s`, `every 2 min`); `backoff` takes a plain number and
   can only follow `every`.
 - `break` and `continue` can't jump out of a retry block (a loop inside it can still use

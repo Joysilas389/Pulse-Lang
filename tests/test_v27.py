@@ -190,6 +190,24 @@ class Contracts(Base):
             b.add(0); b.add(4); echo b.n; b.add(7);"""
         self.same(src, ["4"], "ContractViolation")
 
+    def test_checked_after_finally_blocks(self):
+        # a finally block runs before the call is over, so it can break the invariant
+        src = """class Tank { Number level = 5;
+            invariant this.level >= 0 else "level below zero";
+            function Number drain(Number n) ensures result >= 0 {
+                try { return n; } finally { this.level -= n; }
+                return 0;
+            }
+            function void spill() {
+                try { if (true) { return; } } finally {
+                    try { echo "inner"; } finally { this.level = -1; }
+                }
+            } }
+            var t = new Tank();
+            echo t.drain(2); echo t.level; t.spill();"""
+        self.same(src, ["2", "3", "inner"], "ContractViolation")
+        self.same(src.replace("t.spill();", "t.drain(10);"), ["2", "3"], "ContractViolation")
+
     def test_invariant(self):
         src = """class Bag { mL volume; mL given = 0 mL;
                 invariant this.given <= this.volume else "over the bag";
@@ -333,6 +351,13 @@ class Retry(Base):
     LAB = """class Lab { Number fails; Number n = 0;
         function Text get() { this.n += 1; if (this.n <= this.fails) { throw "busy"; } return "ok"; } }
     """
+
+    def test_count_from_a_variable_is_checked(self):
+        for n in ("0", "-1", "1.5"):
+            src = "var n = " + n + ";\nretry n times { echo \"ran\"; }"
+            out, err = self.same(src, [], "TypeError")
+            self.assertIn("whole number of times", err[1])
+        self.same("var n = 2;\nretry n times { echo \"ran\"; }", ["ran"])
 
     def test_retries_until_it_works_and_waits(self):
         self.same(self.LAB + """var lab = new Lab(fails: 3);

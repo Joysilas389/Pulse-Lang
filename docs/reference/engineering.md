@@ -152,7 +152,8 @@ engines.
 retry COUNT times [every DELAY [backoff FACTOR]] { BODY } [else [(NAME)] { FALLBACK }]
 ```
 
-`COUNT` is a plain number (a literal must be a whole number of at least 1), `DELAY` a time,
+`COUNT` is a plain number, a whole number of at least 1 (checked before running for a literal,
+and with a `TypeError` when the retry starts otherwise), `DELAY` a time,
 `FACTOR` a plain number. The body runs up to `COUNT` times. An attempt that ends with a
 catchable error (as for `catch`) is followed, if attempts remain, by `wait(DELAY)` and the
 delay is multiplied by `FACTOR`. After the last attempt fails, the error continues, or, with
