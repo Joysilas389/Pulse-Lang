@@ -69,7 +69,9 @@ The **Agent** tab (next to **Simulator**) is an AI agent that writes Pulse for y
 or any other model service. It plans, writes, checks every change with Pulse, tests and
 simulates, then shows you each file to accept or reject. It can also write libraries and
 install, uninstall, publish or retire them, asking you first. Set your model's key in the
-terminal before starting Argon. See [the coding agent](AGENT.md).
+terminal before starting Argon. Several agents can work at once, each in its own copy of the
+project; the **Agents** button opens the Agent Manager, which lists everything waiting for
+you. See [the coding agent](AGENT.md).
 
 ## Find your way around the code
 

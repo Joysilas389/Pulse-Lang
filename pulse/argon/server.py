@@ -716,6 +716,10 @@ def make_handler(app: Argon):
                 return app.agent_send(d.get("id", ""), d.get("text", ""))
             if route == "agent/poll":
                 return app.agent_poll(d.get("id", ""), d.get("since", 0))
+            if route == "agent/list":
+                return app.agent_list()
+            if route == "agent/knowledge":
+                return app.agent_knowledge()
             if route == "agent/changes":
                 return app.agent_changes(d.get("id", ""))
             if route in ("agent/accept", "agent/reject"):

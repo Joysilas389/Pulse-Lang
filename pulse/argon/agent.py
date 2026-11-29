@@ -35,6 +35,7 @@ SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv", ".idea", ".
 COPY_EXT = (".pulse", ".md", ".json", ".csv", ".txt")
 MAX_COPY = 1_000_000
 MAX_ROUNDS = 80
+MAX_SESSIONS = 8
 WRITABLE_NAMES = ("pulse-lib.json", "pulse.json")
 KNOWLEDGE_FILES = ("PULSE.md", "AGENTS.md")
 
@@ -78,6 +79,11 @@ Rules you must follow:
 - Your changes go to a private copy of the project. The user reviews each changed file as a
   diff and accepts or rejects it. When you are done, call finish with a short walkthrough:
   what you changed, how you tested it, and anything the user must check or decide.
+- Other agents may be working on the same project at the same time, each in its own copy.
+  Keep your changes to what your task needs, so they are easy to review side by side.
+- If you learn something lasting about this project (a convention, a decision the user made,
+  a pitfall), propose adding it to PULSE.md, the project knowledge file every agent reads.
+  Keep it short and factual; the user reviews it like any other change.
 - Be brief in your messages to the user: they read them on a phone.""",
              "# Pulse cheat sheet\n\n" + cheat, "# Writing a Pulse library\n\n" + libs]
     if knowledge:
@@ -137,9 +143,14 @@ class AgentStop(Exception):
 
 
 class AgentSession:
-    def __init__(self, app, provider: str, model: str | None, mode: str = "review", conv=None):
+    def __init__(self, app, provider: str, model: str | None, mode: str = "review", conv=None, title: str = ""):
         self.app = app
         self.id = secrets.token_hex(6)
+        self.title = title or "Agent"
+        self.created = time.time()
+        self.last_text = ""
+        self.last_error = ""
+        self.finished = False
         self.mode = "auto" if mode == "auto" else "review"
         self.events: list = []
         self.lock = threading.RLock()
@@ -214,6 +225,40 @@ class AgentSession:
             ev["n"] = len(self.events)
             ev["t"] = time.time()
             self.events.append(ev)
+            if ev["type"] == "assistant":
+                self.last_text = ev["text"]
+            elif ev["type"] == "error":
+                self.last_error = ev["text"]
+            elif ev["type"] == "user":
+                self.last_error, self.finished = "", False
+            elif ev["type"] == "artifact" and ev.get("kind") == "walkthrough":
+                self.finished = True
+                self.last_text = ev.get("text", "")
+
+    def summary(self) -> dict:
+        """One line for the Agent Manager."""
+        with self.lock:
+            waiting = [{"id": i, "title": e["title"]} for i, e in
+                       ((ev["id"], ev) for ev in self.events if ev["type"] == "action")
+                       if i in self.decisions and not self.decisions[i]["event"].is_set()]
+            pending = [p for p, c in self.changes.items() if c["status"] == "pending"]
+            errors = sum(1 for p in pending if self.changes[p]["checker"]["errors"])
+            if waiting:
+                state = "waiting"
+            elif self.busy:
+                state = "working"
+            elif self.last_error:
+                state = "error"
+            elif self.finished:
+                state = "done"
+            else:
+                state = "idle"
+            plan_done = sum(1 for st in self.plan if st["status"] == "done")
+            return {"id": self.id, "title": self.title, "label": self.label, "mode": self.mode, "state": state,
+                    "waiting": waiting, "pending": len(pending), "pending_errors": errors,
+                    "accepted": sum(1 for c in self.changes.values() if c["status"] == "accepted"),
+                    "plan": [plan_done, len(self.plan)], "last": (self.last_error or self.last_text)[:300],
+                    "created": self.created, "files": sorted(pending)[:20]}
 
     def read(self, since: int):
         with self.lock:
@@ -855,8 +900,13 @@ class AgentMixin:
 
     def agent_start(self, provider: str, model: str, mode: str, task: str) -> dict:
         from .ide import ApiProblem
+        live = self._agents()
+        if len(live) >= MAX_SESSIONS:
+            raise ApiProblem(f"{MAX_SESSIONS} agents are open already; end one in the Agent Manager first")
+        title = next((ln.strip() for ln in (task or "").splitlines() if ln.strip()), "New agent")
+        title = title if len(title) <= 70 else title[:67] + "..."
         try:
-            s = AgentSession(self, provider, model or None, mode)
+            s = AgentSession(self, provider, model or None, mode, title=title)
         except LLMError as e:
             raise ApiProblem(str(e))
         self._agents()[s.id] = s
@@ -891,6 +941,28 @@ class AgentMixin:
                 return {"events": evs, "next": total, "busy": s.busy}
             time.sleep(0.05)
 
+    def agent_list(self) -> dict:
+        """Every open agent, newest first, and how many things wait for the user."""
+        rows = sorted((s.summary() for s in self._agents().values()), key=lambda r: -r["created"])
+        needs = sum(len(r["waiting"]) + (1 if r["pending"] and r["state"] != "working" else 0) for r in rows)
+        overlaps = {}
+        for r in rows:
+            for f in r["files"]:
+                overlaps.setdefault(f, []).append(r["id"])
+        return {"agents": rows, "needs_you": needs, "max": MAX_SESSIONS,
+                "overlaps": {f: ids for f, ids in overlaps.items() if len(ids) > 1},
+                "knowledge": next((k for k in KNOWLEDGE_FILES if os.path.isfile(os.path.join(self.root, k))), None)}
+
+    def agent_knowledge(self) -> dict:
+        """Create PULSE.md with a starter outline if the project has no knowledge file yet."""
+        for k in KNOWLEDGE_FILES:
+            if os.path.isfile(os.path.join(self.root, k)):
+                return {"path": k, "created": False}
+        path = os.path.join(self.root, KNOWLEDGE_FILES[0])
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(KNOWLEDGE_STARTER.format(name=os.path.basename(self.root)))
+        return {"path": KNOWLEDGE_FILES[0], "created": True}
+
     def agent_changes(self, aid: str) -> dict:
         return {"changes": self.agent(aid).change_list()}
 
@@ -920,3 +992,25 @@ class AgentMixin:
         if s:
             s.close()
         return {"ok": True}
+
+
+KNOWLEDGE_STARTER = """# {name}: notes for the coding agents
+
+Every Argon agent reads this file at the start of its work. Keep it short and true.
+
+## About this project
+
+- What it is for:
+- Who uses it:
+
+## Rules
+
+- Units we use (for example mL/hours for infusions, mg/kg for doses):
+- Guidelines to follow (for example WHO, NICE, our hospital formulary):
+- Names: (for example snake_case functions, one library per clinical topic)
+- Never:
+
+## Decisions
+
+- (dates and decisions the team has made)
+"""
