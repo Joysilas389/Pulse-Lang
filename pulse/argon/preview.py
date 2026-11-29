@@ -38,7 +38,7 @@ def free_port() -> int:
 class Preview:
     """One running `pulse app` / `pulse serve` process."""
 
-    def __init__(self, root: str, rel: str, mode: str, env: dict, mock: str | None = None, timeout: float = 20):
+    def __init__(self, root: str, rel: str, mode: str, env: dict, mock: str | None = None, timeout: float = 45):
         if mode not in ("app", "api"):
             raise PreviewError("mode is 'app' (a web page) or 'api' (api functions)")
         full = os.path.join(root, *rel.split("/"))
@@ -63,8 +63,9 @@ class Preview:
                     return
             except OSError:
                 time.sleep(0.15)
+        log = self.output().strip()
         self.stop()
-        raise PreviewError(f"the server did not start within {timeout:.0f} seconds")
+        raise PreviewError(f"the server did not start within {timeout:.0f} seconds" + (f":\n{log[-1500:]}" if log else ""))
 
     @property
     def url(self) -> str:
