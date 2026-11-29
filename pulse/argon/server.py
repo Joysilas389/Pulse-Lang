@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .. import __version__, compile_source
 from ..errors import CompileErrors, PulseError
+from .agent import AgentMixin
 from .ide import ApiProblem, DebugMixin, GitMixin, NavMixin
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -153,7 +154,7 @@ def clean_shell() -> list:
 
 
 # ---- the IDE backend -----------------------------------------------------------------
-class Argon(NavMixin, DebugMixin, GitMixin):
+class Argon(NavMixin, DebugMixin, GitMixin, AgentMixin):
     def __init__(self, root: str):
         self.root = os.path.realpath(root)
         self.token = secrets.token_urlsafe(24)
@@ -704,6 +705,27 @@ def make_handler(app: Argon):
                 return app.git_pull()
             if route == "git/init":
                 return app.git_init()
+            if route == "agent/providers":
+                return app.agent_providers()
+            if route == "agent/models":
+                return app.agent_models(d.get("provider", ""))
+            if route == "agent/start":
+                return app.agent_start(d.get("provider", ""), d.get("model", ""), d.get("mode", "review"),
+                                       d.get("task", ""))
+            if route == "agent/send":
+                return app.agent_send(d.get("id", ""), d.get("text", ""))
+            if route == "agent/poll":
+                return app.agent_poll(d.get("id", ""), d.get("since", 0))
+            if route == "agent/changes":
+                return app.agent_changes(d.get("id", ""))
+            if route in ("agent/accept", "agent/reject"):
+                return app.agent_review(d.get("id", ""), route.split("/")[1], d.get("path", ""), bool(d.get("force")))
+            if route == "agent/decide":
+                return app.agent_decide(d.get("id", ""), d.get("action", ""), bool(d.get("approve")))
+            if route == "agent/stop":
+                return app.agent_stop(d.get("id", ""))
+            if route == "agent/close":
+                return app.agent_close(d.get("id", ""))
             raise ApiError(404, "unknown API call")
 
         def _static(self, path):

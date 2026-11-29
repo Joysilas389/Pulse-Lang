@@ -111,21 +111,50 @@ leave `pulse_modules/` out; `pulse install` brings them back.
 
 ## Writing a library
 
+Pulse makes the starter files for you:
+
+```sh
+pulse lib new apgar -d "Apgar score at 1 and 5 minutes"
 ```
-apgar/
-  pulse-lib.json
-  apgar.pulse
-  apgar_test.pulse
-  README.md
+
+This creates `libs/apgar/` in your project:
+
+```
+libs/apgar/
+  pulse-lib.json      name, version, description, main file, files, dependencies
+  apgar.pulse         the library: declarations only (functions, classes, enums, const, agents)
+  apgar_test.pulse    its tests; it starts with import "apgar.pulse";
+  README.md           how to use it
 ```
 
 ```json
-{ "name": "apgar", "version": "1.0.0", "description": "Apgar score at 1 and 5 minutes",
+{ "name": "apgar", "version": "0.1.0", "description": "Apgar score at 1 and 5 minutes",
   "main": "apgar.pulse", "files": ["apgar.pulse", "apgar_test.pulse", "README.md"], "dependencies": {} }
 ```
 
-Test it with `pulse test apgar/apgar_test.pulse` (the test file does `import "apgar.pulse";`)
-and install it into a project with `pulse install ./apgar`.
+Then take it through its life:
 
-To publish it in the Pulse registry, copy the folder to `registry/packages/apgar/1.0.0/`,
-run `python -c "from pulse.packages import build_index; build_index('registry')"` and commit.
+| Step | Command | What it does |
+| :--- | :--- | :--- |
+| Check | `pulse lib check libs/apgar` | it compiles, only declares things, and every `*_test.pulse` passes |
+| Install | `pulse install ./libs/apgar` | use it in this project with `import apgar;` |
+| Uninstall | `pulse remove apgar` | takes it out of `pulse_modules/` and `pulse.json` |
+| Publish | `pulse publish libs/apgar` | adds this version to the registry so others can `pulse install apgar` |
+| Retire | `pulse retire apgar@0.1.0 --reason "wrong 5-minute score" --replacement apgar2` | new installs skip that version |
+
+Rules:
+
+- **A published version never changes.** To fix a library, raise `version` in
+  `pulse-lib.json` (for example `0.1.1`) and publish again. `pulse publish` refuses a library
+  that fails `pulse lib check`.
+- **Retiring doesn't delete.** Projects that pinned a retired version still install it, with
+  a warning that shows your reason. `pulse install apgar` picks the newest version that is
+  not retired. `pulse retire apgar` (no version) retires the whole library, and
+  `pulse retire apgar@0.1.0 --undo` brings a version back. `pulse libs` marks retired libraries.
+- **Where it publishes.** `pulse publish` and `pulse retire` write to the folder in
+  `PULSE_REGISTRY` if you set one, otherwise to the `registry/` folder of your Pulse
+  installation. To share a library with everyone, publish it in your clone of Pulse-Lang and
+  commit the `registry/` changes (or send a pull request).
+
+The [Argon agent](AGENT.md) can do all of these steps for you, asking before it installs,
+uninstalls, publishes or retires anything.

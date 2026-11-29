@@ -954,6 +954,8 @@ function showBottom(name) {
 function isMobile() { return matchMedia("(max-width: 820px)").matches; }
 function showView(v) {
   if (!isMobile()) return;
+  if (v === "agent") { if (window.AGENT) AGENT.show(); v = "right"; $$("#mobilenav button").forEach(b => b.classList.toggle("on", b.dataset.view === "agent")); ["left", "center", "right"].forEach(id => $("#" + id).classList.toggle("show", id === "right")); $("#app").classList.remove("view-bottom"); return; }
+  if (v === "right" && window.AGENT) AGENT.hide();
   $$("#mobilenav button").forEach(b => b.classList.toggle("on", b.dataset.view === v));
   ["left", "center", "right"].forEach(id => $("#" + id).classList.toggle("show", id === v));
   $("#app").classList.toggle("view-bottom", v === "bottom");

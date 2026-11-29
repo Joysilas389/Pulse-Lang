@@ -306,10 +306,60 @@ List the installed libraries and those available in the registry.
 pulse libs
 ```
 
+## pulse lib new
+
+Create a starter library (code, tests, README and `pulse-lib.json`). See
+[writing a library](LIBRARIES.md#writing-a-library).
+
+```
+pulse lib new NAME [--description TEXT] [--dir FOLDER]
+```
+
+It goes in `libs/NAME/` of the current project unless you give `--dir`.
+
+## pulse lib check
+
+Check that a library is ready to install or publish: its manifest is valid, its main file
+passes every Pulse check and only declares things, and every `*_test.pulse` file passes.
+Exit code 0 when it is ready, 1 with the problems otherwise.
+
+```
+pulse lib check FOLDER
+```
+
+## pulse publish
+
+Add a library version to a registry, so others can install it, and rebuild the registry's
+`index.json`. A library that fails `pulse lib check` is refused, and so is a version that is
+already published.
+
+```
+pulse publish FOLDER [--registry FOLDER]
+```
+
+The registry is `--registry`, else `PULSE_REGISTRY` (when it is a folder), else the
+`registry/` folder of this Pulse installation.
+
+## pulse retire
+
+Retire one version of a library, or the whole library, in a registry. New installs skip it;
+installing it by name still works, with a warning that shows the reason.
+
+```
+pulse retire NAME[@VERSION] --reason TEXT [--replacement NAME] [--registry FOLDER] [--undo]
+```
+
+| Option | Meaning |
+| :--- | :--- |
+| `NAME@VERSION` | one version; `NAME` alone retires every version |
+| `--reason TEXT` | why (required), shown to people who try to install it |
+| `--replacement NAME` | the library to use instead |
+| `--undo` | un-retire it |
+
 ## pulse argon
 
 Open the Argon IDE in your browser: a file tree, an editor that checks as you type, a live
-simulator, a debugger, a Git panel, a terminal and the guide. See [Argon](ARGON.md). The `argon` command does the
+simulator, a debugger, a Git panel, the coding agent, a terminal and the guide. See [Argon](ARGON.md). The `argon` command does the
 same.
 
 ```
@@ -361,4 +411,4 @@ pulse dap
 
 ## pulse version
 
-Print the Pulse version, for example `pulse 2.3.0`. `pulse --version` does the same.
+Print the Pulse version, for example `pulse 2.4.0`. `pulse --version` does the same.

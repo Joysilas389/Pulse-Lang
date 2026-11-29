@@ -380,6 +380,39 @@ def cmd_new(name: str) -> int:
     return 0
 
 
+def cmd_lib_tools(args) -> int:
+    """pulse lib new / lib check / publish / retire"""
+    from . import packages as P
+    try:
+        if args.command == "lib" and args.lib_command == "new":
+            parent = args.dir or os.path.join(P.find_project(os.getcwd()) or os.getcwd(), "libs")
+            folder = P.new_library(parent, args.name, args.description or "")
+            rel = os.path.relpath(folder)
+            print(f"created {rel}/ with {args.name}.pulse, {args.name}_test.pulse, README.md and {P.LIB_MANIFEST}")
+            print(f"next:  pulse lib check {rel}    then  pulse install ./{rel}")
+            return 0
+        if args.command == "lib" and args.lib_command == "check":
+            problems = P.check_library(args.folder)
+            if problems:
+                for p in problems:
+                    print(f"problem: {p}", file=sys.stderr)
+                return 1
+            meta, _ = P._from_folder(args.folder)
+            print(f"{meta['name']} {meta['version']} is ready: it compiles, only declares things, and its tests pass")
+            return 0
+        if args.command == "publish":
+            P.publish(args.folder, args.registry)
+            return 0
+        if args.command == "retire":
+            P.retire(args.spec, args.reason or "", args.replacement, args.registry, args.undo)
+            return 0
+    except P.PackageError as e:
+        print(f"pulse: {e}", file=sys.stderr)
+        return 1
+    print("pulse lib: use  pulse lib new NAME  or  pulse lib check FOLDER", file=sys.stderr)
+    return 2
+
+
 def cmd_libs(args) -> int:
     """pulse install / remove / libs / init"""
     from . import packages as P
@@ -417,6 +450,9 @@ def cmd_libs(args) -> int:
         print("\nAvailable (pulse install <name>):")
         for n, p in sorted(avail.items()):
             mark = " (installed)" if n in have else ""
+            note = P._retired(p, None) or P._retired(p, p.get("latest"))
+            if note:
+                mark += f" [retired: {note.get('reason', '')}" + (f"; use {note['replacement']}" if note.get("replacement") else "") + "]"
             print(f"  {n} {p.get('latest', '')}{mark}  {p.get('description', '')}")
         return 0
     except P.PackageError as e:
@@ -592,6 +628,23 @@ def main(argv=None) -> int:
     p_rm = sub.add_parser("remove", help="remove installed Pulse libraries")
     p_rm.add_argument("names", nargs="+")
     sub.add_parser("libs", help="list installed and available Pulse libraries")
+    p_lib = sub.add_parser("lib", help="write your own library: pulse lib new NAME, pulse lib check FOLDER")
+    lib_sub = p_lib.add_subparsers(dest="lib_command")
+    p_lib_new = lib_sub.add_parser("new", help="create a starter library (in libs/ of this project)")
+    p_lib_new.add_argument("name")
+    p_lib_new.add_argument("--description", "-d", help="one line saying what it does")
+    p_lib_new.add_argument("--dir", help="the folder to create it in (default: libs/ in this project)")
+    p_lib_check = lib_sub.add_parser("check", help="check a library is ready to install or publish")
+    p_lib_check.add_argument("folder")
+    p_pub = sub.add_parser("publish", help="add a library version to a registry so others can install it")
+    p_pub.add_argument("folder")
+    p_pub.add_argument("--registry", help="registry folder (default: PULSE_REGISTRY, else Pulse's own registry/)")
+    p_ret = sub.add_parser("retire", help="stop new installs of a library version (or of the whole library)")
+    p_ret.add_argument("spec", help="name@1.0.0 for one version, or name for every version")
+    p_ret.add_argument("--reason", "-r", help="why (shown to people who try to install it)")
+    p_ret.add_argument("--replacement", help="the library to use instead")
+    p_ret.add_argument("--registry", help="registry folder (default: PULSE_REGISTRY, else Pulse's own registry/)")
+    p_ret.add_argument("--undo", action="store_true", help="un-retire it")
     sub.add_parser("init", help="make this folder a Pulse project (creates pulse.json)")
     p_argon = sub.add_parser("argon", help="open the Argon IDE in your browser")
     p_argon.add_argument("folder", nargs="?", default=".")
@@ -641,6 +694,8 @@ def main(argv=None) -> int:
         return cmd_audit(ns.file, ns.out)
     if ns.command == "new":
         return cmd_new(ns.name)
+    if ns.command in ("lib", "publish", "retire"):
+        return cmd_lib_tools(ns)
     if ns.command in ("install", "remove", "libs", "init"):
         return cmd_libs(ns)
     if ns.command == "argon":

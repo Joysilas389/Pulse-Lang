@@ -27,6 +27,7 @@ work; press Ctrl+C there to stop Argon. `argon some/folder` opens another folder
 | **Docs** (left) | This guide, the language specification, the topic guide and installed libraries' READMEs. |
 | **Git** (left) | Your changes, commit, push and pull. See [Git](#git). |
 | **Editor** (middle) | Tabs, Pulse colours, line numbers, red underlines on errors (hover the red dot for the message). |
+| **Agent** (right) | The [coding agent](AGENT.md): it writes and tests Pulse for you; you accept or reject each changed file. |
 | **Simulator** (right) | Runs the program as you type and shows Output, Variables, Alerts, Doses, Files and the Audit log. |
 | **Run** (bottom) | Only your program's output, then "Process finished with exit code 0". When a program asks a question (`form()`, `confirm()`), type the answer in the line at the bottom. **Stop** and **Rerun** buttons. |
 | **Terminal** (bottom) | A clean shell in the project folder for commands like `pulse libs`. It does not read your personal startup files (`~/.bashrc`, `~/.profile`), so servers or banners they start stay out of Argon. |
@@ -61,6 +62,14 @@ variable's type and units (`d: mg [mass]`), a function's parameters, a class's f
 unit. If the value holds confidential patient data, the bar turns amber and says so: it
 cannot be printed, saved to a file or sent without `declassify()`. This works on phones too,
 where there is no mouse to hover with.
+
+## Coding agent
+
+The **Agent** tab (next to **Simulator**) is an AI agent that writes Pulse for you, with Claude
+or any other model service. It plans, writes, checks every change with Pulse, tests and
+simulates, then shows you each file to accept or reject. It can also write libraries and
+install, uninstall, publish or retire them, asking you first. Set your model's key in the
+terminal before starting Argon. See [the coding agent](AGENT.md).
 
 ## Find your way around the code
 

@@ -36,9 +36,10 @@ AI suggestions inside a safety cage, all **before** the program runs.
 | | |
 | :--- | :--- |
 | [Argon IDE](ARGON.md) | the browser IDE: live simulator, go to definition, rename, quick fixes, debugger and Git |
+| [Coding agent](AGENT.md) | the AI agent in Argon that writes, checks and tests Pulse with any model |
 | [Debugger](DEBUGGER.md) | breakpoints and stepping in Argon, VS Code and the terminal |
 | [Other editors](EDITORS.md) | the language server and the VS Code extension; Neovim, Helix and Emacs set-up |
-| [Libraries](LIBRARIES.md) | installing and writing libraries; the standard clinical libraries |
+| [Libraries](LIBRARIES.md) | installing, writing, publishing and retiring libraries; the standard clinical libraries |
 | [Rust engine](ENGINE.md) | the bytecode engine, the host bridge, and building it |
 | [PostgreSQL](POSTGRES.md) | sharing records between computers |
 
