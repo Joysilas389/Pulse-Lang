@@ -21,6 +21,7 @@
     <button class="tb" id="btn-debug" title="Debug: stop at breakpoints and step line by line (F5)">Debug</button>
     <button class="tb" id="btn-test" title="Run the file's tests">Test</button>
     <button class="tb" id="btn-doc" title="Clinical safety summary (pulse doc)">Safety doc</button>
+    <button class="tb" id="btn-agents" title="Agent Manager: every agent and what needs you">Agents <span id="btn-agents-n" class="badge"></span></button>
   </header>
 
   <div id="main">
@@ -121,13 +122,15 @@
             <option value="auto">Apply changes that pass Pulse's checks</option>
           </select></label>
           <label>What should it build? <textarea id="ag-task" rows="4" placeholder="e.g. Write a library for paediatric paracetamol dosing by weight, with tests"></textarea></label>
-          <button id="ag-start" class="primary">Start</button>
+          <div class="row"><button id="ag-start" class="primary">Start</button><button id="ag-back" class="hidden">Back to my agents</button></div>
         </div>
         <div id="agent-session" class="hidden">
           <div class="ag-head"><span id="ag-label"></span><span class="spacer"></span>
             <button id="ag-review" class="mini" title="Review the changed files">Changes <span id="ag-count" class="badge"></span></button>
             <button id="ag-stop" class="mini" title="Stop the agent">&#9632; Stop</button>
-            <button id="ag-new" class="mini" title="End this session and start a new one">New</button>
+            <button id="ag-all" class="mini" title="Agent Manager: every agent and what needs you">All</button>
+            <button id="ag-new" class="mini" title="Start another agent (this one keeps working)">+ New</button>
+            <button id="ag-end" class="mini" title="End this agent">End</button>
           </div>
           <div id="ag-feed"></div>
           <div id="ag-line"><textarea id="ag-input" rows="2" placeholder="Reply, comment on the plan, or ask for more (Ctrl+Enter)"></textarea><button id="ag-send" class="primary">Send</button></div>

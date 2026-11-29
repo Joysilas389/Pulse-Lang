@@ -67,23 +67,124 @@
     $("#ag-start").disabled = true;
     try {
       const r = await api("agent/start", { provider, model, mode, task });
-      Object.assign(A, { id: r.id, next: 0, changes: [], plan: null, toolRows: {} });
-      $("#ag-feed").innerHTML = "";
-      $("#ag-label").textContent = `${r.label} · ${r.mode === "auto" ? "auto-apply" : "review"}`;
-      $("#agent-setup").classList.add("hidden"); $("#agent-session").classList.remove("hidden");
       $("#ag-task").value = "";
-      poll(r.id);
+      openSession(r.id, `${r.label} · ${r.mode === "auto" ? "auto-apply" : "review"}`);
+      watchAll();
     } catch (e) { status(e.message); alert(e.message); }
     finally { $("#ag-start").disabled = false; }
   }
-  async function endSession() {
-    if (A.id) {
-      const waiting = A.changes.filter(c => c.status === "pending").length;
-      if (waiting && !confirm(`${waiting} change(s) are still waiting for review and will be thrown away. End the session?`)) return;
-      await api("agent/close", { id: A.id }).catch(() => {});
-    }
+  // ---- several agents ---------------------------------------------------------------------
+  function openSession(id, label) {
+    Object.assign(A, { id, next: 0, changes: [], plan: null, toolRows: {}, busy: false });
+    $("#ag-feed").innerHTML = "";
+    $("#ag-label").textContent = label || "";
+    $("#agent-setup").classList.add("hidden"); $("#agent-session").classList.remove("hidden");
+    showRight("agent"); if (isMobile()) showView("agent");
+    refreshChanges();
+    poll(id);
+  }
+  function newAgent() {
     A.id = null; A.changes = []; setCount();
     $("#agent-session").classList.add("hidden"); $("#agent-setup").classList.remove("hidden");
+    showRight("agent"); if (isMobile()) showView("agent");
+    $("#ag-back").classList.toggle("hidden", !M.agents.length);
+    setTimeout(() => $("#ag-task").focus(), 0);
+  }
+  async function endSession(id) {
+    id = id || A.id; if (!id) return;
+    const row = M.agents.find(r => r.id === id);
+    const waiting = id === A.id ? A.changes.filter(c => c.status === "pending").length : (row ? row.pending : 0);
+    if (waiting && !confirm(`${waiting} change(s) are still waiting for review and will be thrown away. End this agent?`)) return;
+    await api("agent/close", { id }).catch(() => {});
+    if (id === A.id) {
+      A.id = null; A.changes = []; setCount();
+      const next = M.agents.find(r => r.id !== id);
+      if (next) openSession(next.id, next.label); else newAgent();
+    }
+    await refreshList();
+  }
+
+  // ---- the Agent Manager --------------------------------------------------------------------
+  const M = { agents: [], needs: 0, timer: 0, open: false, overlaps: {}, knowledge: null };
+  const STATE = { working: "Working", waiting: "Needs your answer", idle: "Waiting for you", done: "Done", error: "Stopped with an error" };
+  async function refreshList() {
+    try {
+      const r = await api("agent/list", {});
+      M.agents = r.agents; M.needs = r.needs_you; M.overlaps = r.overlaps; M.knowledge = r.knowledge; M.max = r.max;
+      $("#btn-agents-n").textContent = M.needs || "";
+      if (!A.busy) $("#agent-badge").textContent = M.needs || pendingCount() || "";
+      if (M.open) renderManager();
+    } catch (e) { /* Argon may be restarting */ }
+  }
+  function watchAll() {
+    clearInterval(M.timer);
+    M.timer = setInterval(() => { if (M.agents.length || A.id || M.open) refreshList(); }, M.open ? 1500 : 3000);
+    refreshList();
+  }
+  const plainModal = showModal;
+  showModal = (title, html) => { $("#modal").classList.remove("manager"); M.open = false; plainModal(title, html); };  // eslint-disable-line no-global-assign
+  function openManager() {
+    plainModal("Agent Manager", "");
+    M.open = true;
+    $("#modal").classList.add("manager");
+    watchAll(); renderManager();
+  }
+  function closeManagerIfOpen() {
+    if (M.open) { $("#modal").classList.add("hidden"); }
+  }
+  function renderManager() {
+    if ($("#modal").classList.contains("hidden") || !$("#modal").classList.contains("manager")) { M.open = false; $("#modal").classList.remove("manager"); watchAll(); return; }
+    const body = $("#modal-body"); body.innerHTML = "";
+    $("#modal-title").textContent = `Agent Manager (${M.agents.length} of ${M.max || 8})`;
+    body.append(el("div", { class: "row mg-top" },
+      el("button", { class: "primary", onclick: () => { closeManagerIfOpen(); newAgent(); } }, "+ New agent"),
+      el("button", { onclick: editKnowledge, title: "The notes every agent reads first" }, M.knowledge ? `Project knowledge (${M.knowledge})` : "Write project knowledge (PULSE.md)")));
+    body.append(el("p", { class: "muted mg-help", text: "Each agent works in its own private copy of the project, so several can work at once. Nothing reaches your files until you accept it." }));
+    // what needs the person
+    const needs = [];
+    for (const r of M.agents) {
+      for (const w of r.waiting) needs.push(el("div", { class: "mg-need" }, el("b", { text: r.title }), el("span", { text: " asks: " + w.title }),
+        el("span", { class: "spacer" }),
+        el("button", { class: "primary mini", onclick: () => decideFor(r.id, w.id, true) }, "Approve"),
+        el("button", { class: "mini", onclick: () => decideFor(r.id, w.id, false) }, "Decline")));
+      if (r.pending && r.state !== "working") needs.push(el("div", { class: "mg-need" }, el("b", { text: r.title }),
+        el("span", { text: ` has ${r.pending} change(s) to review` + (r.pending_errors ? ` (${r.pending_errors} with errors)` : "") }),
+        el("span", { class: "spacer" }),
+        el("button", { class: "primary mini", onclick: () => { closeManagerIfOpen(); openSession(r.id, r.label); setTimeout(openReview, 400); } }, "Review")));
+    }
+    if (needs.length) { body.append(el("div", { class: "group", text: "Needs you" })); needs.forEach(n => body.append(n)); }
+    const overlaps = Object.entries(M.overlaps || {});
+    if (overlaps.length) body.append(el("div", { class: "mg-warn" }, "Several agents changed the same file: ",
+      ...overlaps.map(([f, ids]) => el("code", { text: `${f} (${ids.length})` })), ". Accept one, then ask the others to read it again."));
+    body.append(el("div", { class: "group", text: "Agents" }));
+    if (!M.agents.length) body.append(el("p", { class: "muted", text: "No agents yet. Start one with + New agent." }));
+    for (const r of M.agents) {
+      const card = el("div", { class: "mg-card " + r.state + (r.id === A.id ? " current" : "") },
+        el("div", { class: "mg-line" }, el("span", { class: "mg-dot" }), el("b", { text: r.title }), el("span", { class: "spacer" }),
+          el("span", { class: "mg-state", text: STATE[r.state] || r.state })),
+        el("div", { class: "muted mg-meta", text: `${r.label} · ${r.mode === "auto" ? "auto-apply" : "review"}` +
+          (r.plan[1] ? ` · plan ${r.plan[0]}/${r.plan[1]}` : "") + (r.pending ? ` · ${r.pending} to review` : "") + (r.accepted ? ` · ${r.accepted} accepted` : "") }),
+        r.last ? el("div", { class: "mg-last", text: r.last }) : null);
+      const btns = el("div", { class: "row" },
+        el("button", { class: "mini primary", onclick: () => { closeManagerIfOpen(); openSession(r.id, `${r.label} · ${r.mode === "auto" ? "auto-apply" : "review"}`); } }, r.id === A.id ? "Showing" : "Open"));
+      if (r.state === "working") btns.append(el("button", { class: "mini", onclick: () => api("agent/stop", { id: r.id }).then(refreshList) }, "Stop"));
+      btns.append(el("button", { class: "mini", onclick: () => endSession(r.id) }, "End"));
+      card.append(btns);
+      body.append(card);
+    }
+  }
+  async function decideFor(aid, did, approve) {
+    try { await api("agent/decide", { id: aid, action: did, approve }); } catch (e) { status(e.message); }
+    refreshList(); if (aid === A.id) refreshChanges();
+  }
+  async function editKnowledge() {
+    try {
+      const r = await api("agent/knowledge", {});
+      closeManagerIfOpen();
+      await loadTree();
+      await openFile(r.path);
+      status(r.created ? `Created ${r.path}: fill it in; every agent reads it first` : `Every agent reads ${r.path} first`);
+    } catch (e) { status(e.message); }
   }
 
   // ---- the feed ------------------------------------------------------------------------------
@@ -138,6 +239,7 @@
         $("#right").classList.toggle("agent-busy", A.busy);
         $("#agent-badge").textContent = A.busy ? "…" : (pendingCount() || "");
         if (!A.busy) { refreshChanges(); loadTree(); }
+        refreshList();
         break;
     }
   }
@@ -191,7 +293,7 @@
     try {
       const r = await api("agent/decide", { id: A.id, action: id, approve });
       if (r.error) status(r.error);
-      refreshChanges();
+      refreshChanges(); refreshList();
     } catch (e) { status(e.message); }
   }
 
@@ -297,7 +399,13 @@
   $("#ag-send").addEventListener("click", () => { send($("#ag-input").value); $("#ag-input").value = ""; });
   $("#ag-input").addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); $("#ag-send").click(); } });
   $("#ag-stop").addEventListener("click", () => A.id && api("agent/stop", { id: A.id }).catch(() => {}));
-  $("#ag-new").addEventListener("click", endSession);
+  $("#ag-new").addEventListener("click", newAgent);
+  $("#ag-end").addEventListener("click", () => endSession());
+  $("#ag-all").addEventListener("click", openManager);
+  $("#ag-back").addEventListener("click", () => { const r = M.agents[0]; if (r) openSession(r.id, r.label); });
+  $("#btn-agents").addEventListener("click", openManager);
+  $("#modal-close").addEventListener("click", () => { $("#modal").classList.remove("manager"); M.open = false; watchAll(); });
+  watchAll();
   $("#ag-review").addEventListener("click", openReview);
   const m = load("mode"); if (m) $("#ag-mode").value = m;
   window.AGENT = { show: () => showRight("agent"), hide: () => showRight("sim") };

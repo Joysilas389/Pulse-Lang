@@ -3,6 +3,15 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9t).
 
+## v2.5
+
+- **Agent Manager.** Run up to 8 coding agents at once, each in its own private copy of the
+  project. The **Agents** button shows how many things wait for you; the manager lists every
+  approval and review from all agents in one place, warns when two agents changed the same
+  file, and shows each agent's state, plan progress and last words (`docs/AGENT.md`).
+- **Write project knowledge.** One button creates and opens `PULSE.md`, the notes every agent
+  reads at the start; agents suggest lines to add when they learn something about the project.
+
 ## v2.4
 
 - **Coding agent in Argon.** An AI agent that writes Pulse, and only Pulse, in a private copy

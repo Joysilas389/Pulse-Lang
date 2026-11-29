@@ -330,3 +330,25 @@ pre.gitmsg { white-space: pre-wrap; font: 12.5px var(--mono); }
 .rv-probs { padding: 4px 8px; font-size: 12px; }
 .rv-file pre.diff { margin: 0; border: none; border-radius: 0; max-height: 50vh; }
 .modal-box { max-width: min(980px, 96vw); }
+
+/* ---- Agent Manager ---- */
+#modal.manager .modal-box { width: min(900px, 96vw); }
+.mg-top { display: flex; gap: 6px; flex-wrap: wrap; }
+.mg-help { font-size: 12px; margin: 6px 0; }
+.mg-need { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--warn); border-radius: 6px; margin: 4px 0; font-size: 13px; flex-wrap: wrap; }
+.mg-need .spacer, .mg-line .spacer { flex: 1; }
+.mg-warn { color: var(--warn); font-size: 12.5px; margin: 6px 0; }
+.mg-warn code { margin: 0 3px; }
+.mg-card { border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px; margin: 6px 0; background: var(--bg); }
+.mg-card.current { border-color: var(--accent2); }
+.mg-line { display: flex; align-items: center; gap: 7px; }
+.mg-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+.mg-card.working .mg-dot { background: var(--info); animation: mgpulse 1.2s infinite; }
+.mg-card.waiting .mg-dot { background: var(--warn); } .mg-card.done .mg-dot { background: var(--ok); } .mg-card.error .mg-dot { background: var(--err); }
+.mg-state { font-size: 12px; color: var(--muted); }
+.mg-card.waiting .mg-state { color: var(--warn); } .mg-card.error .mg-state { color: var(--err); } .mg-card.done .mg-state { color: var(--ok); }
+.mg-meta { font-size: 12px; margin: 2px 0 0 16px; }
+.mg-last { font-size: 12.5px; margin: 4px 0 4px 16px; white-space: pre-wrap; max-height: 3.2em; overflow: hidden; }
+.mg-card .row { display: flex; gap: 6px; margin: 4px 0 0 16px; }
+#agent-setup .row { display: flex; gap: 6px; }
+@keyframes mgpulse { 50% { opacity: .35; } }
