@@ -189,8 +189,17 @@ class Server:
         return {"start": {"line": line - 1, "character": utf16_col(text, col)},
                 "end": {"line": line - 1, "character": utf16_col(text, col + length)}}
 
+    def uri_for(self, file: str) -> str:
+        """The URI the editor used for this file, if it opened it (on Windows the editor's spelling,
+        such as a short 8.3 name or a drive letter's case, can differ from the resolved path)."""
+        target = norm(file)
+        for u in list(self.docs):
+            if norm(uri_to_path(u)) == target:
+                return u
+        return path_to_uri(file)
+
     def loc(self, an: Analysis, loc) -> dict:
-        return {"uri": path_to_uri(loc.file), "range": self.range(an, loc.file, loc.line, loc.col, loc.length)}
+        return {"uri": self.uri_for(loc.file), "range": self.range(an, loc.file, loc.line, loc.col, loc.length)}
 
     def pos(self, an: Analysis, uri: str, p: dict) -> tuple:
         file = norm(uri_to_path(uri))
@@ -273,7 +282,7 @@ class Server:
                 raise ValueError(r["error"])
             changes = {}
             for file, locs in r["edits"].items():
-                changes[path_to_uri(file)] = [{"range": self.range(an, l.file, l.line, l.col, l.length),
+                changes[self.uri_for(file)] = [{"range": self.range(an, l.file, l.line, l.col, l.length),
                                                "newText": p["newName"]} for l in locs]
             return {"changes": changes}
         if method == "textDocument/documentSymbol":
@@ -361,7 +370,7 @@ class Server:
             for fx in an.quick_fixes(d):
                 edit = {"range": self.range(an, fx.file, fx.line, fx.col, fx.length), "newText": fx.new_text}
                 out.append({"title": fx.title, "kind": "quickfix", "isPreferred": fx.preferred,
-                            "diagnostics": [ld], "edit": {"changes": {path_to_uri(fx.file): [edit]}}})
+                            "diagnostics": [ld], "edit": {"changes": {self.uri_for(fx.file): [edit]}}})
         del want
         return out
 

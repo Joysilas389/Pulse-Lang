@@ -531,8 +531,26 @@ X-Pulse-User and X-Pulse-Pin (or HTTP Basic auth) matching the --staff file.""",
     "Forbidden": """The signed-in person's role is not one of the roles the api function was
 declared 'for', e.g.  api function chart(...): Child for "Doctor", "Nurse" { ... }""",
     "MissingCase": """A switch over an enum does not handle every value, e.g. a triage switch
-without 'queue'. Add the missing cases, or a 'default -> ...' case. Pulse insists because a
-forgotten case is a silent gap in care.""",
+without 'queue', or a match leaves values uncovered: an enum value without an arm, a gap
+between number bands such as 9 .. 11 and 12 .. 20 (what does 11.5 score?), or a match on Text
+without 'else'. Add the missing cases, write bands as 9 ..< 12 then 12 ..< 21 so they meet,
+or add 'default -> ...' / 'else -> ...'. Pulse insists because a forgotten case is a silent
+gap in care.""",
+    "BandOverlap": """Two bands of a match both cover some value, e.g. 90 mmHg .. 140 mmHg and
+140 mmHg .. 180 mmHg both cover 140. Then the order of the arms would decide the answer.
+Decide which band the edge belongs to and end the other with ..< (90 mmHg ..< 140 mmHg).""",
+    "ContractViolation": """A requires (what a function needs from its caller), an ensures (what it
+promises to return; 'result' is the value) or an invariant (what is always true of an object)
+was false. With numbers written in the call it is found before running. It can't be caught:
+a broken contract means the program is wrong. Fix the caller for requires; fix the function
+or class for ensures and invariant.""",
+    "MachineError": """A state machine can't work as written: a state can't be reached from the
+start, a non-final state has no way out (add an event, or mark it 'final'), an event leaves a
+final state, a state name is misspelt, an event is written twice, or code sets 'state' or
+'history' directly (call an event instead).""",
+    "TransitionError": """A machine event was called in a state it can't happen from, or its
+'when' guard was false. Check first with machine.can("event"), or handle it:
+  try { pump.pause(); } catch (e) { ... }""",
     "ConstError": """A 'const' was changed. Constants (const MAX_DAILY = 4 g;) can't be assigned
 again; use 'var' or 'let' for values that change.""",
     "CodeError": """A clinical code is not valid: an ICD-10 or ICD-11 code has the wrong shape, or a

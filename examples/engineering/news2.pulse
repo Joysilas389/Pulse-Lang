@@ -1,0 +1,109 @@
+// NEWS2-style early-warning scores for a ward, with every scoring table proven complete.
+// Run: pulse run examples/engineering/news2.pulse      (for learning, not for clinical use)
+
+class Obs {
+    String bed;
+    breaths/min rr limit 0 breaths/min .. 80 breaths/min;
+    percent spo2 limit 50 percent .. 100 percent;
+    mmHg sbp limit 30 mmHg .. 300 mmHg;
+    bpm hr limit 0 bpm .. 300 bpm;
+    degC temp limit 25 degC .. 45 degC;
+    Bool alert = true;
+    Bool oxygen = false;
+}
+
+function Number rr_points(Obs o) {
+    return match o.rr {
+        < 9 breaths/min                    -> 3
+        9 breaths/min ..< 12 breaths/min   -> 1
+        12 breaths/min ..< 21 breaths/min  -> 0
+        21 breaths/min ..< 25 breaths/min  -> 2
+        >= 25 breaths/min                  -> 3
+    };
+}
+
+function Number spo2_points(Obs o) {
+    return match o.spo2 {
+        < 92 percent               -> 3
+        92 percent ..< 94 percent  -> 2
+        94 percent ..< 96 percent  -> 1
+        >= 96 percent              -> 0
+    };
+}
+
+function Number sbp_points(Obs o) {
+    return match o.sbp {
+        < 91 mmHg             -> 3
+        91 mmHg ..< 101 mmHg  -> 2
+        101 mmHg ..< 111 mmHg -> 1
+        111 mmHg ..< 220 mmHg -> 0
+        >= 220 mmHg           -> 3
+    };
+}
+
+function Number hr_points(Obs o) {
+    return match o.hr {
+        < 41 bpm             -> 3
+        41 bpm ..< 51 bpm    -> 1
+        51 bpm ..< 91 bpm    -> 0
+        91 bpm ..< 111 bpm   -> 1
+        111 bpm ..< 131 bpm  -> 2
+        >= 131 bpm           -> 3
+    };
+}
+
+function Number temp_points(Obs o) {
+    return match o.temp {
+        < 35.1 degC              -> 3
+        35.1 degC ..< 36.1 degC  -> 1
+        36.1 degC ..< 38.1 degC  -> 0
+        38.1 degC ..< 39.1 degC  -> 1
+        >= 39.1 degC             -> 2
+    };
+}
+
+function Number news2(Obs o) ensures result >= 0 and result <= 20 {
+    var parts = [rr_points(o), spo2_points(o), sbp_points(o), hr_points(o), temp_points(o),
+                 match o.alert { true -> 0, false -> 3 },
+                 match o.oxygen { true -> 2, false -> 0 }];
+    return parts |> sum;
+}
+
+/// Any single parameter scoring 3 means at least an urgent review.
+function Bool red_flag(Obs o) {
+    return [rr_points(o), spo2_points(o), sbp_points(o), hr_points(o), temp_points(o),
+            match o.alert { true -> 0, false -> 3 }]
+        |> .any(p -> p == 3);
+}
+
+function Text response(Obs o) {
+    var s = news2(o);
+    var band = match s {
+        0 ..< 1  -> "routine"
+        1 ..< 5  -> "ward assessment"
+        5 ..< 7  -> "urgent review"
+        >= 7     -> "EMERGENCY"
+        else     -> "check the score"
+    };
+    if (band == "ward assessment" && red_flag(o)) {
+        band = "urgent review (single red score)";
+    }
+    return band;
+}
+
+var ward = [
+    new Obs(bed: "A1", rr: 16 breaths/min, spo2: 97 percent, sbp: 128 mmHg, hr: 76 bpm, temp: 36.9 degC),
+    new Obs(bed: "A2", rr: 22 breaths/min, spo2: 94 percent, sbp: 108 mmHg, hr: 104 bpm, temp: 38.3 degC),
+    new Obs(bed: "A3", rr: 11.5 breaths/min, spo2: 98 percent, sbp: 88 mmHg, hr: 64 bpm, temp: 36.5 degC),
+    new Obs(bed: "A4", rr: 29 breaths/min, spo2: 90 percent, sbp: 92 mmHg, hr: 134 bpm, temp: 39.4 degC,
+            oxygen: true),
+    new Obs(bed: "A5", rr: 18 breaths/min, spo2: 95 percent, sbp: 119 mmHg, hr: 88 bpm, temp: 37.4 degC,
+            alert: false)
+];
+
+echo "Bed  NEWS2  Response";
+for (Obs o : ward) {
+    echo "{o.bed}   {news2(o)}      " + response(o);
+}
+var emergencies = ward |> .filter(o -> news2(o) >= 7) |> .map(o -> o.bed);
+echo "Call the emergency team for: " + emergencies;

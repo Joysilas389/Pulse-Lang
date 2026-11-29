@@ -129,6 +129,21 @@ def generate(prog: A.Program, syms, title: str) -> str:
               "web requests and AI agents unless they are de-identified first.", ""]
         L += [f"- `{c}.{f}`" for c, f in conf]
 
+    machines = [c for c in classes if c.machine is not None]
+    classes = [c for c in classes if c.machine is None]
+    n_contracts = sum(len(f.requires) + len(f.ensures) for f in funcs) + \
+        sum(len(m.requires) + len(m.ensures) for c in classes + machines for m in c.methods) + \
+        sum(len(c.invariants) for c in classes)
+    L.insert(L.index(f"| Tests | {len(tests)} |"),
+             f"| Contracts (requires, ensures, invariant) | {n_contracts} |")
+    L.insert(L.index(f"| Tests | {len(tests)} |"), f"| State machines | {len(machines)} |")
+
+    def contracts(lines, m):
+        for c in m.requires:
+            lines.append(f"  - requires `{c.text}`" + (f", else {expr_text(c.message)}" if c.message is not None else ""))
+        for c in m.ensures:
+            lines.append(f"  - ensures `{c.text}`" + (f", else {expr_text(c.message)}" if c.message is not None else ""))
+
     if classes:
         L += ["", "## Records"]
         for c in classes:
@@ -147,11 +162,41 @@ def generate(prog: A.Program, syms, title: str) -> str:
                 L.append("")
             for m in c.methods:
                 L.append(f"- `{_sig(m)}`" + (" (private)" if m.private else "") + (f": {m.doc.splitlines()[0]}" if m.doc else ""))
+                contracts(L, m)
+            if c.invariants:
+                L += ["", "Invariants (always true of every object):"]
+                for inv in c.invariants:
+                    L.append(f"- `{inv.text}`" + (f", else {expr_text(inv.message)}" if inv.message is not None else ""))
+
+    if machines:
+        L += ["", "## State machines", "",
+              "Checked before running: every state can be reached, only final states have no way out, "
+              "and moves not listed here are refused (TransitionError). Every move is in the audit log."]
+        for c in machines:
+            mach = c.machine
+            finals = [n for n, _, _ in mach.finals]
+            L += ["", f"### {c.name}"]
+            _doc(L, c.doc)
+            L += ["", f"States: {', '.join(n for n, _, _ in mach.states)} (starts in `{mach.states[0][0]}`"
+                  + (f"; final: {', '.join(finals)}" if finals else "") + ")", "",
+                  "| Event | From | To | Only when |", "|---|---|---|---|"]
+            for ev in mach.events:
+                srcs = ", ".join("any state that is not final" if n == "*" else n for n, _, _ in ev.sources)
+                L.append(f"| {ev.name} | {srcs} | {ev.target} | {getattr(ev, 'guard_text', '') or ''} |")
+            if mach.enter:
+                L += ["", "On entering: " + ", ".join(f"`{st}`" for st in mach.enter)]
+            own = [f for f in c.fields if f.name not in ("state", "history")]
+            if own:
+                L += ["", "Fields: " + ", ".join(f"`{f.name}: {f.type}`" for f in own)]
 
     if funcs:
         L += ["", "## Functions"]
         for f in funcs:
             L += ["", f"### {f.name}", "", f"`{_sig(f)}`"]
+            if f.requires or f.ensures:
+                L.append("")
+                contracts(L, f)
+                L[-len(f.requires) - len(f.ensures):] = [x[2:] for x in L[-len(f.requires) - len(f.ensures):]]
             if f.api:
                 who = _names(f.api_roles) if f.api_roles else "any signed-in staff member"
                 L += ["", f"**Network api function.** Callable over HTTP and `pulse call` by: {who}."]

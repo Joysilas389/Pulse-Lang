@@ -1,0 +1,27 @@
+// Every mistake here is caught before the program runs: pulse check examples/errors/engineering_errors.pulse
+
+// a gap: what does a heart rate of 40.5 bpm score?
+function Number hr_points(bpm hr) {
+    return match hr {
+        <= 40 bpm         -> 3
+        41 bpm .. 50 bpm  -> 1
+        51 bpm .. 90 bpm  -> 0
+        > 90 bpm          -> 1
+    };
+}
+
+// an overlap: 140 mmHg is both normal and high
+function Text bp(mmHg sbp) {
+    return match sbp { < 90 mmHg -> "low", 90 mmHg .. 140 mmHg -> "normal", >= 140 mmHg -> "high" };
+}
+
+// a call that breaks the function's promise
+function mg dose(kg w) requires w > 0 kg and w <= 150 kg { return w * 15 mg/kg; }
+echo dose(1600 kg);
+
+// a machine with a dead end and a state that can never be reached
+machine Bed {
+    states free, occupied, cleaning, broken;
+    event admit: free -> occupied;
+    event discharge: occupied -> cleaning;
+}

@@ -15,6 +15,7 @@ functions and methods, see the [built-in function reference](../api/index.md).
 | [Functions](functions.md) | declaring functions, parameters and defaults, named arguments, recursion, `api` functions |
 | [Classes, protocols and objects](classes.md) | fields, `confidential`, `limit`, methods, inheritance, `super`, `private`, protocols |
 | [Agents and the safety cage](agents.md) | agents, `because`, constraints, `signoff by`, reviews, proposal statuses |
+| [Match, contracts, state machines, units, retry and pipelines](engineering.md) | `match` and band coverage, `requires`/`ensures`/`invariant`, `machine`, `unit`, `retry`, `\|>` |
 | [Departments, events, tests and doc comments](declarations.md) | `department`, `on`/`emit`, `test`/`assert`, `///` |
 | [Privacy rules](privacy.md) | what is confidential, outputs, de-identification, `declassify`, consent, secrets |
 | [Modules and libraries](modules.md) | `import "file"`, `import library;`, the `ehr` module |

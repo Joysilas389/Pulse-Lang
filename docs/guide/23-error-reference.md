@@ -11,8 +11,10 @@ can be handled with `try` and `catch` (chapter 10).
 | :--- | :--- | :--- |
 | [ArithmeticError](#arithmeticerror) | while, catchable | impossible arithmetic, such as dividing by zero |
 | [AssertionFailed](#assertionfailed) | while | an `assert` was false |
+| [BandOverlap](#bandoverlap) | before | two bands of a `match` both cover a value |
 | [CodeError](#codeerror) | before | an invalid ICD-10, ICD-11, LOINC or SNOMED CT code |
 | [ConstError](#consterror) | before | a constant was changed |
+| [ContractViolation](#contractviolation) | before or while | a `requires`, `ensures` or `invariant` was false |
 | [DataError](#dataerror) | while, catchable | data from outside couldn't be read into its type |
 | [Explainability](#explainability) | before | an agent answer without `because` |
 | [FhirError](#fhirerror) | before | a class can't be loaded from FHIR as written |
@@ -22,7 +24,8 @@ can be handled with `try` and `catch` (chapter 10).
 | [KeyError](#keyerror) | while, catchable | a map key that doesn't exist |
 | [LimitError](#limiterror) | before | a written value outside a field's `limit` |
 | [LoopLimit](#looplimit) | while | a loop that never ends |
-| [MissingCase](#missingcase) | before | a switch that forgets an enum value |
+| [MissingCase](#missingcase) | before | a switch or match that forgets a value |
+| [MachineError](#machineerror) | before | a state machine with an unreachable state, a dead end or an unknown state |
 | [ModelError](#modelerror) | while, catchable | the AI call failed or gave an unusable answer |
 | [NameError](#nameerror) | before | an unknown name |
 | [NominalTypeError](#nominaltypeerror) | before | two clinical types mixed up |
@@ -36,6 +39,7 @@ can be handled with `try` and `catch` (chapter 10).
 | [SecretInCode](#secretincode) | before | a password written in the program |
 | [SyntaxError](#syntaxerror) | before | Pulse can't read the code |
 | [Thrown](#thrown) | while, catchable | a `throw` nobody caught |
+| [TransitionError](#transitionerror) | while, catchable | a machine event that isn't allowed now |
 | [TypeError](#typeerror) | before | a value of the wrong kind |
 | [Unauthorized](#unauthorized) | while (api) | an api call without sign-in |
 | [UnitError](#uniterror) | before | units of different kinds mixed |
@@ -56,6 +60,14 @@ An `assert` was false, or `assert throws "Kind" { ... }` didn't get that error. 
 a test (chapter 19). **Fix:** either the program or the test is wrong; the message says
 which assertion.
 
+### BandOverlap
+
+Two bands of a `match` both cover some value, such as `90 mmHg .. 140 mmHg` and
+`140 mmHg .. 180 mmHg`, which both cover 140. The message names the value. If Pulse allowed
+it, the order of the arms would decide the answer. **Fix:** decide which band the edge
+belongs to and end the other band with `..<` (chapter 25). Also reported when the same value
+is matched twice.
+
 ### CodeError
 
 A clinical code is invalid. ICD-10 and ICD-11 codes have a fixed shape; LOINC and SNOMED
@@ -68,6 +80,15 @@ letters I or O), `LOINC("8310-5")`, `SNOMED("38341003")`. Codes read from data a
 
 A `const` was given a new value. **Fix:** if the value really needs to change, make it
 a `var`. If not, the code that changes it is the mistake.
+
+### ContractViolation
+
+A function's `requires` (what callers must give it), its `ensures` (what it promises to
+give back) or a class's `invariant` (what is always true of its objects) was false. When the
+call's arguments are written as numbers, Pulse finds it before running; otherwise the program
+stops at the contract. It can't be caught: a broken contract means the program is wrong.
+**Fix:** for `requires`, fix the caller; for `ensures` and `invariant`, fix the function or
+class. Chapter 26.
 
 ### DataError
 
@@ -124,8 +145,20 @@ A loop ran more than ten million times, or event handlers kept triggering each o
 
 ### MissingCase
 
-A `switch` over an enum doesn't handle every value. **Fix:** add the missing `case`, or
-a `default -> ...` if "everything else" really should be treated the same.
+A `switch` over an enum doesn't handle every value, or a `match` leaves some values
+uncovered: an enum value without an arm, a gap between number bands (the message gives an
+example value, such as 11.5 breaths/min between `9 .. 11` and `12 .. 20`), or a match on Text
+without `else`. **Fix:** add the missing `case` or arm, close the gap between bands with
+`..<` (chapter 25), or add a `default -> ...` / `else -> ...` if "everything else" really
+should be treated the same.
+
+### MachineError
+
+A `machine` can't work as written: a state can never be reached from the start, a state that
+isn't final has no event leading out of it (it would be stuck there), an event leaves a final
+state, a state name is misspelt, an event is written twice, or code assigns to `state` or
+`history` directly. **Fix:** the message names the state; add the missing event, mark the
+state `final`, or call an event instead of assigning. Chapter 27.
 
 ### ModelError
 
@@ -204,6 +237,14 @@ and the line before it.
 
 A `throw "message"` that no `catch` handled. **Fix:** wrap the call in `try { ... }
 catch (e) { ... }`, or fix whatever made it throw.
+
+### TransitionError
+
+A machine's event was called in a state it can't happen from, such as `result()` on a
+specimen that was rejected, or its `when` guard was false. The message names the event and
+the state, or quotes the guard. It is catchable, because a program may expect it (a button
+pressed twice). **Fix:** check first with `machine.can("event")`, or handle it with `try`.
+Chapter 27.
 
 ### TypeError
 

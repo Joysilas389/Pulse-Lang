@@ -186,6 +186,45 @@ doses_given(c, within: 24 hours)   total_given(c, within: 24 hours)   // inside 
 | `api function f(kg w): mg for "Nurse" { ... }` | a web function (`pulse serve`, `pulse call`) |
 | `http_get(url)`, `http_post(url, body: t, headers: m)` | call a web service |
 
+## Engineering for safety (25 to 29)
+
+<!-- run: no -->
+```pulse
+var points = match rr {                       // a value out; Pulse proves no gaps, no overlaps
+    < 9 breaths/min                  -> 3
+    9 breaths/min ..< 12 breaths/min -> 1     // ..< stops just before 12; .. includes both ends
+    >= 12 breaths/min                -> 0
+};
+match triage { emergency -> "now", priority, queue -> "later" }      // every enum value, or else ->
+
+function mg dose(kg w)
+    requires w > 0 kg else "weight must be positive"                 // the caller's promise
+    ensures result <= 1 g                                            // the function's promise
+{ return min(w * 15 mg/kg, 1 g); }
+class Bag { mL volume; mL given = 0 mL; invariant this.given <= this.volume; }
+
+machine Pump {
+    states idle, running, alarm, done;  final done;                  // first state = start
+    event start(mL/hours r): idle -> running when r > 0 mL/hours { this.rate = r; }
+    event stop: * -> done;                                           // * = any non-final state
+    on enter alarm { alert("check the line", level: "urgent"); }
+    mL/hours rate = 0 mL/hours;
+}
+pump.start(125 mL/hours);  pump.state  pump.history  pump.can("stop")  pump.is_final()
+
+unit gtt = 0.05 mL;   unit tablet;                                   // your own units
+retry 3 times every 2 s backoff 2 { ... } else (e) { ... }           // catchable errors only
+readings |> .filter(r -> r > 0 mL) |> sum |> round(0)                // x |> f(a) is f(x, a)
+```
+
+| Error | Means |
+| :--- | :--- |
+| `MissingCase` | a match leaves values uncovered (gives an example value) |
+| `BandOverlap` | two match bands both cover a value |
+| `ContractViolation` | a `requires`, `ensures` or `invariant` is false (can't be caught) |
+| `TransitionError` | an event not allowed in the current state, or a false `when` (can be caught) |
+| `MachineError` | a state that can't be reached, a dead end, an unknown state |
+
 ## Commands
 
 | Command | Does |
@@ -219,5 +258,11 @@ doses_given(c, within: 24 hours)   total_given(c, within: 24 hours)   // inside 
 | runtime error | a problem found while running, usually from data |
 | taint | how Pulse tracks confidential data as it flows |
 | verification | Pulse's check of the whole program before it runs |
+| band | a range of values in a table, such as 9 ..< 12 breaths/min |
+| contract | a promise written on a function or class: `requires`, `ensures`, `invariant` |
+| state machine | something that moves between named states by events, such as a pump |
+| backoff | waiting longer after each failed attempt |
+
+Next: [25. Matching values](25-match.md)
 
 Back to the start: [0. Start here](00-start-here.md)

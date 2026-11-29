@@ -77,8 +77,12 @@ Other words have a meaning only where they appear, and are otherwise ordinary na
 `new`, `switch`, `case`, `default`, `const`, `enum`, `protocol`, `interface`, `follows`,
 `implements`, `extends`, `private`, `protected`, `public`, `super`, `parent`, `api`,
 `department`, `staff`, `agents`, `on`, `when`, `emit`, `test`, `assert`, `throws`, `signoff`,
-`by`, `fhir`, `as`, `fn`, `echo`, and the type names (`int`, `String`, `List`, ...). Using
-them as names works but makes code harder to read.
+`by`, `fhir`, `as`, `fn`, `echo`, and, since 2.7, `match`, `requires`, `ensures`, `invariant`,
+`result`, `machine`, `states`, `final`, `event`, `enter`, `unit`, `retry`, `times`, `every`,
+`backoff`, and the type names (`int`, `String`, `List`, ...). Using them as names works but
+makes code harder to read.
+
+Symbols added in 2.7: `..<` (a range without its top, in `match`) and `|>` (the pipeline).
 Using a reserved word as a name is a `SyntaxError`.
 
 ## Numbers

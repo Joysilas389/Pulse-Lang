@@ -193,7 +193,7 @@ MAX_LOOP_ITERATIONS = 10_000_000
 
 # Errors a 'try { } catch (e) { }' block may handle. Safety stops (limits, the safety cage,
 # sign-off rules) and the loop limit can never be caught: they always end the run.
-CATCHABLE = {"Thrown", "DataError", "KeyError", "IndexError", "ArithmeticError", "ModelError"}
+CATCHABLE = {"Thrown", "DataError", "KeyError", "IndexError", "ArithmeticError", "ModelError", "TransitionError"}
 
 
 class BreakSignal(Exception):
@@ -707,7 +707,7 @@ class Interpreter:
             for item in prog.items:
                 if isinstance(item, A.Let) and item.const:
                     continue
-                if isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl, A.ProtocolDecl)):
+                if isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl, A.ProtocolDecl, A.UnitDecl)):
                     continue
                 self.exec(item, env)
         except BaseException:
@@ -767,6 +767,8 @@ class Interpreter:
                     "object": obj.cls.name, "field": fi.name,
                     "old": red if fi.confidential else fmt(old),
                     "new": red if fi.confidential else fmt(v), "line": s.line})
+                if getattr(s, "check_invariant", False):
+                    self.check_invariants(obj)
         elif isinstance(s, A.If):
             if self.eval(s.cond, env):
                 self.exec_block(s.then, Env(env))
@@ -876,6 +878,11 @@ class Interpreter:
                     self.fail(s, "SafetyViolation", f"require failed: {msg}")
         elif isinstance(s, A.ExprStmt):
             self.eval(s.expr, env)
+        elif isinstance(s, A.Fail):
+            self.fail(s, s.kind, fmt(self.eval(s.message, env)))
+        elif isinstance(s, A.Retry):
+            from .lowering import retry_statements
+            self.exec_block(retry_statements(s), Env(env))
         else:  # pragma: no cover
             raise AssertionError(type(s))
 
@@ -900,11 +907,48 @@ class Interpreter:
             frame.vars[pname] = self.coerce(v, ptype)
         if bound is not None:
             bound.update({pname: frame.vars[pname] for pname, _ in mi.params})
+        where = f"{mi.owner}.{mi.name}" if getattr(mi, "owner", None) else mi.name
+        decl = mi.decl
+        for c in decl.requires:
+            self.check_contract(c, where, frame)
+        value, trace = None, None
         try:
-            self.framed(f"{mi.owner}.{mi.name}" if getattr(mi, "owner", None) else mi.name, mi.decl.body, frame)
+            self.framed(where, decl.body, frame)
         except ReturnSignal as r:
-            return self.coerce(r.value, mi.ret), r.trace
-        return None, None
+            value, trace = self.coerce(r.value, mi.ret), r.trace
+        if decl.ensures:
+            post = Env(frame)
+            post.vars["result"] = value
+            for c in decl.ensures:
+                self.check_contract(c, where, post)
+        if isinstance(self_val, Instance) and not decl.private and mi.owner in self.syms.classes:
+            self.check_invariants(self_val)
+        return value, trace
+
+    def check_contract(self, c, where: str, env) -> None:
+        if not self.eval(c.cond, env):
+            msg = f"{where}: {fmt(self.eval(c.message, env))}" if c.message is not None else f"{where}: {c.kind} {c.text}"
+            self.fail(c, "ContractViolation", msg)
+
+    def invariants_of(self, ci) -> list:
+        cache = self.__dict__.setdefault("_invariants", {})
+        if ci.name not in cache:
+            out, c, seen = [], ci, set()
+            while c is not None and c.name not in seen:
+                seen.add(c.name)
+                out = list(c.decl.invariants) + out
+                c = self.syms.classes.get(c.parent) if c.parent else None
+            cache[ci.name] = out
+        return cache[ci.name]
+
+    def check_invariants(self, obj) -> None:
+        invs = self.invariants_of(obj.cls)
+        if invs:
+            env = Env()
+            env.vars["self"] = obj
+            env.vars[" owner"] = obj.cls.name
+            for c in invs:
+                self.check_contract(c, obj.cls.name, env)
 
     def call_agent(self, agent: AgentObj, mi: MethodInfo, call: A.Call, env) -> Proposal:
         inputs: dict = {}
@@ -1040,7 +1084,9 @@ class Interpreter:
                     v = self.coerce(v, fi.type)
                     self.check_limit(e.kwargs.get(fname, e), ci, fname, v, env)
                     fields[fname] = v
-                return self.new_instance(ci, fields)
+                inst = self.new_instance(ci, fields)
+                self.check_invariants(inst)
+                return inst
             if n in self.syms.agents:
                 return AgentObj(self.syms.agents[n])
             if n in ("ICD10", "ICD11", "LOINC", "SNOMED") and not env.has(n):
@@ -1978,7 +2024,32 @@ class Interpreter:
             return self.eval_call(e, env)
         if isinstance(e, A.Consult):
             return self.consult(e, env)
+        if isinstance(e, A.Match):
+            return self.match(e, env)
         raise AssertionError(type(e))
+
+    def compare(self, op: str, a, b) -> bool:
+        b2 = b.convert(a.units)
+        same = abs(a.value - b2.value) <= 1e-12 * max(abs(a.value), abs(b2.value))
+        return {"<": a.value < b2.value and not same, "<=": a.value <= b2.value or same,
+                ">": a.value > b2.value and not same, ">=": a.value >= b2.value or same}[op]
+
+    def match(self, e: A.Match, env):
+        v = self.eval(e.subject, env)
+        for arm in e.arms:
+            for p in arm.patterns:
+                if p.kind == "value":
+                    hit = self.equal(v, self.eval(p.value, env))
+                elif p.kind == "cmp":
+                    hit = self.compare(p.op, v, self.eval(p.value, env))
+                else:
+                    hit = self.compare(">=", v, self.eval(p.lo, env)) and \
+                        self.compare("<" if p.open_hi else "<=", v, self.eval(p.hi, env))
+                if hit:
+                    return self.eval(arm.body, env)
+        if e.default is not None:
+            return self.eval(e.default, env)
+        self.fail(e, "MissingCase", f"no arm of this match covers {fmt(v)}")
 
     def expect_for(self, t) -> Expect:
         if isinstance(t, InstT):

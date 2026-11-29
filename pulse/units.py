@@ -15,7 +15,7 @@ MASS, LENGTH, TIME, AMOUNT, IU, TEMP = "mass", "length", "time", "amount", "IU",
 _PRESSURE = {MASS: 1, LENGTH: -1, TIME: -2}
 
 # name -> (scale to base, dimension vector)
-UNITS: dict[str, tuple[float, dict[str, int]]] = {
+_BUILTIN_UNITS: dict[str, tuple[float, dict[str, int]]] = {
     # mass
     "kg": (1.0, {MASS: 1}), "g": (1e-3, {MASS: 1}), "mg": (1e-6, {MASS: 1}),
     "mcg": (1e-9, {MASS: 1}), "ng": (1e-12, {MASS: 1}),
@@ -48,6 +48,84 @@ UNITS: dict[str, tuple[float, dict[str, int]]] = {
     "GBP": (1.0, {"GBP": 1}), "NGN": (1.0, {"NGN": 1}), "KES": (1.0, {"KES": 1}),
 }
 CURRENCIES = ("GHS", "USD", "EUR", "GBP", "NGN", "KES")
+
+
+# ---- units a program declares itself (v2.7): unit gtt = 0.05 mL;  unit tablet; ----
+# Each compile starts a fresh table. It is kept per thread (a contextvar) so that editor
+# tools checking two programs at once don't see each other's units, and also as "the last
+# compiled program's units" for threads that never compiled anything (pulse serve).
+import contextvars as _cv
+
+_custom_var: _cv.ContextVar = _cv.ContextVar("pulse_custom_units", default=None)
+_last_custom: dict = {}
+
+
+def _custom() -> dict:
+    d = _custom_var.get()
+    return _last_custom if d is None else d
+
+
+def reset_custom_units() -> None:
+    """Forget the units declared by the previously compiled program."""
+    global _last_custom
+    _last_custom = {}
+    _custom_var.set(_last_custom)
+
+
+def custom_units() -> dict:
+    return dict(_custom())
+
+
+def define_unit(name: str, scale: float, dims: dict) -> str | None:
+    """Add a unit declared by the program. Returns an error message, or None."""
+    if name in _BUILTIN_UNITS:
+        return f"'{name}' is already a built-in unit"
+    old = _custom().get(name)
+    if old is not None and (abs(old[0] - scale) > 1e-12 * max(abs(scale), 1e-300) or old[1] != dims):
+        return f"unit '{name}' is declared twice with different sizes"
+    _custom()[name] = (scale, dict(dims))
+    return None
+
+
+class _UnitTable(dict):
+    """The built-in units plus the units the program declared. Reads like a dict."""
+
+    def _all(self) -> dict:
+        c = _custom()
+        return {**_BUILTIN_UNITS, **c} if c else _BUILTIN_UNITS
+
+    def __getitem__(self, k):
+        try:
+            return _BUILTIN_UNITS[k]
+        except KeyError:
+            return _custom()[k]
+
+    def __contains__(self, k) -> bool:
+        return k in _BUILTIN_UNITS or k in _custom()
+
+    def get(self, k, default=None):
+        return self[k] if k in self else default
+
+    def __iter__(self):
+        return iter(self._all())
+
+    def __len__(self) -> int:
+        return len(self._all())
+
+    def keys(self):
+        return self._all().keys()
+
+    def values(self):
+        return self._all().values()
+
+    def items(self):
+        return self._all().items()
+
+    def __repr__(self) -> str:
+        return repr(self._all())
+
+
+UNITS = _UnitTable()
 
 # Friendly names for common dimension vectors (used in error messages).
 _DIM_NAMES = {

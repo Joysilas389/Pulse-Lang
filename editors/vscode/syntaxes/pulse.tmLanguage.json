@@ -122,7 +122,7 @@
   "declarations": {
    "patterns": [
     {
-     "match": "\\b(class|agent|protocol|interface|enum|department)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+     "match": "\\b(class|agent|protocol|interface|enum|department|machine|unit)\\s+([A-Za-z_][A-Za-z0-9_]*)",
      "captures": {
       "1": {
        "name": "storage.type.pulse"
@@ -174,15 +174,15 @@
    "patterns": [
     {
      "name": "keyword.other.safety.pulse",
-     "match": "\\b(confidential|limit|constraint|require|review|object|because|signoff|by|fhir)\\b"
+     "match": "\\b(confidential|limit|constraint|require|review|object|because|signoff|by|fhir|requires|ensures|invariant)\\b"
     },
     {
      "name": "keyword.control.pulse",
-     "match": "\\b(if|else|elseif|while|for|foreach|in|as|break|continue|return|switch|case|default|try|catch|finally|throw|emit|on|when|assert|throws|test)\\b"
+     "match": "\\b(if|else|elseif|while|for|foreach|in|as|break|continue|return|switch|case|default|try|catch|finally|throw|emit|on|when|assert|throws|test|match|retry|times|every|backoff|event|enter)\\b"
     },
     {
      "name": "storage.type.pulse",
-     "match": "\\b(class|agent|action|function|fn|protocol|interface|enum|type|const|var|let|import|department|staff|agents|api|extends|inherits|implements|follows|new|private|protected|public|static|void)\\b"
+     "match": "\\b(class|agent|action|function|fn|protocol|interface|enum|type|const|var|let|import|department|staff|agents|api|extends|inherits|implements|follows|new|private|protected|public|static|void|machine|states|state|final|unit)\\b"
     },
     {
      "name": "keyword.operator.word.pulse",

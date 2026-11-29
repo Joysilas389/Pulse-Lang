@@ -8,6 +8,7 @@ to right.
 | Precedence | Operators | Meaning |
 | :--- | :--- | :--- |
 | 1 (lowest) | `c ? a : b` | conditional |
+| 1b | `x \|> f(...)` | pipeline: `f(x, ...)` ([details](engineering.md#the-pipeline-operator)) |
 | 2 | `or`, `\|\|` | logical or |
 | 3 | `and`, `&&` | logical and |
 | 4 | `not` | logical not (Pulse style) |
@@ -16,6 +17,8 @@ to right.
 | 7 | `*`, `/`, `%` | multiplication, division, remainder |
 | 8 | `-x`, `!x` | negation, logical not (Java style: binds tighter than `==`) |
 | 9 (highest) | `f(...)`, `x.name`, `x[i]`, `x.to(unit)` | call, member, index |
+
+`match subject { ... }` is an expression too: see [match](engineering.md#match).
 
 Use brackets when in doubt: `(500 mL) / (8 hours)`.
 

@@ -18,9 +18,12 @@ COMPOUND = {"+=": "+", "-=": "-", "*=": "*", "/=": "/"}
 
 
 class Parser:
-    def __init__(self, tokens: list[Token]):
+    def __init__(self, tokens: list[Token], src: str | None = None):
         self.toks = tokens
         self.i = 0
+        self.src = src
+        self._line_starts = None
+        self.arm_body = False      # inside a match arm: an operator on a new line starts the next arm
 
     # ---- helpers -------------------------------------------------------
     @property
@@ -65,6 +68,45 @@ class Parser:
     def skip_semis(self) -> None:
         while self.at_sym(";"):
             self.next()
+
+    def text_between(self, start: Token, end: Token) -> str:
+        """The source text from token `start` up to (not including) token `end`."""
+        if self.src is None:
+            return ""
+        if self._line_starts is None:
+            self._line_starts = [0]
+            for k, ch in enumerate(self.src):
+                if ch == "\n":
+                    self._line_starts.append(k + 1)
+
+        def off(t):
+            if t.kind == "EOF":
+                return len(self.src)
+            return self._line_starts[t.line - 1] + t.col - 1
+        return " ".join(self.src[off(start):off(end)].split())
+
+    def new_line_stop(self) -> bool:
+        return self.arm_body and self.tok.line != self.toks[self.i - 1].line
+
+    def at_word(self, word: str) -> bool:
+        return self.tok.kind == "IDENT" and self.tok.value == word
+
+    def contracts(self, kinds=("requires", "ensures")) -> tuple[list, list]:
+        """v2.7: 'requires cond [else "message"]' and 'ensures cond [else "message"]' after a
+        function's signature, before its body."""
+        req, ens = [], []
+        while self.tok.kind == "IDENT" and self.tok.value in kinds:
+            k = self.next()
+            start = self.tok
+            cond = self.expression()
+            text = self.text_between(start, self.tok)
+            msg = None
+            if self.at_kw("else"):
+                self.next()
+                msg = self.expression()
+            (req if k.value == "requires" else ens).append(A.Contract(k.line, k.col, k.value, cond, msg, text))
+            self.skip_semis()
+        return req, ens
 
     def skip_public(self) -> bool:
         """Member modifiers. 'public' changes nothing (members are public unless marked);
@@ -211,6 +253,17 @@ class Parser:
             decl = self.function_decl(api=True)
             decl.doc = decl.doc or t.doc
             return decl
+        if t.kind == "IDENT" and t.value == "unit" and _unit_decl_at(self.toks, self.i):
+            self.next()
+            name = self.next()
+            value = None
+            if self.at_sym("="):
+                self.next()
+                value = self.additive()
+            return A.UnitDecl(t.line, t.col, name.value, value)
+        if t.kind == "IDENT" and t.value == "machine" and self.peek().kind == "IDENT" and \
+                self.peek(2).kind == "SYMBOL" and self.peek(2).value == "{":
+            return self.machine_decl()
         if self.at_kw("import"):
             self.next()
             if self.at("STRING"):
@@ -243,9 +296,14 @@ class Parser:
             parent = self.ident("parent class name").value
         follows = self.follows_list()
         self.sym("{")
-        fields, methods = [], []
+        fields, methods, invariants = [], [], []
         while not self.at_sym("}"):
             mdoc = self.tok.doc
+            if self.at_word("invariant") and not (self.peek().kind == "SYMBOL" and self.peek().value in (":", "=", ";", "(")) \
+                    and not (self.peek().kind == "IDENT" and self.peek(2).kind == "SYMBOL" and self.peek(2).value in ("=", ";")):
+                invariants.append(self.invariant())
+                self.skip_semis()
+                continue
             hidden = self.skip_public()
             if self.at_kw("action"):
                 member = self.action_decl()
@@ -257,7 +315,102 @@ class Parser:
             (methods if isinstance(member, A.ActionDecl) else fields).append(member)
             self.skip_semis()
         self.sym("}")
-        return A.ClassDecl(t.line, t.col, name, parent, fields, methods, follows, doc)
+        return A.ClassDecl(t.line, t.col, name, parent, fields, methods, follows, doc, invariants)
+
+    def invariant(self) -> A.Contract:
+        k = self.next()
+        start = self.tok
+        cond = self.expression()
+        text = self.text_between(start, self.tok)
+        msg = None
+        if self.at_kw("else"):
+            self.next()
+            msg = self.expression()
+        return A.Contract(k.line, k.col, "invariant", cond, msg, text)
+
+    def machine_decl(self) -> A.MachineDecl:
+        """v2.7: a state machine. See pulse/machines.py for what it becomes."""
+        t = self.next()
+        name = self.ident("machine name").value
+        self.sym("{")
+        states, finals, events, fields, methods, enter = [], [], [], [], [], {}
+        while not self.at_sym("}"):
+            k = self.tok
+            mdoc = k.doc
+            if k.kind == "IDENT" and k.value in ("states", "state") and self.peek().kind == "IDENT":
+                self.next()
+                while True:
+                    st = self.ident("state name")
+                    states.append((st.value, st.line, st.col))
+                    if not self.at_sym(","):
+                        break
+                    self.next()
+            elif k.kind == "IDENT" and k.value == "final" and self.peek().kind == "IDENT":
+                self.next()
+                while True:
+                    st = self.ident("state name")
+                    finals.append((st.value, st.line, st.col))
+                    if not self.at_sym(","):
+                        break
+                    self.next()
+            elif k.kind == "IDENT" and k.value == "event" and self.peek().kind == "IDENT":
+                self.next()
+                ev = self.ident("event name")
+                params = self.params() if self.at_sym("(") else []
+                self.sym(":")
+                sources = []
+                while True:
+                    if self.at_sym("*"):
+                        self.next()
+                        sources.append(("*", k.line, k.col))
+                    else:
+                        st = self.ident("state name")
+                        sources.append((st.value, st.line, st.col))
+                    if not self.at_sym(","):
+                        break
+                    self.next()
+                self.sym("->")
+                target = self.ident("state name")
+                guard, guard_text, guard_pos = None, "", None
+                if self.at_word("when"):
+                    self.next()
+                    start = self.tok
+                    guard = self.expression()
+                    guard_text = self.text_between(start, self.tok)
+                    guard_pos = (start.line, start.col)
+                body = self.block() if self.at_sym("{") else None
+                e = A.MachineEvent(ev.line, ev.col, ev.value, params, sources, target.value, guard, body)
+                e.target_pos = (target.line, target.col)
+                e.guard_text = guard_text
+                e.guard_pos = guard_pos
+                e.doc = mdoc
+                events.append(e)
+            elif k.kind == "IDENT" and k.value == "on" and self.peek().kind == "IDENT" and self.peek().value == "enter":
+                self.next()
+                self.next()
+                st = self.ident("state name")
+                if st.value in enter:
+                    raise PulseError("SyntaxError", f"'on enter {st.value}' is written twice", st.line, st.col)
+                enter[st.value] = (self.block(), st.line, st.col)
+            elif self.at_sym(";"):
+                self.next()
+                continue
+            else:
+                hidden = self.skip_public()
+                if self.at_kw("action"):
+                    member = self.action_decl()
+                elif self.at_kw("function"):
+                    member = self.function_decl()
+                else:
+                    member = self.field_decl()
+                member.private, member.doc = hidden, mdoc
+                (methods if isinstance(member, A.ActionDecl) else fields).append(member)
+            self.skip_semis()
+        self.sym("}")
+        if not states:
+            raise PulseError("SyntaxError", f"machine {name} needs its states", t.line, t.col,
+                             "e.g. states idle, running, done;  (the first one is where it starts)")
+        return A.MachineDecl(t.line, t.col, name, states, finals, events, fields, methods, enter, t.doc)
 
     def protocol_decl(self) -> A.ProtocolDecl:
         t = self.next()
@@ -366,7 +519,8 @@ class Parser:
         if self.at_sym("->"):
             self.next()
             ret = self.type_ref()
-        return A.ActionDecl(t.line, t.col, name, params, ret, self.block())
+        req, ens = self.contracts()
+        return A.ActionDecl(t.line, t.col, name, params, ret, self.block(), requires=req, ensures=ens)
 
     def function_decl(self, api: bool = False) -> A.ActionDecl:
         """PHP / Java style: function name(params) [: Type] { }  or  function Type name(params) { }"""
@@ -405,7 +559,8 @@ class Parser:
                 if not self.at_sym(","):
                     break
                 self.next()
-        decl = A.ActionDecl(t.line, t.col, name, params, ret, self.block(), api, roles)
+        req, ens = self.contracts()
+        decl = A.ActionDecl(t.line, t.col, name, params, ret, self.block(), api, roles, requires=req, ensures=ens)
         decl.doc = t.doc
         return decl
 
@@ -587,6 +742,10 @@ class Parser:
             self.next()
             arg = self.expression()
             return A.ExprStmt(t.line, t.col, A.Call(t.line, t.col, A.Name(t.line, t.col, "print"), [arg], {}))
+        if t.kind == "IDENT" and t.value == "retry" and self.peek().line == t.line and \
+                (self.peek().kind == "NUMBER" or self.peek().kind == "IDENT" and self.peek(2).kind == "IDENT"
+                 and self.peek(2).value == "times"):
+            return self.retry_stmt()
         if self.at_kw("while"):
             self.next()
             cond = self.expression()
@@ -615,6 +774,32 @@ class Parser:
             self.kw("else")
             return A.Require(t.line, t.col, cond, self.expression())
         return self.simple_statement()
+
+    def retry_stmt(self) -> A.Retry:
+        """v2.7: retry 3 times [every 2 s [backoff 2]] { ... } [else [(e)] { ... }]"""
+        t = self.next()
+        times = self.additive()
+        if not self.at_word("times"):
+            b = self.tok
+            raise PulseError("SyntaxError", "write: retry 3 times { ... }", b.line, b.col)
+        self.next()
+        every = backoff = None
+        if self.at_word("every"):
+            self.next()
+            every = self.additive()
+            if self.at_word("backoff"):
+                self.next()
+                backoff = self.additive()
+        body = self.block()
+        var = fallback = None
+        if self.at_kw("else"):
+            self.next()
+            if self.at_sym("("):
+                self.next()
+                var = self.ident("error variable").value
+                self.sym(")")
+            fallback = self.block()
+        return A.Retry(t.line, t.col, times, every, backoff, body, var, fallback)
 
     def let_stmt(self) -> A.Let:
         return self.let_stmt_named(self.next())  # let / var
@@ -808,7 +993,7 @@ class Parser:
 
     # ---- expressions ---------------------------------------------------
     def expression(self):
-        cond = self.or_expr()
+        cond = self.pipe_expr()
         if self.at_sym("?"):                     # cond ? a : b
             t = self.next()
             then = self.expression()
@@ -816,16 +1001,44 @@ class Parser:
             return A.Ternary(t.line, t.col, cond, then, self.expression())
         return cond
 
+    def pipe_expr(self):
+        """v2.7: value |> f(args) is f(value, args); value |> f is f(value); value |> .m(args) is value.m(args)."""
+        left = self.or_expr()
+        while self.at_sym("|>"):
+            t = self.next()
+            if self.at_sym("."):
+                self.next()
+                name = self.tok
+                if name.kind not in ("IDENT", "KEYWORD"):
+                    raise PulseError("SyntaxError", "expected a method name after '|> .'", name.line, name.col)
+                self.next()
+                member = A.Member(name.line, name.col, left, name.value)
+                if self.at_sym("("):
+                    call = self.call_rest(member)
+                else:
+                    call = A.Call(name.line, name.col, member, [], {})
+                left = call
+                continue
+            target = self.postfix()
+            if isinstance(target, A.Call):
+                left = A.Call(target.line, target.col, target.func, [left] + target.args, target.kwargs)
+            elif isinstance(target, (A.Name, A.Member)):
+                left = A.Call(t.line, t.col, target, [left], {})
+            else:
+                raise PulseError("SyntaxError", "after '|>' write a function, e.g. |> round(1) or |> sum",
+                                 t.line, t.col)
+        return left
+
     def or_expr(self):
         left = self.and_expr()
-        while self.at_kw("or") or self.at_sym("||"):
+        while not self.new_line_stop() and (self.at_kw("or") or self.at_sym("||")):
             t = self.next()
             left = A.Binary(t.line, t.col, "or", left, self.and_expr())
         return left
 
     def and_expr(self):
         left = self.not_expr()
-        while self.at_kw("and") or self.at_sym("&&"):
+        while not self.new_line_stop() and (self.at_kw("and") or self.at_sym("&&")):
             t = self.next()
             left = A.Binary(t.line, t.col, "and", left, self.not_expr())
         return left
@@ -838,21 +1051,21 @@ class Parser:
 
     def comparison(self):
         left = self.additive()
-        while self.tok.kind == "SYMBOL" and self.tok.value in ("==", "!=", "<", "<=", ">", ">="):
+        while not self.new_line_stop() and (self.tok.kind == "SYMBOL" and self.tok.value in ("==", "!=", "<", "<=", ">", ">=")):
             t = self.next()
             left = A.Binary(t.line, t.col, t.value, left, self.additive())
         return left
 
     def additive(self):
         left = self.multiplicative()
-        while self.tok.kind == "SYMBOL" and self.tok.value in ("+", "-"):
+        while not self.new_line_stop() and (self.tok.kind == "SYMBOL" and self.tok.value in ("+", "-")):
             t = self.next()
             left = A.Binary(t.line, t.col, t.value, left, self.multiplicative())
         return left
 
     def multiplicative(self):
         left = self.unary()
-        while self.tok.kind == "SYMBOL" and self.tok.value in ("*", "/", "%"):
+        while not self.new_line_stop() and (self.tok.kind == "SYMBOL" and self.tok.value in ("*", "/", "%")):
             t = self.next()
             left = A.Binary(t.line, t.col, t.value, left, self.unary())
         return left
@@ -884,6 +1097,18 @@ class Parser:
                 else:
                     expr = A.Member(name_tok.line, name_tok.col, expr, name_tok.value)
             elif self.at_sym("(") and self.tok.line == prev_line:
+                expr = self.call_rest(expr)
+            elif self.at_sym("[") and self.tok.line == prev_line:
+                t = self.next()
+                idx = self.expression()
+                self.sym("]")
+                expr = A.Index(t.line, t.col, expr, idx)
+            else:
+                return expr
+
+    def call_rest(self, expr):
+        if True:
+            if True:
                 t = self.next()
                 args, kwargs = [], {}
                 while not self.at_sym(")"):
@@ -905,14 +1130,7 @@ class Parser:
                     if not self.at_sym(")"):
                         self.sym(",")
                 self.sym(")")
-                expr = A.Call(t.line, t.col, expr, args, kwargs)
-            elif self.at_sym("[") and self.tok.line == prev_line:
-                t = self.next()
-                idx = self.expression()
-                self.sym("]")
-                expr = A.Index(t.line, t.col, expr, idx)
-            else:
-                return expr
+                return A.Call(t.line, t.col, expr, args, kwargs)
 
     def primary(self):
         t = self.tok
@@ -968,12 +1186,19 @@ class Parser:
             return A.Member(t.line, t.col, A.SuperRef(t.line, t.col), name.value)
         if t.kind == "IDENT" and t.value == "consult" and self.peek().kind == "SYMBOL" and self.peek().value == "(":
             return self.consult()
+        if t.kind == "IDENT" and t.value == "match" and self.peek().line == t.line and \
+                not (self.peek().kind == "SYMBOL" and self.peek().value in ("=", ".", ")", ",", ";", "]", "}", "+=", "-=")):
+            m = self.match_expr()
+            if m is not None:
+                return m
         if t.kind == "IDENT":
             self.next()
             return A.Name(t.line, t.col, t.value)
         if self.at_sym("("):
             self.next()
+            saved, self.arm_body = self.arm_body, False
             e = self.expression()
+            self.arm_body = saved
             self.sym(")")
             return e
         if self.at_sym("["):
@@ -988,6 +1213,69 @@ class Parser:
         got = "end of file" if t.kind == "EOF" else repr(t.value)
         raise PulseError("SyntaxError", f"expected an expression, found {got}", t.line, t.col)
 
+
+    def match_expr(self):
+        """v2.7: match subject { pattern, pattern -> value ... else -> value }. Returns None
+        (cursor unchanged) when 'match' is just a name, e.g. a call match(x)."""
+        t = self.tok
+        save = self.i
+        self.next()
+        saved_flag, self.arm_body = self.arm_body, False
+        try:
+            subject = self.or_expr()
+        except PulseError:
+            self.i = save
+            return None
+        finally:
+            self.arm_body = saved_flag
+        if not self.at_sym("{"):
+            self.i = save
+            return None
+        self.next()
+        arms, default = [], None
+        while not self.at_sym("}"):
+            a = self.tok
+            if a.kind == "EOF":
+                raise PulseError("SyntaxError", "missing '}' at the end of match", t.line, t.col)
+            if self.at_kw("else") or (a.kind == "IDENT" and a.value == "_" and self.peek().kind == "SYMBOL"
+                                      and self.peek().value == "->"):
+                self.next()
+                self.sym("->")
+                if default is not None:
+                    raise PulseError("SyntaxError", "match has two 'else' arms", a.line, a.col)
+                default = self.arm_expression()
+            else:
+                pats = [self.pattern()]
+                while self.at_sym(","):
+                    self.next()
+                    pats.append(self.pattern())
+                self.sym("->")
+                arms.append(A.MatchArm(a.line, a.col, pats, self.arm_expression()))
+            while self.at_sym(",") or self.at_sym(";"):
+                self.next()
+        self.sym("}")
+        if not arms and default is None:
+            raise PulseError("SyntaxError", "match needs at least one arm", t.line, t.col)
+        return A.Match(t.line, t.col, subject, arms, default)
+
+    def arm_expression(self):
+        saved, self.arm_body = self.arm_body, True
+        try:
+            return self.expression()
+        finally:
+            self.arm_body = saved
+
+    def pattern(self) -> A.Pattern:
+        p = self.tok
+        if p.kind == "SYMBOL" and p.value in ("<", "<=", ">", ">="):
+            self.next()
+            return A.Pattern(p.line, p.col, "cmp", self.additive(), p.value)
+        lo = self.additive()
+        if self.at_sym("..") or self.at_sym("..<"):
+            open_hi = self.next().value == "..<"
+            hi = self.additive()
+            return A.Pattern(p.line, p.col, "range", lo=lo, hi=hi, open_hi=open_hi)
+        return A.Pattern(p.line, p.col, "value", lo)
 
     def try_lambda(self):
         """c -> expr,  (Child c) -> expr,  (a, b) -> expr,  fn($c) => expr   (only as call arguments)"""
@@ -1092,5 +1380,76 @@ class Parser:
         return A.Interp(t.line, t.col, parts)
 
 
+def _unit_decl_at(toks: list, i: int) -> bool:
+    """Is toks[i] the start of 'unit NAME = amount' or 'unit NAME;'?"""
+    t, n = toks[i], toks[min(i + 1, len(toks) - 1)]
+    after = toks[min(i + 2, len(toks) - 1)]
+    if not (t.kind == "IDENT" and t.value == "unit" and n.kind == "IDENT" and n.line == t.line):
+        return False
+    return (after.kind == "SYMBOL" and after.value in ("=", ";")) or after.kind == "EOF" or after.line != n.line
+
+
+def declare_units(toks: list) -> None:
+    """v2.7: register the units a file declares (top level) before parsing it, so that
+    '20 gtt/min' parses anywhere in the file."""
+    from .units import define_unit, dims_of, scale_of
+    depth = 0
+    for i, t in enumerate(toks):
+        if t.kind == "SYMBOL" and t.value == "{":
+            depth += 1
+        elif t.kind == "SYMBOL" and t.value == "}":
+            depth -= 1
+        elif depth == 0 and t.kind == "IDENT" and t.value == "unit" and _unit_decl_at(toks, i) \
+                and (i == 0 or toks[i - 1].kind == "SYMBOL" and toks[i - 1].value in (";", "}") or toks[i - 1].line != t.line):
+            name = toks[i + 1]
+            if name.value in KEYWORDS_OR_TYPES:
+                raise PulseError("SyntaxError", f"'{name.value}' can't be the name of a unit", name.line, name.col)
+            nxt = toks[i + 2]
+            if nxt.kind == "SYMBOL" and nxt.value == "=":
+                sub = Parser(toks)
+                sub.i = i + 3
+                got = _amount(sub.additive())
+                if got is None:
+                    raise PulseError("UnitError", f"unit {name.value} must be an amount of another unit",
+                                     name.line, name.col, f"e.g. unit {name.value} = 0.05 mL;")
+                value, umap = got
+                if value <= 0:
+                    raise PulseError("UnitError", f"unit {name.value} must be bigger than zero", name.line, name.col)
+                scale = value * scale_of(umap)
+                dims = dict(dims_of(umap))
+            else:
+                scale, dims = 1.0, {name.value: 1}
+            problem = define_unit(name.value, scale, dims)
+            if problem:
+                raise PulseError("UnitError", problem, name.line, name.col)
+
+
+def _amount(n):
+    """The value of a unit's amount: 0.05 mL, 1 mL / 60, 4.184 * 1000 kg*m^2/s^2."""
+    if isinstance(n, A.Num):
+        return n.value, dict(n.units or {})
+    if isinstance(n, A.Binary) and n.op in ("*", "/"):
+        a, b = _amount(n.left), _amount(n.right)
+        if a is None or b is None:
+            return None
+        if n.op == "/":
+            if b[0] == 0:
+                return None
+            units = dict(a[1])
+            for u, e in b[1].items():
+                units[u] = units.get(u, 0) - e
+            return a[0] / b[0], {u: e for u, e in units.items() if e}
+        units = dict(a[1])
+        for u, e in b[1].items():
+            units[u] = units.get(u, 0) + e
+        return a[0] * b[0], {u: e for u, e in units.items() if e}
+    return None
+
+
+KEYWORDS_OR_TYPES = {"Number", "Text", "Bool", "List", "Map", "Set", "Queue", "Date", "result"}
+
+
 def parse(src: str) -> A.Program:
-    return Parser(tokenize(src)).parse_program()
+    toks = tokenize(src)
+    declare_units(toks)
+    return Parser(toks, src).parse_program()

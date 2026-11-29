@@ -1,0 +1,75 @@
+// A laboratory interface: specimens tracked by a state machine, results fetched from an
+// unreliable lab system with retry and backoff, and the results summarised with pipelines.
+// Run: pulse run examples/engineering/lab_interface.pulse
+
+machine Specimen {
+    states collected, in_transit, received, resulted, rejected;
+    final resulted, rejected;
+
+    String id;
+    String test;
+    Text reason = "";
+
+    event send: collected -> in_transit;
+    event arrive: in_transit -> received;
+    event result: received -> resulted;
+    event reject(Text why): collected, in_transit, received -> rejected { this.reason = why; }
+}
+
+/// The lab system: busy for the first few requests, like a real one after a restart.
+class LabSystem {
+    Number busy_for;
+    Number requests = 0;
+
+    function mmol/L potassium(String id) {
+        this.requests += 1;
+        if (this.requests <= this.busy_for) {
+            throw "lab system busy";
+        }
+        return match id { "S1" -> 4.2 mmol/L, "S2" -> 5.9 mmol/L, "S3" -> 3.1 mmol/L, else -> 4 mmol/L };
+    }
+}
+
+function Text flag(mmol/L k) {
+    return match k {
+        < 3.5 mmol/L              -> "LOW"
+        3.5 mmol/L .. 5.3 mmol/L  -> "normal"
+        > 5.3 mmol/L              -> "HIGH"
+    };
+}
+
+var lab = new LabSystem(busy_for: 2);
+var specimens = [new Specimen(id: "S1", test: "U&E"), new Specimen(id: "S2", test: "U&E"),
+                 new Specimen(id: "S3", test: "U&E"), new Specimen(id: "S4", test: "U&E")];
+List<mmol/L> results = [];
+
+for (Specimen sp : specimens) {
+    sp.send();
+    if (sp.id == "S4") {
+        sp.reject("haemolysed");
+        continue;
+    }
+    sp.arrive();
+    retry 4 times every 5 s backoff 2 {
+        var k = lab.potassium(sp.id);
+        results.append(k);
+        sp.result();
+        echo "{sp.id}: K+ {k} " + flag(k);
+    } else (why) {
+        echo "{sp.id}: no result ({why}); phone the lab";
+    }
+}
+
+for (Specimen sp : specimens) {
+    var where = match sp.state {
+        collected, in_transit -> "on its way"
+        received              -> "in the lab"
+        resulted              -> "reported"
+        rejected              -> "REPEAT: " + sp.reason
+    };
+    echo "{sp.id} {sp.test}: {where}";
+}
+
+var abnormal = results |> .count(k -> flag(k) != "normal");
+echo "abnormal results: {abnormal} of " + results.length;
+echo "lab requests made: " + lab.requests + ", time spent waiting: " + now().to(s);

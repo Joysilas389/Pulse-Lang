@@ -32,6 +32,7 @@ class Exporter:
         self.host = False             # does the program need the host bridge?
         self.resolver = Checker()
         self.resolver.syms = syms
+        self.invariants = False
 
     def num_type(self, t):
         """A resolved number type as {"units": [[name, exp], ...], "tag": ...}, else None."""
@@ -78,6 +79,17 @@ class Exporter:
     def node(self, n):
         if n is None or isinstance(n, (bool, int, float, str)):
             return n
+        # v2.7: constructs the engine runs in their lowered form
+        if isinstance(n, A.Retry):
+            from .lowering import retry_statements
+            return self.node(self._block(n, retry_statements(n)))
+        if isinstance(n, A.Assign) and getattr(n, "check_invariant", False) and isinstance(n.target, A.Member):
+            again = A.ExprStmt(n.line, n.col, A.Call(n.line, n.col, A.Member(n.line, n.col, n.target.obj, "__invariant"), [], {}))
+            plain = A.Assign(n.line, n.col, n.target, n.expr)
+            for x in (again, plain):
+                if getattr(n, "file", None):
+                    x.file = n.file
+            return self.node(self._block(n, [plain, again]))
         if isinstance(n, (list, tuple)):
             return [self.node(x) for x in n]
         if isinstance(n, dict):
@@ -147,16 +159,43 @@ class Exporter:
         walk(body)
         return found
 
+    @staticmethod
+    def _block(at, stmts):
+        b = A.If(at.line, at.col, A.Bool(at.line, at.col, True), list(stmts), None)
+        if getattr(at, "file", None):
+            b.file = at.file
+        return b
+
     def method(self, mi):
+        body = mi.decl.body
+        decl = mi.decl
+        post = []
+        if self.invariants and mi.owner in self.syms.classes and not decl.private:
+            post = [A.ExprStmt(decl.line, decl.col, A.Call(decl.line, decl.col, A.Member(
+                decl.line, decl.col, A.SelfRef(decl.line, decl.col), "__invariant"), [], {}))]
+        if decl.requires or decl.ensures or post:
+            from .lowering import with_contracts
+            where = f"{mi.owner}.{mi.name}" if mi.owner else mi.name
+            body = with_contracts(body, decl.requires, decl.ensures, where, decl.ret, post)
         return {"name": mi.name, "owner": mi.owner,
                 "params": [{"name": pname, "num": self.num_type(ptype), "default": self.node(p.default)}
                            for (pname, ptype), p in zip(mi.params, mi.decl.params)],
                 "ret": self.num_type(mi.ret),
-                "body": self.node(mi.decl.body), "line": mi.decl.line,
+                "body": self.node(body), "line": mi.decl.line,
                 "file": getattr(mi.decl, "file", None)}
+
+    def invariant_method(self, cname):
+        """__invariant(): checks every invariant of the class (and its parents)."""
+        from .lowering import contract_check
+        invs = self.resolver.class_invariants(cname)
+        decl = self.syms.classes[cname].decl
+        return {"name": "__invariant", "owner": cname, "params": [], "ret": None,
+                "body": self.node([contract_check(c, cname) for c in invs]), "line": decl.line,
+                "file": getattr(decl, "file", None)}
 
     def program(self, prog) -> dict:
         s = self.syms
+        self.invariants = any(ci.decl.invariants for ci in s.classes.values())
         classes = {}
         for name, ci in s.classes.items():
             classes[name] = {
@@ -168,6 +207,9 @@ class Exporter:
                            for fn, fi in ci.fields.items()],
                 "methods": {mn: self.method(mi) for mn, mi in ci.methods.items()},
             }
+            if self.invariants:
+                classes[name]["methods"]["__invariant"] = self.invariant_method(name)
+                classes[name]["invariant"] = bool(self.resolver.class_invariants(name))
         all_methods = [(an, mn, mi) for an, ai in s.agents.items() for mn, mi in ai.methods.items()]
 
         def cons(c, by_method):
@@ -196,7 +238,7 @@ class Exporter:
             if isinstance(item, A.Let) and item.const:
                 consts.append(self.node(item))
             elif isinstance(item, (A.ClassDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport,
-                                   A.EnumDecl, A.TestDecl, A.ProtocolDecl)):
+                                   A.EnumDecl, A.TestDecl, A.ProtocolDecl, A.UnitDecl)):
                 continue
             elif isinstance(item, (A.AgentDecl, A.DepartmentDecl, A.OnDecl)):
                 continue

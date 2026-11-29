@@ -385,7 +385,7 @@ def _verify_compiles(folder: str, meta: dict, root: str) -> None:
                            f"({first.kind} at {os.path.basename(first.file or main)}:{first.line}: {first.message}); not installed")
     from . import ast as A
     for item in prog.items:
-        if not isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.EnumDecl, A.ProtocolDecl,
+        if not isinstance(item, (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.EnumDecl, A.ProtocolDecl, A.UnitDecl, A.MachineDecl,
                                  A.DepartmentDecl, A.OnDecl, A.Import, A.FileImport, A.TestDecl)) \
                 and not (isinstance(item, A.Let) and item.const):
             raise PackageError(f"{meta['name']}: a library may only declare things (classes, functions, agents, "
