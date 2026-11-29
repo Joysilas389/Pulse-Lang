@@ -132,6 +132,12 @@
   function closeManagerIfOpen() {
     if (M.open) { $("#modal").classList.add("hidden"); }
   }
+  // The agent's last words on a manager card: escaped, with `code` styled and **bold** markers dropped.
+  function lastLine(text) {
+    const d = el("div", { class: "mg-last" });
+    d.innerHTML = esc(text).replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/`([^`\n]+)`/g, "<code>$1</code>");
+    return d;
+  }
   function renderManager() {
     if ($("#modal").classList.contains("hidden") || !$("#modal").classList.contains("manager")) { M.open = false; $("#modal").classList.remove("manager"); watchAll(); return; }
     const body = $("#modal-body"); body.innerHTML = "";
@@ -164,7 +170,7 @@
           el("span", { class: "mg-state", text: STATE[r.state] || r.state })),
         el("div", { class: "muted mg-meta", text: `${r.label} · ${r.mode === "auto" ? "auto-apply" : "review"}` +
           (r.plan[1] ? ` · plan ${r.plan[0]}/${r.plan[1]}` : "") + (r.pending ? ` · ${r.pending} to review` : "") + (r.accepted ? ` · ${r.accepted} accepted` : "") }),
-        r.last ? el("div", { class: "mg-last", text: r.last }) : null);
+        r.last ? lastLine(r.last) : null);
       const btns = el("div", { class: "row" },
         el("button", { class: "mini primary", onclick: () => { closeManagerIfOpen(); openSession(r.id, `${r.label} · ${r.mode === "auto" ? "auto-apply" : "review"}`); } }, r.id === A.id ? "Showing" : "Open"));
       if (r.state === "working") btns.append(el("button", { class: "mini", onclick: () => api("agent/stop", { id: r.id }).then(refreshList) }, "Stop"));
