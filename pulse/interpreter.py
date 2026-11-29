@@ -329,6 +329,8 @@ def fmt(v) -> str:
 class Interpreter:
     def __init__(self, syms: Symbols, out=print, model=None, ask=None, user: dict | None = None):
         self.syms = syms
+        self.debug_hook = None              # the debugger: called before every statement (pulse debug)
+        self.frames: list = [["program", None]]   # [name, env] of each running function, for the debugger
         self.user = user                    # {"name": ..., "role": ...} of the person running it, if known
         self.store = None                   # saved records, after records("file.db")
         self.consts: dict = {}              # top-level 'const' values
@@ -699,6 +701,7 @@ class Interpreter:
     def run(self, prog: A.Program) -> None:
         env = Env()
         self.top_env = env
+        self.frames[0][1] = env
         self.init_consts(prog)
         try:
             for item in prog.items:
@@ -720,7 +723,17 @@ class Interpreter:
         for s in stmts:
             self.exec(s, env)
 
+    def framed(self, name: str, stmts, env) -> None:
+        """Run a function body as its own frame (the debugger shows the frames as a call stack)."""
+        self.frames.append([name, env])
+        try:
+            self.exec_block(stmts, env)
+        finally:
+            self.frames.pop()
+
     def exec(self, s, env) -> None:
+        if self.debug_hook is not None:
+            self.debug_hook(s, env)
         if isinstance(s, A.Let):
             v = self.eval(s.expr, env)
             if s.type is not None:
@@ -888,7 +901,7 @@ class Interpreter:
         if bound is not None:
             bound.update({pname: frame.vars[pname] for pname, _ in mi.params})
         try:
-            self.exec_block(mi.decl.body, frame)
+            self.framed(f"{mi.owner}.{mi.name}" if getattr(mi, "owner", None) else mi.name, mi.decl.body, frame)
         except ReturnSignal as r:
             return self.coerce(r.value, mi.ret), r.trace
         return None, None
@@ -919,7 +932,7 @@ class Interpreter:
             saved, self.violations = self.violations, []
             saved_cur, self.current = self.current, (p.source, getattr(c.type, "units", None))
             try:
-                self.exec_block(c.decl.body, frame)
+                self.framed(f"constraint {c.name}", c.decl.body, frame)
                 found = self.violations
             finally:
                 self.violations, self.current = saved, saved_cur
@@ -1210,7 +1223,7 @@ class Interpreter:
                     continue
                 ran += 1
                 try:
-                    self.exec_block(h.body, frame)
+                    self.framed(f"on {h.event}", h.body, frame)
                 except ReturnSignal:
                     pass
         finally:

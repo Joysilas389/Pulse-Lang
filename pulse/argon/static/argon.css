@@ -229,3 +229,57 @@ button:disabled { opacity: .45; cursor: default; }
   background: var(--bg2); border-top: 1px solid var(--line); white-space: pre-wrap; overflow: hidden; max-height: 4.2em; }
 #infobar:empty { display: none; }
 #infobar.phi { color: #b45309; }
+
+/* ---- navigation, quick fixes, debugger and Git (ide.js) ---- */
+.gutter { cursor: pointer; }
+.gutter .gl.bp::after { content: ""; position: absolute; left: 3px; top: 5px; width: 10px; height: 10px; border-radius: 50%; background: var(--err); box-shadow: 0 0 0 1px rgba(0,0,0,.4); }
+.gutter .gl.dl { color: #ffd34d; font-weight: 600; }
+.dbgline { position: absolute; left: 0; right: 0; height: var(--lh); background: rgba(255, 211, 77, .16); border-left: 3px solid #ffd34d; }
+.dbgline.err { background: rgba(242, 84, 91, .16); border-left-color: var(--err); }
+.usehit { position: absolute; height: var(--lh); background: rgba(90, 169, 240, .22); border-radius: 2px; }
+.usehit.decl { background: rgba(60, 207, 142, .25); }
+.prob .fixes { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+.fixbtn { font-size: 11.5px; padding: 1px 7px; border-color: var(--accent2); color: var(--accent); white-space: nowrap; }
+#ctxmenu { position: fixed; z-index: 70; min-width: 220px; background: #2b2f38; border: 1px solid var(--line); border-radius: 6px; padding: 4px; box-shadow: 0 6px 24px rgba(0,0,0,.45); display: flex; flex-direction: column; }
+#ctxmenu.hidden { display: none; }
+#ctxmenu button { text-align: left; border: none; background: none; padding: 6px 10px; border-radius: 4px; font-size: 13px; }
+#ctxmenu button:hover:not([disabled]), #ctxmenu button:focus { background: var(--sel); outline: none; }
+#ctxmenu .sep { height: 1px; background: var(--line); margin: 3px 0; }
+#uses .use { display: flex; gap: 8px; align-items: baseline; }
+#uses .use code { font: 12.5px var(--mono); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+#uses .use .loc { color: var(--muted); font: 12px var(--mono); min-width: 48px; }
+#uses .use .tag { display: inline; color: var(--ok); margin-left: auto; }
+#uses .group.file { text-transform: none; color: var(--fg); font-family: var(--mono); }
+#btn-debug.on { border-color: #ffd34d; color: #ffd34d; }
+.dbg-cols { display: flex; flex: 1; min-height: 0; }
+.dbg-col { display: flex; flex-direction: column; min-width: 140px; flex: 1; border-right: 1px solid var(--line); min-height: 0; }
+.dbg-col.wide { flex: 2; }
+.dbg-col:last-child { border-right: none; }
+.dbg-col .group { padding: 6px 10px 3px; color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; }
+#dbg-stack .item.on { background: var(--sel); }
+#dbg-vars .var { font: 12.5px var(--mono); white-space: pre-wrap; word-break: break-word; }
+#dbg-vars .nm { color: var(--info); } #dbg-vars .eq { color: var(--muted); } #dbg-vars .phi { color: var(--warn); }
+#dbg-out { flex: 1; margin: 0; padding: 4px 10px; overflow: auto; font: 12.5px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; user-select: text; -webkit-user-select: text; }
+#dbg-out .err { color: var(--err); } #dbg-out .val { color: var(--info); } #dbg-out .muted { color: var(--muted); }
+#dbg-line { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-top: 1px solid var(--line); }
+#dbg-line .prompt { color: var(--info); font-family: var(--mono); white-space: nowrap; }
+#dbg-line input { flex: 1; min-width: 0; }
+#bottom-debug { display: flex; flex-direction: column; }
+#bottom-debug.hidden { display: none; }
+.git-commit { display: flex; flex-direction: column; gap: 6px; padding: 6px 10px; }
+.git-commit textarea { font: 13px var(--ui); color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; resize: vertical; }
+button.primary { background: var(--accent2); border-color: var(--accent2); color: #fff; }
+button.mini { padding: 0 6px; font-size: 11.5px; }
+.git-group { display: flex; align-items: center; gap: 6px; }
+.git-group button { margin-left: auto; text-transform: none; }
+.gitfile { display: flex; align-items: center; gap: 6px; }
+.gitfile .nm { white-space: nowrap; }
+.gitfile .dir { display: inline !important; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.gitfile [class^="gl-"] { font: 600 11.5px var(--mono); width: 14px; text-align: center; }
+.gl-M { color: var(--warn); } .gl-A, .gl-N { color: var(--ok); } .gl-D { color: var(--err); } .gl-R, .gl-C { color: var(--info); } .gl-U { color: var(--err); }
+.commit code { color: var(--accent); }
+pre.diff { font: 12.5px/1.45 var(--mono); max-height: 70vh; overflow: auto; }
+pre.diff .add { color: var(--ok); } pre.diff .del { color: var(--err); } pre.diff .hunk { color: var(--info); } pre.diff .meta { color: var(--muted); }
+pre.gitmsg { white-space: pre-wrap; font: 12.5px var(--mono); }
+@media (max-width: 820px) { .dbg-cols { flex-direction: column; overflow: auto; } .dbg-col { border-right: none; border-bottom: 1px solid var(--line); min-height: 90px; } }
+#git-branch { text-transform: none; color: var(--accent); font-weight: 400; }

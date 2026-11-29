@@ -139,6 +139,7 @@ class Symbols:
     decls: list = field(default_factory=list)      # (name, T, line, file) of every variable, for Argon's completion
     declassified: list = field(default_factory=list)  # (file, line, col, reason) of every declassify(), for pulse audit
     tainted: set = field(default_factory=set)      # (name, line, file) of variables holding confidential data, for Argon
+    local_decls: list = field(default_factory=list)  # (file, line, col, name) of every local declaration, for editor tools
 
 
 @dataclass
@@ -147,6 +148,7 @@ class Var:
     taint: bool
     const: bool = False
     raw: bool = False      # holds a confidential field as it is (declassify() refuses it)
+    decl: tuple | None = None   # (file, line, col, name) where it was declared, for editor tools
 
 
 @dataclass
@@ -504,16 +506,24 @@ class Checker:
     def declare(self, node, name: str, t: T, taint: bool) -> None:
         if name in self.scopes[-1]:
             self.err(node, "NameError", f"'{name}' is already declared in this scope")
-        self.scopes[-1][name] = Var(t, taint)
+        decl = (getattr(node, "file", None), getattr(node, "line", 0), getattr(node, "col", 0), name)
+        self.scopes[-1][name] = Var(t, taint, decl=decl)
+        self.syms.local_decls.append(decl)
         self.syms.decls.append((name, t, getattr(node, "line", 0), getattr(node, "file", None)))
         if taint:
             self.syms.tainted.add((name, getattr(node, "line", 0), getattr(node, "file", None)))
 
-    def lookup(self, name: str) -> Var | None:
+    def lookup(self, name: str, node=None) -> Var | None:
+        v = None
         for s in reversed(self.scopes):
             if name in s:
-                return s[name]
-        return getattr(self, "global_consts", {}).get(name)
+                v = s[name]
+                break
+        if v is None:
+            v = getattr(self, "global_consts", {}).get(name)
+        if v is not None and node is not None and v.decl is not None:
+            node.ref_decl = v.decl          # what this name refers to (go to definition, rename)
+        return v
 
     # ---- bodies -------------------------------------------------------------
     def check_method(self, mi: MethodInfo, self_type: T | None, in_agent: bool = False) -> None:
@@ -802,7 +812,7 @@ class Checker:
         t, taint = self.expr(s.expr)
         taint = taint or self.ctx.pc_taint
         if isinstance(s.target, A.Name):
-            v = self.lookup(s.target.name)
+            v = self.lookup(s.target.name, s.target)
             if v is None:
                 self.err(s.target, "NameError", f"'{s.target.name}' is not declared; use 'let'",
                          did_you_mean(s.target.name, self.visible_names()))
@@ -1075,6 +1085,8 @@ class Checker:
             return ANY, False
         pci = self.syms.classes[ci.parent]
         mi = pci.methods.get(f.name)
+        if mi is not None:
+            f.ref_node, e.ref_params = mi.decl, mi.decl.params
         if mi is None:
             self.err(f, "NameError", f"parent class {ci.parent} has no action '{f.name}'",
                      did_you_mean(f.name, list(pci.methods)))
@@ -1090,7 +1102,7 @@ class Checker:
         return self.ctx.self_type, self.phi_type(self.ctx.self_type)
 
     def e_Name(self, e: A.Name):
-        v = self.lookup(e.name)
+        v = self.lookup(e.name, e)
         if v is not None:
             return v.type, v.taint or self.phi_type(v.type)
         if e.name in self.syms.classes:
@@ -1928,6 +1940,7 @@ class Checker:
             ci = self.syms.classes[t.cls]
             fi = ci.fields.get(e.name)
             if fi is not None:
+                e.ref_node = fi.decl
                 if fi.decl.private and not self.inside_class(t.cls):
                     self.err(e, "PrivateAccess", f"'{e.name}' is private to {t.cls}",
                              "read it through one of the class's functions")
@@ -2064,6 +2077,8 @@ class Checker:
                         self.expr(a)
                     return InstT(ot.cls, deid=True), False
                 mi = ci.methods.get(f.name)
+                if mi is not None:
+                    f.ref_node, e.ref_params = mi.decl, mi.decl.params
                 if mi is None:
                     self.err(f, "NameError", f"{ot} has no action '{f.name}'",
                              did_you_mean(f.name, list(ci.methods) + ["deidentify"]))
@@ -2077,6 +2092,8 @@ class Checker:
             if isinstance(ot, ProtoT):
                 pd = self.syms.protocols[ot.name]
                 sig = next((m for m in pd.methods if m.name == f.name), None)
+                if sig is not None:
+                    f.ref_node, e.ref_params = sig, sig.params
                 if sig is None:
                     self.err(f, "NameError", f"protocol {ot.name} has no '{f.name}'",
                              did_you_mean(f.name, [m.name for m in pd.methods]))
@@ -2096,6 +2113,8 @@ class Checker:
             if isinstance(ot, AgentT):
                 ag = self.syms.agents[ot.name]
                 mi = ag.methods.get(f.name)
+                if mi is not None:
+                    f.ref_node, e.ref_params = mi.decl, mi.decl.params
                 if mi is None:
                     self.err(f, "NameError", f"agent {ot.name} has no action '{f.name}'",
                              did_you_mean(f.name, ag.methods))

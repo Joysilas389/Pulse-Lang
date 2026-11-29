@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .. import __version__, compile_source
 from ..errors import CompileErrors, PulseError
+from .ide import ApiProblem, DebugMixin, GitMixin, NavMixin
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 PULSE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -152,7 +153,7 @@ def clean_shell() -> list:
 
 
 # ---- the IDE backend -----------------------------------------------------------------
-class Argon:
+class Argon(NavMixin, DebugMixin, GitMixin):
     def __init__(self, root: str):
         self.root = os.path.realpath(root)
         self.token = secrets.token_urlsafe(24)
@@ -600,6 +601,8 @@ def make_handler(app: Argon):
                 self._json(200, res)
             except ApiError as e:
                 self._json(e.status, {"error": str(e)})
+            except ApiProblem as e:
+                self._json(400, {"error": str(e)})
             except OSError as e:
                 self._json(500, {"error": f"{e.strerror or e}"})
 
@@ -666,6 +669,41 @@ def make_handler(app: Argon):
                 if t:
                     t.close()
                 return {"ok": True}
+            if route == "nav/definition":
+                return app.nav_definition(d.get("path", ""), d.get("content", ""), d.get("line", 1), d.get("col", 1))
+            if route == "nav/references":
+                return app.nav_references(d.get("path", ""), d.get("content", ""), d.get("line", 1), d.get("col", 1))
+            if route == "nav/rename":
+                return app.nav_rename(d.get("path", ""), d.get("content", ""), d.get("line", 1), d.get("col", 1),
+                                      d.get("name", ""))
+            if route == "nav/fixes":
+                return app.nav_fixes(d.get("path", ""), d.get("content", ""))
+            if route == "debug/start":
+                return app.debug_start(d.get("path", ""), d.get("breakpoints", []))
+            if route == "debug/poll":
+                return app.debug_poll(d.get("id", ""), d.get("since", 0))
+            if route == "debug/cmd":
+                return app.debug_cmd(d.get("id", ""), {k: v for k, v in d.items() if k != "id"})
+            if route == "debug/stop":
+                return app.debug_stop(d.get("id", ""))
+            if route == "git/status":
+                return app.git_status()
+            if route == "git/log":
+                return app.git_log()
+            if route == "git/diff":
+                return app.git_diff(d.get("path", ""), bool(d.get("staged")))
+            if route == "git/stage":
+                return app.git_stage(d.get("paths", []))
+            if route == "git/unstage":
+                return app.git_unstage(d.get("paths", []))
+            if route == "git/commit":
+                return app.git_commit(d.get("message", ""))
+            if route == "git/push":
+                return app.git_push()
+            if route == "git/pull":
+                return app.git_pull()
+            if route == "git/init":
+                return app.git_init()
             raise ApiError(404, "unknown API call")
 
         def _static(self, path):

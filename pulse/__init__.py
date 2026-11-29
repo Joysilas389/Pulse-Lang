@@ -9,7 +9,7 @@ from .errors import CompileErrors, Diagnostic, PulseError
 from .interpreter import Interpreter
 from .parser import parse
 
-__version__ = "2.2.1"
+__version__ = "2.3.0"
 
 _DECLS = (A.ClassDecl, A.AgentDecl, A.ActionDecl, A.TypeDecl, A.Import, A.FileImport, A.EnumDecl, A.TestDecl, A.DepartmentDecl, A.OnDecl, A.ProtocolDecl)
 
@@ -136,17 +136,17 @@ def _builtin(src: str) -> list:
     return items
 
 
-def compile_source(src: str, path: str | None = None, sources: dict | None = None, lib_root: str | None = None):
-    """Parse and verify. Returns (program, symbols, warnings); raises CompileErrors on failure.
+def compile_for_tools(src: str, path: str | None = None, sources: dict | None = None,
+                      lib_root: str | None = None):
+    """Parse and verify without raising: (program | None, symbols | None, diagnostics).
 
-    `path` lets `import "other.pulse"` resolve relative to the file. Imported file
-    contents are added to `sources` (file -> text) so errors can be shown in context.
-    """
+    Editor tools (the language server, Argon) use this so that go-to-definition and hover keep
+    working while the program still has errors. `program` is None only if it can't be parsed."""
     sources = sources if sources is not None else {}
     try:
         prog = parse(src)
     except PulseError as e:
-        raise CompileErrors([e.diag])
+        return None, None, [e.diag]
     diags: list = []
     if path is not None:
         sources[path] = src
@@ -158,13 +158,25 @@ def compile_source(src: str, path: str | None = None, sources: dict | None = Non
         lib_root = library_root(base)
     prog.items = _resolve_imports(prog, base, path, sources, seen, diags, lib_root)
     if diags:
-        raise CompileErrors(diags)
+        return prog, None, diags
     if not any(isinstance(i, A.ClassDecl) and i.name == "Alert" for i in prog.items):
         prog.items = _builtin(ALERT_CLASS) + prog.items
     if any(isinstance(i, A.DepartmentDecl) for i in prog.items) and \
             not any(isinstance(i, A.ClassDecl) and i.name == "Referral" for i in prog.items):
         prog.items = _builtin(REFERRAL_CLASS) + prog.items
     diags, syms = check(prog)
+    return prog, syms, diags
+
+
+def compile_source(src: str, path: str | None = None, sources: dict | None = None, lib_root: str | None = None):
+    """Parse and verify. Returns (program, symbols, warnings); raises CompileErrors on failure.
+
+    `path` lets `import "other.pulse"` resolve relative to the file. Imported file
+    contents are added to `sources` (file -> text) so errors can be shown in context.
+    """
+    prog, syms, diags = compile_for_tools(src, path, sources, lib_root)
+    if prog is None or syms is None:
+        raise CompileErrors(diags)
     errors = [d for d in diags if d.severity == "error"]
     warnings = [d for d in diags if d.severity == "warning"]
     if errors:

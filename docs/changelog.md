@@ -3,6 +3,28 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9t).
 
+## v2.3
+
+- **Go to definition, find uses and rename.** Pulse now knows what every name refers to,
+  following its real scoping rules, across files and libraries. Rename changes every use in
+  every file and is compiled first, so it can't break a program.
+- **Quick fixes.** Errors that know their fix can be fixed with one tap: misspelt units and
+  names, patient data printed without `pseudonymize`, records passed to agents, constraints
+  without `because`, missing `switch` cases, wrong LOINC and SNOMED check digits, ICD-10 and
+  ICD-11 mix-ups, and missing sign-off roles.
+- **Debugger.** Breakpoints, next, step into, step out, pause, the call stack, variables and
+  checking a value, in Argon, VS Code (`pulse dap`) and the terminal (`pulse debug`).
+  Confidential values stay hidden while debugging (`docs/DEBUGGER.md`).
+- **Language server.** `pulse lsp` gives VS Code, Neovim, Helix, Emacs and any other LSP
+  editor Pulse's errors, quick fixes, navigation, rename, hover, completion, outline and
+  formatting (`docs/EDITORS.md`).
+- **VS Code extension** in `editors/vscode`: colours, the language server, the debugger and
+  Run, Check, Test and Debug commands (`pulse-lang-2.3.0.vsix`).
+- **Argon:** F12 or Ctrl+click go to definition, Shift+F12 find uses, F2 rename, Ctrl+. and
+  **Fix** buttons for quick fixes, a **Debug** button and window with breakpoints in the
+  margin, a **Git** panel (status, diffs, stage, commit, push, pull, recent commits), and a
+  **...** key on phones for all of these.
+
 ## v2.2.1
 
 - **Documentation.** A new documentation set modelled on large language projects: an install.

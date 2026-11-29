@@ -600,7 +600,24 @@ def main(argv=None) -> int:
     p_explain = sub.add_parser("explain", help="explain an error kind, e.g. pulse explain UnitError")
     p_explain.add_argument("kind", nargs="?")
     sub.add_parser("version", help="print the Pulse version")
+    sub.add_parser("lsp", help="run the Pulse language server (for VS Code, Neovim and other editors)")
+    p_debug = sub.add_parser("debug", help="run a .pulse file in the debugger: breakpoints, stepping, variables")
+    p_debug.add_argument("file")
+    p_debug.add_argument("--break", "-b", dest="breaks", action="append", default=[], metavar="LINE",
+                         help="stop at this line (may be given several times)")
+    p_debug.add_argument("--mock", metavar="ANSWERS.json", help="answer consult() calls from a JSON file")
+    p_debug.add_argument("--json", action="store_true", help="speak JSON lines (used by Argon)")
+    sub.add_parser("dap", help="run the Pulse debug adapter (Debug Adapter Protocol, for VS Code)")
     ns = ap.parse_args(argv)
+    if ns.command == "lsp":
+        from .lsp import main as lsp_main
+        return lsp_main()
+    if ns.command == "debug":
+        from .debugger import cli as debug_cli
+        return debug_cli(ns.file, ns.breaks, ns.mock, ns.json)
+    if ns.command == "dap":
+        from .dap import main as dap_main
+        return dap_main()
     if ns.command == "run":
         return cmd_run(ns.file, False, ns.mock, ns.user, ns.role, ns.department, ns.engine)
     if ns.command == "app":

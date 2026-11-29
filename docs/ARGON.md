@@ -25,17 +25,22 @@ work; press Ctrl+C there to stop Argon. `argon some/folder` opens another folder
 | **Outline** (left) | Classes (confidential fields in red), functions, agents, enums and protocols in the open file. Tap to jump. |
 | **Libraries** (left) | Install or remove Pulse libraries with one tap. |
 | **Docs** (left) | This guide, the language specification, the topic guide and installed libraries' READMEs. |
+| **Git** (left) | Your changes, commit, push and pull. See [Git](#git). |
 | **Editor** (middle) | Tabs, Pulse colours, line numbers, red underlines on errors (hover the red dot for the message). |
 | **Simulator** (right) | Runs the program as you type and shows Output, Variables, Alerts, Doses, Files and the Audit log. |
 | **Run** (bottom) | Only your program's output, then "Process finished with exit code 0". When a program asks a question (`form()`, `confirm()`), type the answer in the line at the bottom. **Stop** and **Rerun** buttons. |
 | **Terminal** (bottom) | A clean shell in the project folder for commands like `pulse libs`. It does not read your personal startup files (`~/.bashrc`, `~/.profile`), so servers or banners they start stay out of Argon. |
-| **Problems** (bottom) | Every error and warning; tap one to jump to it. |
+| **Problems** (bottom) | Every error and warning; tap one to jump to it. Many have a **Fix** button. |
+| **Debug** (bottom) | The [debugger](#debugger): call stack, variables, output and a box to check values. |
+| **Uses** (bottom) | Every place a name is used, after **Find uses**. |
 
 On a phone the areas become pages: use **Files, Code, Simulator, Terminal** at the bottom. A
-row of symbol keys (Tab, `{ } ( ) ; " = < > . -> [ ] $`) sits above the keyboard.
+row of symbol keys (Tab, `{ } ( ) ; " = < > . -> [ ] $`) sits above the keyboard. Its first
+key, **...**, opens the code actions menu (go to definition, find uses, rename, quick fix,
+breakpoint), so everything below works on a phone without the keyboard shortcuts.
 
 Buttons: **Run** (runs the file in the Run window; `form()` and `confirm()` questions are
-answered there), **Test** (runs its `test` blocks), **Safety doc** (the clinical safety summary from
+answered there), **Debug** (runs it in the [debugger](#debugger)), **Test** (runs its `test` blocks), **Safety doc** (the clinical safety summary from
 `pulse doc`), **Save**. Files also save themselves a few seconds after you stop typing.
 
 The Run and Terminal windows each have a **Copy** button. It copies everything in the window, or
@@ -57,6 +62,88 @@ unit. If the value holds confidential patient data, the bar turns amber and says
 cannot be printed, saved to a file or sent without `declassify()`. This works on phones too,
 where there is no mouse to hover with.
 
+## Find your way around the code
+
+- **Go to definition** (F12, Ctrl+B, or Ctrl+click a name): jumps to where a variable,
+  function, class, field, action, enum value or parameter is declared, even in another file
+  or an installed library.
+- **Find uses** (Shift+F12): lists every place the name is used in the **Uses** window, and
+  highlights them in the editor (the declaration in green). Tap a line to go there.
+- **Rename** (F2): renames a name everywhere it is used, in every file of the project. It only
+  renames what really is the same thing: another variable called `weight` in a different
+  function is left alone. Argon compiles the result first and refuses a rename that would break
+  the program (for example a name that is already taken). Files that are not open are saved
+  for you.
+- **Go back** (Alt+Left): returns to where you were before the last jump.
+
+## Quick fixes
+
+Many Pulse errors know their own fix. Those problems get a **Fix** button in the Problems
+window, and Ctrl+. (or **...** then **Quick fix**) offers the fixes for the line you are on.
+For example:
+
+| Problem | Fix |
+| :--- | :--- |
+| `unknown unit 'degc'` | change it to `degC` |
+| a misspelt name or action, such as `c.descrbe()` | change it to `describe` |
+| patient data printed | wrap it in `pseudonymize(...)` |
+| a record passed to an agent | change the parameter to `Deidentified<Child>`, or the argument to `.deidentify()` |
+| a constraint without a reason | add `because "TODO: the reason"` |
+| a switch that misses enum values | add the missing `case` lines |
+| a LOINC or SNOMED code with a wrong check digit | use the right check digit |
+| an ICD-10 code in an `ICD11` variable (or the other way round) | swap the type |
+
+Ctrl+Z undoes a fix.
+
+## Debugger
+
+The debugger pauses your program at the lines you choose so you can see every variable.
+
+1. Tap a line number to put a red dot (a **breakpoint**) on it. Tap again to remove it. F9 does
+   the same for the line the cursor is on.
+2. Press **Debug** at the top (or F5). Argon saves your files and runs the program. It pauses
+   at the first breakpoint it reaches, highlights that line in yellow and opens the **Debug**
+   window.
+3. Look at the **Variables** (tap one to print it in Output) and the **Call stack** (tap a
+   line to see where it was called from). Type an expression such as `weight * 2` in the
+   **value of** box and press Enter.
+4. Go on with **Continue** (F5), **Next** (F10, the next line), **Into** (F11, into a function
+   called on this line) or **Out** (Shift+F11, finish this function). **Stop** (Shift+F5) ends
+   it. While the program runs, **Pause** stops it wherever it is.
+
+You can add or remove breakpoints while debugging. When the program asks a question
+(`form()`, `choose()`, `pick()`, `confirm()`), a small box pops up for the answer. Confidential
+values stay hidden: they show as `<confidential>` or `<redacted>`. Breakpoints are remembered
+when you close Argon. See [the debugger](DEBUGGER.md) for more.
+
+## Git
+
+The **Git** panel on the left saves versions of your project with Git and sends them to GitHub
+or another server. Git must be installed (on Termux: `pkg install git`).
+
+- If the folder isn't a Git repository yet, press **Start a repository**.
+- **Changes** lists files you changed (M), added (N or A) or deleted (D). Tap a file to see
+  exactly what changed, in green and red. **+** stages a file (puts it in the next commit);
+  **−** takes it out again. **+ all** and **− all** do every file.
+- Type a message saying what you changed and press **Commit** (Ctrl+Enter). If nothing is
+  staged, **Commit all** commits every change.
+- **Push** sends your commits to the remote (the first push also creates the branch there);
+  **Pull** brings in new commits and reloads open files. The panel title shows the branch and
+  how many commits are waiting to be pushed (↑) or pulled (↓).
+- **Recent commits** lists the last commits.
+
+Before your first commit, tell Git who you are, once, in the Terminal:
+
+```sh
+git config --global user.name "Your Name"
+git config --global user.email "you@example.com"
+```
+
+Argon never asks for passwords. To push to GitHub, set up your login once in the Terminal (a
+credential helper with a personal access token, or an SSH key) and push there once; after
+that **Push** works from the panel. If a push needs a login that isn't set up, Argon says so
+instead of waiting.
+
 ## Keys
 
 | Keys | Action |
@@ -67,6 +154,15 @@ where there is no mouse to hover with.
 | Ctrl+/ | comment or uncomment lines |
 | Ctrl+F | find and replace |
 | Tab / Shift+Tab | indent / unindent (works on several lines) |
+| F12, Ctrl+B or Ctrl+click | go to definition |
+| Shift+F12 | find uses |
+| F2 | rename |
+| Ctrl+. | quick fix |
+| Alt+Left | go back |
+| F9 | add or remove a breakpoint |
+| F5 | debug, or continue when paused |
+| F10 / F11 / Shift+F11 | next line / step into / step out |
+| Shift+F5 | stop debugging |
 
 ## The simulator is safe
 
@@ -90,4 +186,10 @@ Turn **Live** off at the top to stop simulating as you type.
   reach it.
 - Every request needs the secret token from the address, so other web pages you visit can't use
   your files or terminal. Don't share the address.
-- Files can only be opened and saved inside the project folder.
+- Files can only be opened and saved inside the project folder, and Git only stages files
+  inside it.
+
+## Other editors
+
+Prefer VS Code, Neovim, Helix or Emacs? The same checks, quick fixes, navigation and debugger
+work there too: see [Pulse in other editors](EDITORS.md).
