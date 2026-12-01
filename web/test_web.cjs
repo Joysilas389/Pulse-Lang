@@ -19,9 +19,9 @@ const seenKeys = [];
   const browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await context.route("https://api.anthropic.com/**", route => {
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });   // a CORS preflight carries no key
     const h = route.request().headers();
     seenKeys.push(h["x-api-key"] + "|" + h["anthropic-dangerous-direct-browser-access"]);
-    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
     const body = CLAUDE.shift() || claudeReply([{ type: "text", text: "(no more answers)" }]);
     route.fulfill({ status: 200, contentType: "application/json", headers: cors, body });
   });
