@@ -1,4 +1,4 @@
-"""v2.12: the use cases in examples/usecases run, pass their tests and are fully traced, and
+"""v2.12 (ePart: v2.16): the use cases in examples/usecases run, pass their tests and are fully traced, and
 state machines accept `satisfies`."""
 import os
 import subprocess
@@ -34,6 +34,16 @@ CASES = {
                    "Reply to the laboratory: AA for LAB000731",
                    "Call-back: acknowledged; steps [flagged, phoned, read_back, acknowledged]"],
         "trace": ["CALLBACK_DEADLINE  [high risk]  verified", "WRONG_UNIT  [critical]  controlled"],
+    },
+    "epart": {
+        "mock": None,
+        "tests": 10,
+        "output": ["Labour 2 (G1P0, 41 weeks): sample 'prolonged', 25 assessments",
+                   "  8 h: [danger] Action line reached: labour is 6 hours behind",
+                   "  12 h: [danger] Possible obstructed labour",
+                   "  5 h: [danger] Fetal distress: heart rate abnormal on 3 checks in a row",
+                   "  4 h: [danger] Severe hypertension: 164/112 mmHg"],
+        "trace": ["DOCTOR_CALL  [high risk]  verified", "PROLONGED_LABOUR  [critical]  controlled"],
     },
 }
 

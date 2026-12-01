@@ -201,7 +201,7 @@ def _staff(staff_file):
         return None
 
 
-def cmd_serve(path: str, mock, port: int, host: str, staff_file) -> int:
+def cmd_serve(path: str, mock, port: int, host: str, staff_file, web_dir=None) -> int:
     compiled = _compile(path)
     if compiled is None:
         return 1
@@ -222,14 +222,18 @@ def cmd_serve(path: str, mock, port: int, host: str, staff_file) -> int:
     model = _model(mock)
     if model is False:
         return 1
-    from .service import make_interpreter, serve
+    from .service import find_web, make_interpreter, serve
+    web = find_web(path, web_dir)
+    if web_dir and web is None:
+        print(f"pulse: --web {web_dir} is not a folder", file=sys.stderr)
+        return 1
     try:
         interp = make_interpreter(prog, syms, model)
     except PulseError as e:
         print(e.diag.render(src, path, sources).replace(" error ", " runtime error ", 1), file=sys.stderr)
         return 2
     try:
-        serve(interp, staff, host=host, port=port, title=os.path.basename(path))
+        serve(interp, staff, host=host, port=port, title=os.path.basename(path), web=web)
     except OSError as e:
         print(f"pulse: cannot start on port {port}: {e.strerror}. Try --port 8081", file=sys.stderr)
         return 1
@@ -708,6 +712,8 @@ def main(argv=None) -> int:
     p_serve.add_argument("--port", type=int, default=8080)
     p_serve.add_argument("--host", default="127.0.0.1", help="address to listen on (default: this device only)")
     p_serve.add_argument("--staff", metavar="STAFF.csv", help="staff who may sign in: name, role, pin (or pin_sha256)")
+    p_serve.add_argument("--web", metavar="FOLDER", help="serve your own pages (HTML, JavaScript, CSS) from this folder "
+                         "at / (default: a folder called web/ next to the program, if it has an index.html)")
     p_call = sub.add_parser("call", help="run one api function with JSON arguments and print the JSON reply")
     p_call.add_argument("file")
     p_call.add_argument("function")
@@ -806,7 +812,7 @@ def main(argv=None) -> int:
     if ns.command == "app":
         return cmd_app(ns.file, ns.mock, ns.port, ns.host, ns.staff)
     if ns.command == "serve":
-        return cmd_serve(ns.file, ns.mock, ns.port, ns.host, ns.staff)
+        return cmd_serve(ns.file, ns.mock, ns.port, ns.host, ns.staff, ns.web)
     if ns.command == "call":
         return cmd_call(ns.file, ns.function, ns.json, ns.mock, ns.staff, ns.user, ns.pin)
     if ns.command == "test":

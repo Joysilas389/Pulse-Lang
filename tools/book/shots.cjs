@@ -1,7 +1,8 @@
 // Take the pictures of Argon for the Pulse book, from the real Argon.
 //   node tools/book/shots.cjs '{"out": "shots", "python": "python3", "root": "/path/to/Pulse-Lang"}'
 // It copies tools/book/demo/ to a new folder, starts `pulse argon` on it, and saves one JPEG per
-// picture the Argon tour asks for (![caption](shot:NAME) in docs/book/argon-tour.md).
+// picture the Argon tour asks for (![caption](shot:NAME) in docs/book/argon-tour.md), and one of
+// ePart, the live partograph use case, served by `pulse serve` with its own pages.
 // A picture that fails is left out with a warning, so the book still builds.
 const fs = require("fs");
 const os = require("os");
@@ -32,6 +33,37 @@ function startArgon(project, registry) {
     child.stdout.on("data", look);
     child.stderr.on("data", look);
     child.on("exit", (code) => reject(new Error("Argon stopped (" + code + "): " + seen)));
+  });
+}
+
+function copyDir(from, to) {
+  fs.mkdirSync(to, { recursive: true });
+  for (const f of fs.readdirSync(from)) {
+    const a = path.join(from, f), b = path.join(to, f);
+    if (fs.statSync(a).isDirectory()) copyDir(a, b);
+    else if (!f.endsWith(".db")) fs.copyFileSync(a, b);
+  }
+}
+
+function startEPart(registry) {
+  return new Promise((resolve, reject) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "epart-book-"));
+    copyDir(path.join(opts.root, "examples", "usecases", "epart"), dir);
+    const port = String(7990 + Math.floor(Math.random() * 9));
+    const env = Object.assign({}, process.env, { PYTHONPATH: opts.root + path.delimiter + (process.env.PYTHONPATH || ""),
+      PULSE_REGISTRY: registry, PYTHONUNBUFFERED: "1" });
+    delete env.ANTHROPIC_API_KEY;
+    const child = spawn(opts.python, ["-m", "pulse", "serve", "epart.pulse", "--staff", "staff.csv", "--port", port],
+      { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
+    let seen = "";
+    const timer = setTimeout(() => reject(new Error("ePart did not start: " + seen)), 30000);
+    const look = (d) => {
+      seen += d.toString();
+      if (/Your pages/.test(seen)) { clearTimeout(timer); resolve({ child, dir, url: "http://127.0.0.1:" + port + "/" }); }
+    };
+    child.stdout.on("data", look);
+    child.stderr.on("data", look);
+    child.on("exit", (code) => reject(new Error("ePart stopped (" + code + "): " + seen)));
   });
 }
 
@@ -141,6 +173,25 @@ async function main() {
       await phone.evaluate(() => showView("center"));
       await phone.waitForTimeout(600);
       await phone.screenshot({ path: save("phone"), type: "jpeg", quality: 82 });
+    });
+    // ePart, the live partograph use case: its own pages, served by `pulse serve`
+    await shot("epart", async () => {
+      const ep = await startEPart(registry);
+      try {
+        const pg = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, bypassCSP: true })).newPage();
+        await pg.goto(ep.url);
+        await pg.fill("#si-name", "Akua");
+        await pg.fill("#si-pin", "1111");
+        await pg.click("#signin-form button[type=submit]");
+        await pg.waitForFunction(() => window.ePart && window.ePart.state.user, null, { timeout: 15000 });
+        await pg.evaluate(() => { window.ePart.state.delay = 40; return window.ePart.replaySample("prolonged"); });
+        await pg.waitForTimeout(2500);
+        await pg.evaluate(() => document.querySelectorAll(".toast").forEach((t) => t.remove()));
+        await pg.screenshot({ path: save("epart"), type: "jpeg", quality: 82 });
+      } finally {
+        ep.child.kill();
+        fs.rmSync(ep.dir, { recursive: true, force: true });
+      }
     });
   } finally {
     await browser.close();

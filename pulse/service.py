@@ -4,6 +4,9 @@
                         reply: {"ok": true, "result": ...}
                            or  {"ok": false, "error": "<Kind>", "message": "...", "line": n}
     GET  /api           a list of the api functions, their parameters and the roles they need
+    GET  /              your own pages, from a web folder (--web, or a folder called web/ next to
+                        the program); without one, a page to try every api function
+    GET  /explorer      the page to try every api function, also when there is a web folder
 
 Staff sign in on each request with the headers X-Pulse-User and X-Pulse-Pin (or HTTP Basic
 auth with the name and PIN), checked against the --staff CSV file used by `pulse app`.
@@ -17,6 +20,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -122,7 +126,44 @@ def explorer_page(title: str) -> str:
     return "".join(out) + foot("/static/pulse-api.js")
 
 
-def make_handler(interp, staff, title: str = "Pulse API"):
+WEB_TYPES = {".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+             ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json",
+             ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+             ".ico": "image/x-icon", ".webp": "image/webp", ".woff2": "font/woff2", ".woff": "font/woff", ".txt": "text/plain; charset=utf-8",
+             ".webmanifest": "application/manifest+json"}
+
+
+def web_file(web: str | None, path: str):
+    """(bytes, content type) of a file in the web folder for a GET path, or None. Only files inside
+    the folder, of the types above, and never hidden files, are served."""
+    if not web:
+        return None
+    rel = path.split("?")[0].split("#")[0]
+    if rel in ("", "/"):
+        rel = "/index.html"
+    parts = [p for p in rel.split("/") if p]
+    if not parts or any(p.startswith(".") or "\\" in p for p in parts):
+        return None
+    full = os.path.realpath(os.path.join(web, *parts))
+    root = os.path.realpath(web)
+    if not full.startswith(root + os.sep) or not os.path.isfile(full):
+        return None
+    ctype = WEB_TYPES.get(os.path.splitext(full)[1].lower())
+    if ctype is None:
+        return None
+    with open(full, "rb") as fh:
+        return fh.read(), ctype
+
+
+def find_web(program: str, given: str | None) -> str | None:
+    """The web folder to serve: --web, or else a folder called web/ next to the program."""
+    if given:
+        return given if os.path.isdir(given) else None
+    near = os.path.join(os.path.dirname(os.path.abspath(program)), "web")
+    return near if os.path.isfile(os.path.join(near, "index.html")) else None
+
+
+def make_handler(interp, staff, title: str = "Pulse API", web: str | None = None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "Pulse"
 
@@ -153,8 +194,15 @@ def make_handler(interp, staff, title: str = "Pulse API"):
             asset = static_file(self.path)
             if asset is not None:
                 return self.page(200, asset[0], asset[1], "max-age=86400")
+            wants_page = "text/html" in (self.headers.get("Accept") or "")
+            if self.path.split("?")[0].rstrip("/") == "/explorer":
+                return self.page(200, explorer_page(title).encode("utf-8"), "text/html; charset=utf-8")
+            if web and not self.path.startswith("/api") and (self.path.rstrip("/") != "" or wants_page):
+                mine = web_file(web, self.path)
+                if mine is not None:
+                    return self.page(200, mine[0], mine[1])
             # a browser opening the address gets a page to try every function; programs get JSON
-            if self.path.rstrip("/") == "" and "text/html" in (self.headers.get("Accept") or ""):
+            if self.path.rstrip("/") == "" and wants_page:
                 return self.page(200, explorer_page(title).encode("utf-8"), "text/html; charset=utf-8")
             if self.path.rstrip("/") in ("", "/api"):
                 return self.reply(200, {"ok": True, "pulse_api": interp.api_functions()})
@@ -175,12 +223,17 @@ def make_handler(interp, staff, title: str = "Pulse API"):
     return Handler
 
 
-def serve(interp, staff, host: str = "127.0.0.1", port: int = 8080, title: str = "Pulse API") -> None:
+def serve(interp, staff, host: str = "127.0.0.1", port: int = 8080, title: str = "Pulse API",
+          web: str | None = None) -> None:
     funcs = interp.api_functions()
-    server = HTTPServer((host, port), make_handler(interp, staff, title))
+    server = HTTPServer((host, port), make_handler(interp, staff, title, web))
     shown = "127.0.0.1" if host in ("0.0.0.0", "") else host
     print(f"Pulse API running at http://{shown}:{port}/api  ({len(funcs)} function(s))")
-    print(f"Open http://{shown}:{port}/ in a browser to try them.")
+    if web:
+        print(f"Your pages ({os.path.relpath(web)}/): open http://{shown}:{port}/ in a browser. "
+              f"Try the functions at http://{shown}:{port}/explorer")
+    else:
+        print(f"Open http://{shown}:{port}/ in a browser to try them.")
     for f in funcs:
         roles = f"  [for {', '.join(f['roles'])}]" if f["roles"] else ""
         params = ", ".join(f"{k}: {v}" for k, v in f["params"].items())

@@ -312,11 +312,18 @@ def code_block(body: str, lang: str) -> str:
 
 
 def figure(caption: str, target: str, ctx: Ctx) -> str:
-    name = target[5:] if target.startswith("shot:") else None
-    src = ctx.shots.get(name) if name else None
+    """A picture: shot:NAME is a screenshot taken while the book is built; a file path (such as
+    images/epart.jpg) uses a fresh screenshot of the same name when there is one, else the file."""
+    if target.startswith("shot:"):
+        name = target[5:]
+        src = ctx.shots.get(name)
+    else:
+        name = os.path.splitext(os.path.basename(target))[0]
+        full = os.path.normpath(os.path.join(ctx.src_dir, target))
+        src = ctx.shots.get(name) or ("file://" + full if os.path.isfile(full) else None)
     cap = f"<figcaption>{inline(caption, ctx)}</figcaption>"
     if not src:
-        return f'<figure class="missing"><div class="noshot">Picture: {html.escape(name or target)}</div>{cap}</figure>'
+        return f'<figure class="missing"><div class="noshot">Picture: {html.escape(name)}</div>{cap}</figure>'
     cls = "phone" if name == "phone" else ""
     return f'<figure class="{cls}"><img src="{html.escape(src)}" alt="">{cap}</figure>'
 
