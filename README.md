@@ -1,7 +1,7 @@
 # Pulse
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
-![version](https://img.shields.io/badge/version-2.15.0-blue)
+![version](https://img.shields.io/badge/version-2.16.0-blue)
 ![licence](https://img.shields.io/badge/licence-Apache--2.0-green)
 
 **Pulse is a programming language for clinical software and medical AI agents.**
@@ -100,7 +100,7 @@ sh install.sh
 pulse version
 ```
 
-On every system, `pulse version` should print `pulse 2.15.0`. If `pulse` is not found, use
+On every system, `pulse version` should print `pulse 2.16.0`. If `pulse` is not found, use
 `python -m pulse` instead (on Windows: `py -m pulse`). It works everywhere and does the same
 thing.
 
@@ -165,7 +165,8 @@ argon                             # the Pulse IDE in your browser
 pulse argon --install             # add Argon to your desktop / app menu as an app
 ```
 
-**Try it with nothing installed:** [Argon in your browser](https://joysilas389.github.io/Pulse-Lang/).
+**Try it with nothing installed:** [Argon in your browser](https://joysilas389.github.io/Pulse-Lang/), with the
+AI and the coding agent (bring your own key; it stays in your browser).
 
 ## Documentation
 

@@ -3,6 +3,34 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9v).
 
+## v2.16
+
+**C for devices, and the whole of Argon in the browser.**
+
+- **`pulse build --target c`** turns a verified `.pulse` file into one C99 file with no
+  `malloc` and no recursion, for the microcontroller inside a device (an infusion pump, a
+  monitor). It compiles with `-std=c99 -pedantic -Wall -Wextra -Werror` on gcc and clang.
+  - Every event returns a status: `PULSE_ERR_INVALID_TRANSITION`, `PULSE_ERR_GUARD`,
+    `PULSE_ERR_FINAL_STATE` or `PULSE_ERR_CONTRACT`. A finished machine refuses every event,
+    `*` events included.
+  - `on enter` blocks become hooks the device's code fills in (`<M>_hooks_t`,
+    `<M>_set_hooks`), each with the Pulse block shown above it. A missing hook does nothing.
+  - The last 32 states are kept in a ring buffer (`<M>_history_at`).
+  - `tests/test_c_target.py` compiles the C and runs it against the same events in Pulse:
+    no final state, a refused transition, a failed guard, the ring buffer going round, and
+    the contracts. It skips the compile when no C compiler is installed.
+- **Argon in the browser has every button Argon has on a computer.** Pulse now runs in a
+  background worker, so the page never freezes.
+  - **AI and Agents** work with your own key: press **Set key**. The key stays in the browser
+    (for the tab, or on the device if you tick Remember) and goes only to the model service.
+    Claude is called over plain HTTPS, which also works on a computer without the Anthropic
+    SDK. The agent waits for each answer without blocking the page; an approval comes back
+    to it as a message.
+  - **Terminal** is a Pulse console (`pulse run`, `test`, `check`, `fmt`, `doc`, `ls`, `cat`).
+  - **Preview** lists a program's api functions and calls them inside the page.
+  - **Git** and the step **Debugger** stay visible and say why they need a computer.
+  - `web/test_web.cjs` checks all of it in Chromium, with a stand-in for the model service.
+
 ## v2.15
 
 **Pulse Notes, the Pulse book.** One downloadable PDF with the whole language, Argon and the
@@ -424,5 +452,3 @@ The first prototype: the core of the language.
 - **Multi-specialist review.** `review` blocks, `object "reason"`, `panel(...)`: specialists check each other's proposals; any objection opens a Conflict only a named clinician can `resolve` (`examples/heart_failure/`).
 - **Beginner tutorial agent.** `examples/fever/fever.pulse`: a child fever assistant written step by step (class, deidentify, action, agent, constraint, signoff, consult).
 - **Friendly errors.** "did you mean" hints for names, fields, units and types; `pulse explain <ErrorKind>`.
-
-- Added `pulse build --target c` to emit deterministic, allocation-free C99 code for state machines, classes, and contracts.

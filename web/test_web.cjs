@@ -1,5 +1,7 @@
-// Tests Argon in the browser in a real Chromium: Pulse loads inside the page, runs a program,
-// checks code, keeps files after a reload, and hides what needs a computer.
+// Tests Argon in the browser in a real Chromium: Pulse loads inside a background worker, runs a
+// program, checks code, keeps files after a reload, shows every button Argon has on a computer,
+// and its AI and coding agent talk to the model service with a key typed into this browser
+// (the service is a stand-in here: no key or network is needed).
 //   node web/test_web.cjs http://127.0.0.1:8765/ [screenshot-folder]
 const { chromium } = require("playwright");
 
@@ -7,9 +9,24 @@ const url = process.argv[2] || "http://127.0.0.1:8765/";
 const shots = process.argv[3] || ".";
 const fail = msg => { console.error("FAIL: " + msg); process.exitCode = 1; };
 
+// A stand-in for api.anthropic.com: one reply per call, in order.
+const CLAUDE = [];
+const claudeReply = (content, stop) => JSON.stringify({ content, stop_reason: stop || "end_turn",
+  usage: { input_tokens: 12, output_tokens: 6, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });
+const seenKeys = [];
+
 (async () => {
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await context.route("https://api.anthropic.com/**", route => {
+    const h = route.request().headers();
+    seenKeys.push(h["x-api-key"] + "|" + h["anthropic-dangerous-direct-browser-access"]);
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    const body = CLAUDE.shift() || claudeReply([{ type: "text", text: "(no more answers)" }]);
+    route.fulfill({ status: 200, contentType: "application/json", headers: cors, body });
+  });
+  const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "POST, OPTIONS" };
+  const page = await context.newPage();
   const errors = [];
   page.on("pageerror", e => errors.push(String(e)));
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
@@ -19,8 +36,9 @@ const fail = msg => { console.error("FAIL: " + msg); process.exitCode = 1; };
   console.log(`Pulse loaded in the browser in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   await page.locator("#tree").getByText("welcome.pulse").first().waitFor({ timeout: 30000 });
   if (!(await page.evaluate(() => document.body.classList.contains("web")))) fail("the page is not in browser mode");
-  if (await page.isVisible("#btn-agents")) fail("the Agents button should be hidden in the browser");
-  if (await page.isVisible("[data-bottom='terminal']")) fail("the Terminal tab should be hidden in the browser");
+  for (const sel of ["#btn-agents", "#btn-ai", "#btn-preview", "#btn-debug", "[data-bottom='terminal']", "[data-bottom='debug']",
+    "[data-panel='git']", "[data-right='agent']", "[data-right='preview']"])
+    if (!(await page.isVisible(sel))) fail(sel + " should be shown in the browser, as on a computer");
 
   // run the welcome program with the Run button
   await page.locator("#tree").getByText("welcome.pulse").first().click();
@@ -42,8 +60,14 @@ const fail = msg => { console.error("FAIL: " + msg); process.exitCode = 1; };
     const friend = await api("friend/explain", { path: "dose.pulse", content: "echo 5 seconds;\n", kind: "NameError",
       message: "'seconds' is not defined", line: 1, col: 8, hint: null });
     let blocked = "";
-    try { await api("term/start", {}); } catch (e) { blocked = e.message; }
-    return { kinds: check.problems.map(p => p.kind), test: out.data, code: out.code, blocked, sim, friend };
+    try { await api("git/status", {}); } catch (e) { blocked = e.message; }
+    const term = await api("term/start", {});
+    await api("term/write", { id: term.id, data: "run dose.pulse\ntest dose.pulse\n" });
+    const console_ = await api("term/read", { id: term.id, since: 0 });
+    await api("file", { path: "api.pulse", content: "api function dose(kg w): mg { return w * 15 mg/kg; }\n" });
+    await api("preview/start", { path: "api.pulse", mode: "api" });
+    const pv = await api("preview/call", { function: "dose", args: { w: "16 kg" } });
+    return { kinds: check.problems.map(p => p.kind), test: out.data, code: out.code, blocked, sim, friend, console: console_.data, pv };
   });
   if (!r.kinds.includes("UnitError")) fail("the checker did not find the unit error: " + JSON.stringify(r.kinds));
   if (!/1 passed, 0 failed/.test(r.test)) fail("pulse test did not pass in the browser: " + r.test);
@@ -51,8 +75,37 @@ const fail = msg => { console.error("FAIL: " + msg); process.exitCode = 1; };
     fail("the simulator did not run in the browser: " + JSON.stringify(r.sim));
   if (!(r.friend.fixes || []).some(f => f.title === "Change 'seconds' to 's'"))
     fail("the coding friend did not offer the unit fix: " + JSON.stringify(r.friend));
-  if (!/computer/.test(r.blocked)) fail("the terminal should explain it needs a computer: " + r.blocked);
-  console.log("checker, tests, the simulator and the terminal message work");
+  if (!/computer/.test(r.blocked)) fail("Git should explain it needs a computer: " + r.blocked);
+  if (!/1 passed, 0 failed/.test(r.console)) fail("the Pulse console did not run pulse test: " + r.console);
+  if (!(r.pv.status === 200 && r.pv.reply.result.value === 240)) fail("Preview did not call the api function: " + JSON.stringify(r.pv));
+  console.log("checker, tests, the simulator, the Pulse console, the api preview and the Git message work");
+
+  // the coding agent: set a key in the browser, start an agent, it writes a file through a tool
+  await page.click("[data-right='agent']");
+  await page.locator("#ag-provider").selectOption("claude");
+  await page.locator("#ag-keyhint button", { hasText: "Set key" }).click();
+  await page.fill("#web-key", "sk-ant-browser-test");
+  await page.locator("#modal-body button", { hasText: "Save" }).click();
+  await page.locator("#ag-keyhint", { hasText: "kept in this browser" }).waitFor({ timeout: 10000 })
+    .catch(() => fail("the key was not taken"));
+  if (await page.evaluate(() => document.body.innerText.includes("sk-ant-browser-test"))) fail("the key is shown on the page");
+  CLAUDE.push(claudeReply([{ type: "text", text: "Writing it." }, { type: "tool_use", id: "tu1", name: "write_file",
+    input: { path: "agent.pulse", content: "function twice(mg x): mg { return x * 2; }\n" } }], "tool_use"));
+  CLAUDE.push(claudeReply([{ type: "text", text: "agent.pulse is ready for your review." }]));
+  await page.fill("#ag-task", "Write agent.pulse");
+  await page.click("#ag-start");
+  await page.waitForFunction(() => /ready for your review/.test(document.querySelector("#agent-view").innerText), null, { timeout: 30000 })
+    .then(() => console.log("the coding agent ran in the browser with a key kept in the browser"))
+    .catch(async () => fail("the agent did not answer: " + (await page.locator("#agent-view").innerText()).slice(-600)));
+  await page.screenshot({ path: `${shots}/web-agent.png` });
+  if (!seenKeys.length || !seenKeys.every(k => k === "sk-ant-browser-test|true")) fail("the key or the browser header was not sent: " + JSON.stringify(seenKeys));
+
+  // Ask AI: the editor's AI, through the same key
+  CLAUDE.push(claudeReply([{ type: "text", text: "```pulse\nkg weight = 20 kg;\n```" }]));
+  const ai = await page.evaluate(() => window.PulseWeb.call("ai/edit", { path: "welcome.pulse", text: "kg weight = 16 kg;\n",
+    start: 0, end: 18, instruction: "make it 20 kg", provider: "claude", model: "" }));
+  if (!/20 kg/.test(ai.text)) fail("Ask AI did not change the code: " + JSON.stringify(ai));
+  else console.log("Ask AI works in the browser");
 
   await page.waitForTimeout(1000);          // let the files reach the browser's storage
   await page.reload();
@@ -62,7 +115,7 @@ const fail = msg => { console.error("FAIL: " + msg); process.exitCode = 1; };
     .catch(() => fail("dose.pulse was not kept after a reload"));
 
   // a phone-sized screen
-  const phone = await browser.newPage({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true });
+  const phone = await (await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true })).newPage();
   await phone.goto(url);
   await phone.waitForFunction(() => window.PulseWeb && window.PulseWeb.loaded, null, { timeout: 180000 });
   await phone.waitForTimeout(800);
