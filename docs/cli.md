@@ -478,3 +478,11 @@ pulse dap
 ## pulse version
 
 Print the Pulse version, for example `pulse 2.15.0`. `pulse --version` does the same.
+
+## `pulse build --target c`
+
+Emit deterministic, zero-allocation C99 code from a verified `.pulse` file:
+
+```bash
+pulse build examples/engineering/infusion_pump.pulse --target c -o infusion_pump.c
+```

@@ -424,3 +424,5 @@ The first prototype: the core of the language.
 - **Multi-specialist review.** `review` blocks, `object "reason"`, `panel(...)`: specialists check each other's proposals; any objection opens a Conflict only a named clinician can `resolve` (`examples/heart_failure/`).
 - **Beginner tutorial agent.** `examples/fever/fever.pulse`: a child fever assistant written step by step (class, deidentify, action, agent, constraint, signoff, consult).
 - **Friendly errors.** "did you mean" hints for names, fields, units and types; `pulse explain <ErrorKind>`.
+
+- Added `pulse build --target c` to emit deterministic, allocation-free C99 code for state machines, classes, and contracts.

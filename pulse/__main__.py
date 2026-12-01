@@ -410,6 +410,26 @@ def cmd_audit(path: str, out: str | None) -> int:
     return 0
 
 
+def cmd_build(path: str, target: str, out: str | None) -> int:
+    """Compile a verified Pulse program into a standalone target artifact."""
+    if target != "c":
+        print(f"pulse: unsupported build target '{target}' (supported: c)", file=sys.stderr)
+        return 1
+    compiled = _compile(path)
+    if compiled is None:
+        return 1
+    prog, syms, src_text, sources = compiled
+    from .c_target import emit_c99
+    c_code = emit_c99(prog, source_name=path)
+    if out:
+        with open(out, "w", encoding="utf-8") as fh:
+            fh.write(c_code)
+        print(f"wrote {out}")
+    else:
+        print(c_code, end="")
+    return 0
+
+
 def cmd_new(name: str) -> int:
     if os.path.exists(name):
         print(f"pulse: '{name}' already exists", file=sys.stderr)
@@ -731,6 +751,10 @@ def main(argv=None) -> int:
     p_fmt.add_argument("files", nargs="+")
     p_fmt.add_argument("--check", action="store_true", help="only report files that would change (exit 1 if any)")
     p_fmt.add_argument("--stdout", action="store_true", help="print the tidied code instead of writing the file")
+    p_build = sub.add_parser("build", help="emit deterministic code for a target (e.g. --target c)")
+    p_build.add_argument("file")
+    p_build.add_argument("--target", required=True, help="build target (e.g. c)")
+    p_build.add_argument("-o", "--out", metavar="FILE.c", help="output file path (defaults to stdout)")
     p_doc = sub.add_parser("doc", help="write a Markdown clinical safety summary of a .pulse file")
     p_doc.add_argument("file")
     p_doc.add_argument("-o", "--out", metavar="FILE.md", help="where to write it (default: <file>_safety.md; - for screen)")
@@ -820,6 +844,8 @@ def main(argv=None) -> int:
         return repl_main()
     if ns.command == "fmt":
         return cmd_fmt(ns.files, ns.check, ns.stdout)
+    if ns.command == "build":
+        return cmd_build(ns.file, ns.target, ns.out)
     if ns.command == "doc":
         return cmd_doc(ns.file, ns.out)
     if ns.command == "audit":
