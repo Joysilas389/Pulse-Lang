@@ -26,6 +26,8 @@ from . import ast as A
 from .errors import Diagnostic, did_you_mean
 
 GENERATED = ("state", "history", "can", "is_final")
+SAFE_GENERATED = ("fault", "fault_reason")            # v2.19: with 'safe STATE;'
+WATCHDOG_GENERATED = ("feed", "tick", "watchdog_left")  # v2.19: with 'watchdog N s;'
 
 
 def _tag(node, src) -> None:
@@ -100,8 +102,21 @@ def _lower_one(m: A.MachineDecl, diags: list) -> list:
     if start in finals:
         err(m.line, m.col, f"machine {m.name} starts in '{start}', which is final: nothing could ever happen")
 
+    safe, wd = getattr(m, "safe", None), getattr(m, "watchdog", None)
+    reserved = GENERATED + (SAFE_GENERATED if safe else ()) + (WATCHDOG_GENERATED if wd else ())
+    if safe:
+        sname, sl, sc = safe
+        if sname not in names:
+            err(sl, sc, f"machine {m.name} has no state '{sname}'", did_you_mean(sname, names))
+        elif sname == start:
+            err(sl, sc, f"the safe state '{sname}' can't be where machine {m.name} starts")
+        elif sname not in finals:
+            finals.append(sname)            # a safe state is latched: nothing leaves it
+    if wd and not safe:
+        err(wd[1], wd[2], f"a watchdog needs a safe state to fall back to",
+            "add e.g. 'safe alarm;' and make alarm a state")
     taken = {f.name for f in m.fields} | {f.name for f in m.methods}
-    for g in GENERATED:
+    for g in reserved:
         if g in taken:
             node = next(x for x in m.fields + m.methods if x.name == g)
             err(node.line, node.col, f"'{g}' is made by machine {m.name} itself; choose another name")
@@ -112,7 +127,7 @@ def _lower_one(m: A.MachineDecl, diags: list) -> list:
             err(ev.line, ev.col, f"event '{ev.name}' is written twice in machine {m.name}",
                 "list every state it can happen in: event stop: running, paused -> done")
         seen_events.add(ev.name)
-        if ev.name in taken or ev.name in GENERATED:
+        if ev.name in taken or ev.name in reserved:
             err(ev.line, ev.col, f"event '{ev.name}' has the same name as a field or function of {m.name}")
         tl, tc = getattr(ev, "target_pos", (ev.line, ev.col))
         if ev.target not in names:
@@ -135,6 +150,10 @@ def _lower_one(m: A.MachineDecl, diags: list) -> list:
         if ev.target in names:
             for s in froms:
                 edges[s].add(ev.target)
+    if safe and safe[0] in names:
+        for n in names:
+            if n not in finals:
+                edges[n].add(safe[0])       # fault() can happen in any state that is not final
     for st, (body, line, col) in m.enter.items():
         if st not in names:
             err(line, col, f"machine {m.name} has no state '{st}'", did_you_mean(st, names))
@@ -232,6 +251,11 @@ def _build(m: A.MachineDecl, names: list, finals: list, start: str) -> list:
         fn.event = ev
         methods.append(fn)
 
+    if getattr(m, "safe", None):
+        f2, m2 = _safety(m, ename)
+        fields.extend(f2)
+        methods.extend(m2)
+
     cls = A.ClassDecl(L, C, m.name, None, fields, methods, [], m.doc)
     cls.machine = m
     cls.satisfies = getattr(m, "satisfies", [])
@@ -241,3 +265,55 @@ def _build(m: A.MachineDecl, names: list, finals: list, start: str) -> list:
                 setattr(item, attr, getattr(m, attr))
         _tag(item, m)
     return [enum, cls]
+
+
+def _safety(m: A.MachineDecl, ename: str) -> tuple[list, list]:
+    """v2.19: fault(reason) latches the safe state; with a watchdog, feed() and tick(dt).
+
+    Written as Pulse and parsed, so both engines (and the checker) see ordinary code. The
+    watchdog counts in ms with a resolution of 1 ms, as the C target does (< 0.5 ms is zero, so
+    sums of decimal ticks such as 100 ms cannot miss the deadline by a rounding error)."""
+    from .parser import parse
+    safe, sl, sc = m.safe
+    src = f"""class G__ {{
+    Text fault_reason = "";
+    function void fault(Text reason) {{
+        if (this.is_final()) {{ return; }}
+        this.fault_reason = reason;
+        this.state = {ename}.{safe};
+        this.history.append({ename}.{safe});
+    }}
+"""
+    if m.watchdog:
+        ms = m.watchdog[0]
+        src += f"""    ms watchdog_left = {ms} ms;
+    function void feed() {{
+        if (this.is_final()) {{ return; }}
+        this.watchdog_left = {ms} ms;
+    }}
+    function void tick(ms dt) requires dt >= 0 ms else "time can't run backwards" {{
+        if (this.is_final()) {{ return; }}
+        this.watchdog_left = this.watchdog_left - dt;
+        if (this.watchdog_left < 0.5 ms) {{
+            this.watchdog_left = 0 ms;
+            this.fault("watchdog timeout");
+        }}
+    }}
+"""
+    cls = parse(src + "}\n").items[0]
+
+    def place(n):
+        if isinstance(n, A.Node):
+            n.line, n.col = sl, sc
+            for v in vars(n).values():
+                place(v)
+        elif isinstance(n, (list, tuple)):
+            for x in n:
+                place(x)
+    place(cls)
+    fault = next(x for x in cls.methods if x.name == "fault")
+    if safe in m.enter:
+        fault.body.extend(m.enter[safe][0])
+    for x in cls.methods:
+        x.generated = True
+    return list(cls.fields), list(cls.methods)

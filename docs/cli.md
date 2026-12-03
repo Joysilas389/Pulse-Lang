@@ -487,7 +487,7 @@ pulse dap
 
 ## pulse version
 
-Print the Pulse version, for example `pulse 2.18.0`. `pulse --version` does the same.
+Print the Pulse version, for example `pulse 2.19.0`. `pulse --version` does the same.
 
 ## `pulse build --target c`
 
@@ -497,13 +497,27 @@ Emit deterministic, zero-allocation C99 code from a verified `.pulse` file:
 pulse build examples/engineering/infusion_pump.pulse --target c -o infusion_pump.c
 ```
 
-The output is one `.c` file that needs only a C99 compiler: no `malloc`, no recursion, fixed-size
+To stdout, or with `-o` naming anything other than a `.c` file, the output is one file. With
+`-o NAME.c` (v2.19) Pulse writes two: `NAME.h` with the statuses, types and prototypes behind an
+include guard, and `NAME.c` with the code, which includes it. Either way the code needs only a C99 compiler: no `malloc`, no recursion, fixed-size
 buffers. It compiles cleanly with `-std=c99 -pedantic -Wall -Wextra -Werror` on gcc and clang.
 
 - **Every call returns a `pulse_status_t`:** `PULSE_OK`, `PULSE_ERR_INVALID_TRANSITION` (the event
   is not allowed from the current state), `PULSE_ERR_GUARD` (its `when` condition was false),
-  `PULSE_ERR_FINAL_STATE` (the machine has finished), or `PULSE_ERR_CONTRACT` (a `requires`,
-  `ensures` or `invariant` failed; `out_msg` gets the reason).
+  `PULSE_ERR_FINAL_STATE` (the machine has finished), `PULSE_ERR_CONTRACT` (a `requires`,
+  `ensures` or `invariant` failed; `out_msg` gets the reason), or `PULSE_ERR_LIMIT` (v2.19: a
+  value outside a field's `limit`).
+- **Numbers have fixed sizes (v2.19).** `int` is `int64_t`, other numbers `double`. An `int`
+  field with a `limit` is stored in the smallest type that holds it (`int spo2 limit 0..100` is
+  a `uint8_t`). Each assignment to a limited field in an event block is checked first; out of
+  range returns `PULSE_ERR_LIMIT`, leaves the field as it was, and latches the safe state if the
+  machine has one. (Pulse itself stops the program with `PhysiologicalLimit`.)
+- **Safe state and watchdog (v2.19).** A machine with `safe alarm;` gets
+  `<M>_fault(&m, "reason")`: it latches `alarm` from any state that is not final, sets
+  `m.fault_reason` and calls the `alarm` hook. With `watchdog 2 s;` it also gets `<M>_feed(&m)`
+  and `<M>_tick(&m, elapsed_ms)`; call `tick` from your timer and `feed` when the sensor answers.
+  When the ticks since the last feed reach 2000 ms, the machine faults with "watchdog timeout".
+  See `examples/engineering/patient_monitor.pulse`.
 - **Each state machine** becomes a struct `<M>_t` with `<M>_init`, one function per event
   (`<M>_<event>(&m, params...)`), `<M>_is_final`, and its history in a ring buffer of the last
   `PULSE_HISTORY_CAP` (32) states: `<M>_history_at(&m, 0)` is the oldest kept.
@@ -517,7 +531,7 @@ buffers. It compiles cleanly with `-std=c99 -pedantic -Wall -Wextra -Werror` on 
   for a person to write in C.
 
 ```c
-#include "infusion_pump.c"
+#include "infusion_pump.h"   /* from: pulse build ... -o infusion_pump.c */
 
 static void alarm(const struct Pump_s *pump, void *ctx) { (void)pump; (void)ctx; /* sound the buzzer */ }
 

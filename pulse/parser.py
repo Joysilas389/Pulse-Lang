@@ -354,6 +354,7 @@ class Parser:
         sat = self.satisfies_list()
         self.sym("{")
         states, finals, events, fields, methods, enter = [], [], [], [], [], {}
+        safe = watchdog = None
         while not self.at_sym("}"):
             k = self.tok
             mdoc = k.doc
@@ -405,6 +406,23 @@ class Parser:
                 e.guard_pos = guard_pos
                 e.doc = mdoc
                 events.append(e)
+            elif k.kind == "IDENT" and k.value == "safe" and self.peek().kind == "IDENT" and safe is None:
+                self.next()                     # v2.19: safe alarm;  the state fault() latches
+                st = self.ident("state name")
+                safe = (st.value, st.line, st.col)
+            elif k.kind == "IDENT" and k.value == "watchdog" and self.peek().kind == "NUMBER" and watchdog is None:
+                self.next()                     # v2.19: watchdog 2 s;  tick() past it faults
+                num = self.next()
+                unit = self.ident("time unit (ms, s or min)")
+                scale = {"ms": 1, "s": 1000, "min": 60000}.get(unit.value)
+                if scale is None:
+                    raise PulseError("SyntaxError", f"a watchdog is timed in ms, s or min, not '{unit.value}'",
+                                     unit.line, unit.col, "write e.g. watchdog 2 s;")
+                ms = float(num.value) * scale
+                if ms < 1 or ms != int(ms) or ms > 4294967295:
+                    raise PulseError("SyntaxError", "a watchdog must be a whole number of ms, from 1 ms to about 49 days",
+                                     num.line, num.col)
+                watchdog = (int(ms), k.line, k.col)
             elif k.kind == "IDENT" and k.value == "on" and self.peek().kind == "IDENT" and self.peek().value == "enter":
                 self.next()
                 self.next()
@@ -432,6 +450,8 @@ class Parser:
                              "e.g. states idle, running, done;  (the first one is where it starts)")
         decl = A.MachineDecl(t.line, t.col, name, states, finals, events, fields, methods, enter, t.doc)
         decl.satisfies = sat
+        decl.safe = safe
+        decl.watchdog = watchdog
         return decl
 
     def protocol_decl(self) -> A.ProtocolDecl:
@@ -752,8 +772,8 @@ class Parser:
         t = self.tok
         if t.kind == "IDENT" and is_unit(t.value):
             return A.TypeRef(t.line, t.col, "unit", units=self.unit_expr())
-        name = self.ident("type").value
-        name = TYPE_ALIASES.get(name, name)
+        spelled = self.ident("type").value
+        name = TYPE_ALIASES.get(spelled, spelled)
         if self.at_sym("<"):
             self.next()
             args = [self.type_ref()]
@@ -762,7 +782,9 @@ class Parser:
                 args.append(self.type_ref())
             self.sym(">")
             return A.TypeRef(t.line, t.col, "generic", name=name, args=args)
-        return A.TypeRef(t.line, t.col, "name", name=name)
+        tr = A.TypeRef(t.line, t.col, "name", name=name)
+        tr.spelled = spelled            # v2.19: the C target keeps 'int' whole (int64_t / fixed width)
+        return tr
 
     # ---- statements ----------------------------------------------------
     def block(self) -> list:

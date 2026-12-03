@@ -179,14 +179,13 @@ def build(source: str, tmpdir: str, name: str = "prog") -> str:
     path = os.path.join(tmpdir, name + ".pulse")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(textwrap.dedent(source))
-    out = os.path.join(tmpdir, name + ".c")
     env = dict(os.environ, PYTHONPATH=ROOT)
-    proc = subprocess.run([sys.executable, "-m", "pulse", "build", path, "--target", "c", "-o", out],
+    # to stdout: one self-contained file (-o NAME.c writes NAME.h + NAME.c; see test_firmware.py)
+    proc = subprocess.run([sys.executable, "-m", "pulse", "build", path, "--target", "c"],
                           cwd=ROOT, capture_output=True, text=True, env=env)
     if proc.returncode != 0:
         raise AssertionError(proc.stdout + proc.stderr)
-    with open(out, encoding="utf-8") as fh:
-        return fh.read()
+    return proc.stdout
 
 
 def compile_and_run(test: unittest.TestCase, c_src: str, main_src: str, tmpdir: str) -> str:
