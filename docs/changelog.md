@@ -46,6 +46,10 @@ change.
   mg, kg passed where mg/kg is meant, a name in a public reply, an order, a log line, `print`
   or an AI prompt. It also checks the 422 answers, the roles, and that every kind of change to
   the trail is found.
+- The trail records each call before it runs (503 and nothing done if it can't be written),
+  never copies request values into refusal entries (they may be patient data), and, with
+  `PULSE_AUDIT_KEY` set in the environment, chains entries with HMAC-SHA256 so the file can't be
+  re-chained by someone without the key.
 
 ## v2.16
 
