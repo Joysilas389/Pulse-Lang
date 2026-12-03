@@ -20,8 +20,10 @@ work; press Ctrl+C there to stop Argon. `argon some/folder` opens another folder
 ### Or open it in your browser
 
 **[Argon in your browser](https://joysilas389.github.io/Pulse-Lang/)** needs nothing installed: the real Pulse runs inside the
-page, and your files stay in that browser. The terminal, Git, the preview, the agent and the
-AI in the editor need Argon on your computer. See
+page, and your files stay in that browser. It has the same buttons: the AI and the coding
+agent work with your own key (kept in that browser, sent only to the model service), the
+terminal is a Pulse console, and Preview calls api functions. Git and the step debugger need
+Argon on your computer. See
 [Argon in your browser](get-started/install.md#argon-in-your-browser).
 
 ### Or install it as an app

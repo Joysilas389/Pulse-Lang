@@ -12,16 +12,25 @@ Staff sign in on each request with the headers X-Pulse-User and X-Pulse-Pin (or 
 auth with the name and PIN), checked against the --staff CSV file used by `pulse app`.
 An api function declared 'for "Doctor", "Nurse"' answers only those roles.
 
-Requests are handled one at a time, and each call is one transaction on the saved records.
-The server listens on 127.0.0.1 unless told otherwise. It speaks plain HTTP: put it behind
-HTTPS (for example a reverse proxy) before any data leaves the machine.
+Each process handles one request at a time, and each call is one transaction on the saved
+records. The server listens on 127.0.0.1 unless told otherwise.
+
+Production (v2.21): `--workers N` runs N isolated copies of the program that share the port
+(each request is handled by one of them; nothing is shared but the database and the audit
+trail, which is locked while an entry is written). `--tls-cert/--tls-key` serve HTTPS.
+`GET /health` answers 200 while the server is up, `GET /metrics` gives Prometheus counters,
+`--log json` writes one JSON line per request, a slow client is dropped after 30 s, and
+SIGTERM stops the server after the request in hand.
 """
 from __future__ import annotations
 
 import base64
 import json
 import os
+import signal
+import socket
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from .errors import PulseError
@@ -29,10 +38,32 @@ from .interpreter import Interpreter
 from .web import CSP, foot, head, static_file
 
 MAX_BODY = 1_000_000
+REQUEST_TIMEOUT = 30          # seconds a client may take to send its request
+
+
+class Metrics:
+    """Counters for GET /metrics (per worker process; a scraper adds them up)."""
+    def __init__(self):
+        self.started = time.time()
+        self.by_status: dict = {}
+        self.seconds = 0.0
+
+    def add(self, code: int, seconds: float) -> None:
+        self.by_status[code] = self.by_status.get(code, 0) + 1
+        self.seconds += seconds
+
+    def text(self) -> str:
+        lines = ["# TYPE pulse_requests_total counter"]
+        lines += [f'pulse_requests_total{{status="{c}"}} {n}' for c, n in sorted(self.by_status.items())]
+        lines += ["# TYPE pulse_request_seconds_total counter", f"pulse_request_seconds_total {self.seconds:.6f}",
+                  "# TYPE pulse_uptime_seconds gauge", f"pulse_uptime_seconds {time.time() - self.started:.0f}",
+                  f'pulse_worker_info{{pid="{os.getpid()}"}} 1']
+        return "\n".join(lines) + "\n"
 
 # HTTP status for each error kind; anything else is 400.
 STATUS = {"NameError": 404, "Unauthorized": 401, "Forbidden": 403, "ModelError": 502,
-          "PhysiologicalLimit": 422, "SafetyViolation": 422, "SafetyCage": 422, "LoopLimit": 422}
+          "PhysiologicalLimit": 422, "SafetyViolation": 422, "SafetyCage": 422, "LoopLimit": 422,
+          "ContractViolation": 422, "LimitError": 422}
 
 
 class NoPerson:
@@ -83,7 +114,32 @@ def error_reply(err: PulseError) -> tuple[int, dict]:
     return STATUS.get(d.kind, 400), body
 
 
+# Refusal messages that come from the program's own text (contracts, limits, roles), never from
+# the request: only these are copied into the audit trail. Others (a DataError quotes the bad
+# input, which may be a patient's name) are recorded by kind alone.
+SAFE_MESSAGES = {"ContractViolation", "LimitError", "PhysiologicalLimit", "Unauthorized", "Forbidden", "NameError"}
+
+
 def handle(interp, staff, name: str, raw: bytes, user_name=None, pin=None) -> tuple[int, dict]:
+    trail = getattr(interp, "trail", None)
+    if trail is not None:            # the call is on record before anything runs
+        try:
+            trail.append("api_request", {"function": name, "user": user_name or ""})
+        except OSError as err:
+            return 503, {"ok": False, "error": "AuditUnavailable",
+                         "message": f"the audit trail can't be written ({err.strerror}); nothing was done"}
+    code, body = _handle(interp, staff, name, raw, user_name, pin)
+    if trail is not None:            # every answer, refusals included, goes into the audit trail
+        detail = {"function": name, "status": code, "user": user_name or ""}
+        if not body.get("ok"):
+            detail["error"] = body["error"]
+            if body["error"] in SAFE_MESSAGES:
+                detail["message"] = body["message"]
+        trail.append("api_result", detail)
+    return code, body
+
+
+def _handle(interp, staff, name: str, raw: bytes, user_name=None, pin=None) -> tuple[int, dict]:
     try:
         user = authorize(interp, name, staff, user_name, pin)
         try:
@@ -163,9 +219,13 @@ def find_web(program: str, given: str | None) -> str | None:
     return near if os.path.isfile(os.path.join(near, "index.html")) else None
 
 
-def make_handler(interp, staff, title: str = "Pulse API", web: str | None = None):
+def make_handler(interp, staff, title: str = "Pulse API", json_log: bool = False, web: str | None = None):
+    metrics = Metrics()
+    from . import __version__
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "Pulse"
+        timeout = REQUEST_TIMEOUT
 
         def log_message(self, *args):
             pass
@@ -191,6 +251,11 @@ def make_handler(interp, staff, title: str = "Pulse API", web: str | None = None
             self.wfile.write(data)
 
         def do_GET(self):
+            path = self.path.split("?")[0].rstrip("/")
+            if path == "/health":
+                return self.reply(200, {"ok": True, "status": "up", "pulse": __version__, "pid": os.getpid()})
+            if path == "/metrics":
+                return self.page(200, metrics.text().encode(), "text/plain; version=0.0.4")
             asset = static_file(self.path)
             if asset is not None:
                 return self.page(200, asset[0], asset[1], "max-age=86400")
@@ -211,37 +276,119 @@ def make_handler(interp, staff, title: str = "Pulse API", web: str | None = None
         def do_POST(self):
             if not self.path.startswith("/api/"):
                 return self.reply(404, {"ok": False, "error": "NameError", "message": "use POST /api/<function>"})
-            length = int(self.headers.get("Content-Length") or 0)
-            if length > MAX_BODY:
-                return self.reply(413, {"ok": False, "error": "DataError", "message": "request body too large"})
+            started = time.time()
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if length < 0 or length > MAX_BODY:
+                metrics.add(413, 0.0)
+                return self.reply(413, {"ok": False, "error": "DataError",
+                                        "message": f"the request body must be 0 to {MAX_BODY} bytes"})
             name = self.path[len("/api/"):].split("?")[0]
             user, pin = credentials(self.headers)
-            code, body = handle(interp, staff, name, self.rfile.read(length), user, pin)
-            print(f"  POST /api/{name} -> {code}" + (f" ({user})" if user and code != 401 else ""), flush=True)
+            try:
+                code, body = handle(interp, staff, name, self.rfile.read(length), user, pin)
+            except Exception as err:            # never let one request take the worker down
+                code, body = 500, {"ok": False, "error": "InternalError", "message": type(err).__name__}
+            took = time.time() - started
+            metrics.add(code, took)
+            if json_log:                        # no request values: they may be patient data
+                print(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "pid": os.getpid(),
+                                  "function": name, "status": code, "user": user if code != 401 else None,
+                                  "ms": round(took * 1000, 1)}), flush=True)
+            else:
+                print(f"  POST /api/{name} -> {code}" + (f" ({user})" if user and code != 401 else ""), flush=True)
             self.reply(code, body)
 
     return Handler
 
 
+class _Server(HTTPServer):
+    request_queue_size = 128          # connections waiting to be accepted (HTTPServer's default is 5)
+
+
 def serve(interp, staff, host: str = "127.0.0.1", port: int = 8080, title: str = "Pulse API",
+          workers: int = 1, tls: tuple | None = None, json_log: bool = False,
           web: str | None = None) -> None:
     funcs = interp.api_functions()
-    server = HTTPServer((host, port), make_handler(interp, staff, title, web))
+    handler = make_handler(interp, staff, title, json_log, web)
+    server = _Server((host, port), handler)
+    scheme = "http"
+    if tls:
+        import ssl
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(tls[0], tls[1])
+        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+        scheme = "https"
     shown = "127.0.0.1" if host in ("0.0.0.0", "") else host
-    print(f"Pulse API running at http://{shown}:{port}/api  ({len(funcs)} function(s))")
+    print(f"Pulse API running at {scheme}://{shown}:{port}/api  ({len(funcs)} function(s), {workers} worker(s))")
     if web:
-        print(f"Your pages ({os.path.relpath(web)}/): open http://{shown}:{port}/ in a browser. "
-              f"Try the functions at http://{shown}:{port}/explorer")
+        print(f"Your pages ({os.path.relpath(web)}/): open {scheme}://{shown}:{port}/ in a browser. "
+              f"Try the functions at {scheme}://{shown}:{port}/explorer")
     else:
-        print(f"Open http://{shown}:{port}/ in a browser to try them.")
+        print(f"Open {scheme}://{shown}:{port}/ in a browser to try them.")
+    print("Health: /health  Metrics: /metrics")
     for f in funcs:
         roles = f"  [for {', '.join(f['roles'])}]" if f["roles"] else ""
         params = ", ".join(f"{k}: {v}" for k, v in f["params"].items())
         print(f"  POST {f['url']}  ({params}) -> {f['returns']}{roles}")
-    print("Press Ctrl+C to stop.")
+    print("Press Ctrl+C to stop.", flush=True)
+    if workers > 1 and hasattr(os, "fork"):
+        return _prefork(server, workers)
+    _run(server)
+
+
+def _run(server) -> None:
+    def stop(*_):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, stop)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nStopped.")
+        pass
     finally:
         server.server_close()
+
+
+def _prefork(server, workers: int) -> None:
+    """N isolated worker processes accept on the one listening socket; a worker that dies is
+    replaced, and SIGTERM or Ctrl+C stops them all."""
+    children: dict = {}
+
+    def spawn():
+        pid = os.fork()
+        if pid == 0:                    # the worker: its own copy of the program and its state
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            _run(server)
+            os._exit(0)
+        children[pid] = True
+
+    for _ in range(workers):
+        spawn()
+    stopping = False
+
+    def stop(*_):
+        nonlocal stopping
+        stopping = True
+        for pid in list(children):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    while children:
+        try:
+            pid, _ = os.wait()
+        except ChildProcessError:
+            break
+        except InterruptedError:
+            continue
+        children.pop(pid, None)
+        if not stopping:
+            print(f"pulse: worker {pid} stopped; starting another", file=sys.stderr, flush=True)
+            spawn()
+    server.server_close()
+    print("Stopped.")

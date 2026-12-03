@@ -10,6 +10,11 @@ One small interface over three kinds of service:
 API keys are read from the environment only. They are never sent to the browser, written to a
 file, or included in an error message: Argon only tells the page *whether* a key is set.
 
+Argon in the browser (web/, Pyodide) has no sockets and no SDK: there the same classes talk HTTPS
+through the browser (`IN_BROWSER`), and the key is one the user typed into that browser, which
+keeps it on the device and sends it only to the model service itself. Claude also works without
+the SDK on a computer, through the same plain-HTTPS conversation (`ClaudeHTTPConversation`).
+
     conv = make_provider("claude", "claude-opus-5-5").conversation(system, tools)
     conv.add_user("Write a dosing library")
     turn = conv.step()            # Turn(text, calls=[ToolCall(id, name, args)], stop)
@@ -19,11 +24,16 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
 DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
+ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
+ANTHROPIC_VERSION = "2026-10-21"
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+IN_BROWSER = sys.platform == "emscripten"     # Argon in the browser (Pyodide)
 
 
 class LLMError(Exception):
@@ -162,6 +172,9 @@ def make_provider(pid: str, model: str | None = None):
                        "in the terminal before starting Argon")
     key = os.environ.get(p["key"]) if p.get("key") else None
     if p.get("key") and not key and not p.get("key_optional"):
+        if IN_BROWSER:
+            raise LLMError(f"{p['label']} needs an API key: press Set key to add yours. It stays in this "
+                           "browser and is sent only to that service.")
         raise LLMError(f"{p['label']} needs an API key: in the terminal run  export {p['key']}=...  "
                        "then start Argon again. Argon never asks for the key itself.")
     if not model:
@@ -190,35 +203,99 @@ def list_models(pid: str) -> list:
     return sorted(set(names))[:300]
 
 
-def _http_json(url: str, body: dict | None, key: str | None, timeout: int = 300, method: str = "POST") -> dict:
-    if url.startswith("http://") and not url.startswith(("http://127.0.0.1", "http://localhost", "http://[::1]")):
-        raise LLMError("a model service on the internet must use https://")
-    headers = {"Content-Type": "application/json", "User-Agent": "pulse-argon"}
-    if key:
-        headers["Authorization"] = "Bearer " + key
-    data = json.dumps(body).encode("utf-8") if body is not None else None
+def _request(url: str, data: bytes | None, headers: dict, timeout: int, method: str) -> tuple:
+    """(HTTP status, body text). Raises LLMError when the service can't be reached at all."""
+    if IN_BROWSER:
+        return _browser_request(url, data, headers, timeout, method)
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8"))
+            return r.status, r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
-        try:
-            detail = json.loads(e.read().decode("utf-8", "replace"))
-            msg = detail.get("error", {}).get("message") if isinstance(detail.get("error"), dict) else detail.get("error")
-        except (ValueError, AttributeError):
-            msg = None
-        if e.code in (401, 403):
-            raise LLMError(f"the service refused the API key (HTTP {e.code}). Check the key you exported")
-        if e.code == 404:
-            raise LLMError(f"not found (HTTP 404): check the model name. {msg or ''}".strip())
-        if e.code == 429:
-            raise LLMError("rate limited by the service; wait a moment and try again")
-        raise LLMError(f"the service answered HTTP {e.code}: {str(msg or '')[:300]}")
+        return e.code, e.read().decode("utf-8", "replace")
     except urllib.error.URLError as e:
-        raise LLMError(f"could not reach {url.split('/v1')[0]}: {getattr(e, 'reason', e)}. "
+        raise LLMError(f"could not reach {_host(url)}: {getattr(e, 'reason', e)}. "
                        "If it runs on this device, is it started?")
     except (TimeoutError, OSError) as e:
         raise LLMError(f"the model service did not answer in time ({e})")
+
+
+def _browser_request(url: str, data: bytes | None, headers: dict, timeout: int, method: str) -> tuple:
+    """A blocking request from Pyodide. Argon runs Pulse in a Web Worker, where this is allowed
+    and the page stays responsive."""
+    import js  # noqa: PLC0415  (only exists inside Pyodide)
+    xhr = js.XMLHttpRequest.new()
+    xhr.open(method, url, False)
+    for k, v in headers.items():
+        if k.lower() != "user-agent":                    # browsers set this themselves
+            xhr.setRequestHeader(k, v)
+    try:
+        xhr.send(data.decode("utf-8") if data is not None else None)
+    except Exception:  # noqa: BLE001  (a JS network error: CORS, offline, blocked)
+        raise LLMError(_browser_unreachable(url))
+    if not xhr.status:
+        raise LLMError(_browser_unreachable(url))
+    return int(xhr.status), str(xhr.responseText or "")
+
+
+def _browser_unreachable(url: str) -> str:
+    if url.startswith("http://"):
+        return (f"this page cannot reach {_host(url)}: a page on https:// may not call a service on this device "
+                "over http://. Use a model service on the internet, or Argon on your computer")
+    return (f"could not reach {_host(url)} from this browser. Check your connection; some services do not "
+            "allow calls straight from a web page")
+
+
+def browser_fetch(url: str, headers: dict, data: bytes | None, method: str, done) -> None:
+    """Start a request without waiting (the agent in the browser): done(status, text) is called
+    later; status 0 means it could not be sent, and text says why."""
+    import js  # noqa: PLC0415
+    from pyodide.ffi import create_once_callable  # noqa: PLC0415
+    h = json.dumps({k: v for k, v in headers.items() if k.lower() != "user-agent"})
+    js.pulseFetch(url, method, h, data.decode("utf-8") if data is not None else None,
+                  create_once_callable(lambda status, text: done(int(status), str(text))))
+
+
+def _host(url: str) -> str:
+    return url.split("/v1")[0]
+
+
+def _error_message(status: int, text: str, key_hint: str = "the key") -> str:
+    try:
+        detail = json.loads(text)
+        err = detail.get("error")
+        msg = err.get("message") if isinstance(err, dict) else err
+    except (ValueError, AttributeError):
+        msg = None
+    if status in (401, 403):
+        return f"the service refused the API key (HTTP {status}). Check {key_hint}"
+    if status == 404:
+        return f"not found (HTTP 404): check the model name. {msg or ''}".strip()
+    if status == 429:
+        return "rate limited by the service; wait a moment and try again"
+    if status == 529:
+        return "the service is overloaded right now; try again in a minute"
+    return f"the service answered HTTP {status}: {str(msg or '')[:300]}"
+
+
+def _http_json(url: str, body: dict | None, key: str | None, timeout: int = 300, method: str = "POST",
+               headers: dict | None = None) -> dict:
+    if url.startswith("http://") and not url.startswith(("http://127.0.0.1", "http://localhost", "http://[::1]")):
+        raise LLMError("a model service on the internet must use https://")
+    h = {"Content-Type": "application/json", "User-Agent": "pulse-argon"}
+    if key:
+        h["Authorization"] = "Bearer " + key
+    h.update(headers or {})
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    status, text = _request(url, data, h, timeout, method)
+    return _read_json(status, text)
+
+
+def _read_json(status: int, text: str, key_hint: str = "the key you exported") -> dict:
+    if status >= 400:
+        raise LLMError(_error_message(status, text, key_hint))
+    try:
+        return json.loads(text)
     except ValueError:
         raise LLMError("the service sent something that is not JSON")
 
@@ -234,12 +311,17 @@ class ClaudeProvider:
     def conversation(self, system: str, tools: list, effort: str = "high", max_tokens: int = 16000):
         # the key first: it is the more common thing to be missing, and needs no install to check
         if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
+            if IN_BROWSER:
+                raise LLMError("Claude needs an API key: press Set key to add yours. It stays in this browser "
+                               "and is sent only to Anthropic.")
             raise LLMError("Claude needs an API key: in the terminal run  export ANTHROPIC_API_KEY=...  "
                            "then start Argon again. Argon never asks for the key itself.")
         try:
+            if IN_BROWSER:
+                raise ImportError("no SDK in the browser")
             import anthropic
-        except ImportError:
-            raise LLMError("Claude needs the Anthropic SDK: run  pip install anthropic  (or pick another service)")
+        except ImportError:          # plain HTTPS works just as well: no install needed
+            return ClaudeHTTPConversation(self.model, system, tools, effort, max_tokens)
         try:
             client = anthropic.Anthropic()
         except anthropic.AnthropicError as e:
@@ -318,6 +400,81 @@ class ClaudeConversation:
         return Turn(text, calls, stop, usage)
 
 
+class ClaudeHTTPConversation:
+    """The Claude Messages API over plain HTTPS: for the browser, and computers without the SDK.
+    It sends what ClaudeConversation sends through the SDK. `request()` and `take()` split one
+    step in two, so the agent in the browser can wait for the answer without blocking."""
+
+    def __init__(self, model: str, system: str, tools: list, effort: str = "high", max_tokens: int = 16000):
+        self.model, self.effort, self.max_tokens = model, effort, max_tokens
+        self.system = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+        self.tools = [{"name": t.name, "description": t.description, "input_schema": t.params} for t in tools]
+        self.messages: list = []
+
+    def add_user(self, text: str) -> None:
+        self.messages.append({"role": "user", "content": text})
+
+    def add_results(self, results: list) -> None:
+        self.messages.append({"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": cid, "content": text, "is_error": bool(err)}
+            for cid, text, err in results]})
+
+    def request(self) -> tuple:
+        """(url, headers, body bytes) of the next model call. Reads the key; never stores it."""
+        key = os.environ.get("ANTHROPIC_API_KEY")
+        token = os.environ.get("ANTHROPIC_AUTH_TOKEN")
+        if not (key or token):
+            raise LLMError("Claude needs an API key" + (": press Set key to add yours" if IN_BROWSER else
+                           ": in the terminal run  export ANTHROPIC_API_KEY=..."))
+        headers = {"Content-Type": "application/json", "anthropic-version": ANTHROPIC_VERSION,
+                   "User-Agent": "pulse-argon"}
+        if key:
+            headers["x-api-key"] = key
+        else:
+            headers["Authorization"] = "Bearer " + token
+        if IN_BROWSER:      # Anthropic answers a web page only when it says so: the key is the user's own
+            headers["anthropic-dangerous-direct-browser-access"] = "true"
+        body = {"model": self.model, "max_tokens": self.max_tokens, "system": self.system,
+                "messages": self.messages, "output_config": {"effort": self.effort},
+                "cache_control": {"type": "ephemeral"}}
+        if self.model in FALLBACK_MODELS:
+            headers["anthropic-beta"] = FALLBACK_BETA       # if a safety classifier declines, retry on a fallback model
+            body["fallbacks"] = "default"
+        if self.tools:
+            body["tools"] = self.tools
+        base = os.environ.get("ANTHROPIC_BASE_URL", "").rstrip("/")
+        return (base + "/v1/messages" if base else ANTHROPIC_URL), headers, json.dumps(body).encode("utf-8")
+
+    def take(self, status: int, text: str) -> Turn:
+        """Read the answer to request(), add it to the conversation, and return the turn."""
+        if status == 400:
+            try:
+                msg = json.loads(text)["error"]["message"]
+            except (ValueError, KeyError, TypeError):
+                msg = text[:300]
+            raise LLMError(f"the API rejected the request: {msg}")
+        if status in (401, 403):
+            raise LLMError("the API key was rejected. Check " + ("the key you set in this browser" if IN_BROWSER
+                                                                 else "ANTHROPIC_API_KEY"))
+        r = _read_json(status, text)
+        content = r.get("content") or []
+        # keep the whole reply (thinking blocks included) exactly as it came back
+        self.messages.append({"role": "assistant", "content": content})
+        out = "\n".join(b.get("text", "") for b in content if b.get("type") == "text").strip()
+        calls = [ToolCall(b.get("id", ""), b.get("name", ""), dict(b.get("input") or {}))
+                 for b in content if b.get("type") == "tool_use"]
+        stop = {"tool_use": "tools", "max_tokens": "length", "refusal": "refusal"}.get(r.get("stop_reason"), "end")
+        u = r.get("usage") or {}
+        usage = {"input": u.get("input_tokens") or 0, "output": u.get("output_tokens") or 0,
+                 "cache_read": u.get("cache_read_input_tokens") or 0,
+                 "cache_write": u.get("cache_creation_input_tokens") or 0} if u else {}
+        return Turn(out, calls, stop, usage)
+
+    def step(self) -> Turn:
+        url, headers, data = self.request()
+        return self.take(*_request(url, data, headers, 300, "POST"))
+
+
 # ---- OpenAI-compatible services (and Ollama / LM Studio) ------------------------------------
 class OpenAIProvider:
     def __init__(self, base: str, key: str | None, model: str, label: str):
@@ -342,11 +499,20 @@ class OpenAIConversation:
         for cid, text, err in results:
             self.messages.append({"role": "tool", "tool_call_id": cid, "content": ("ERROR: " if err else "") + text})
 
-    def step(self) -> Turn:
+    def request(self) -> tuple:
         body = {"model": self.p.model, "messages": self.messages}
         if self.tools:
             body["tools"] = self.tools
-        data = _http_json(self.p.base + "/chat/completions", body, self.p.key)
+        url = self.p.base + "/chat/completions"
+        if url.startswith("http://") and not url.startswith(("http://127.0.0.1", "http://localhost", "http://[::1]")):
+            raise LLMError("a model service on the internet must use https://")
+        headers = {"Content-Type": "application/json", "User-Agent": "pulse-argon"}
+        if self.p.key:
+            headers["Authorization"] = "Bearer " + self.p.key
+        return url, headers, json.dumps(body).encode("utf-8")
+
+    def take(self, status: int, text: str) -> Turn:
+        data = _read_json(status, text, "the key you set" if IN_BROWSER else "the key you exported")
         try:
             choice = data["choices"][0]
             msg = choice["message"]
@@ -373,6 +539,10 @@ class OpenAIConversation:
         usage = {"input": max(0, (u.get("prompt_tokens") or 0) - cached), "output": u.get("completion_tokens") or 0,
                  "cache_read": cached} if isinstance(u, dict) and u else {}
         return Turn((msg.get("content") or "").strip(), calls, stop, usage)
+
+    def step(self) -> Turn:
+        url, headers, data = self.request()
+        return self.take(*_request(url, data, headers, 300, "POST"))
 
 
 # ---- scripted answers (tests and demos without a model) ------------------------------------

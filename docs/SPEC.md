@@ -83,6 +83,9 @@ A number followed by a unit on the same line is a quantity: `70 kg`, `15 mg/kg`,
 | ratio | `percent` |
 | counts | `breaths beats` (so `22 breaths/min` is a rate, convertible to `bpm`) |
 
+UCUM codes that are also valid names can be written as they are (v2.20): `ug` (= `mcg`),
+`Cel` (= `degC`), `wk`, `mo`. FHIR and other outside data are read and written in UCUM (§8.7).
+
 ### 4.2 Dimensional rules
 
 * `+`, `-`, `%`, comparisons, `min`, `max`: both sides must have the **same dimension**. The
@@ -103,6 +106,11 @@ A number followed by a unit on the same line is a quantity: `70 kg`, `15 mg/kg`,
 * `*` and `/` drop the nominal type. `.to(unit)` drops it too, and is the explicit way to say
   "treat this as a plain pressure".
 * `SystolicBP(120 mmHg)` constructs a value explicitly.
+* **Identifiers (v2.20):** `type PatientId = Text;` makes a nominal text type. Plain text can
+  be used where a `PatientId` is expected and a `PatientId` can be used as text, but two
+  different identifier types never mix: passing, assigning or comparing a `DrugCode` as a
+  `PatientId` is a `NominalTypeError`. It is checked before the program runs and costs nothing
+  at run time. A nominal type based on anything other than a unit or `Text` is a `TypeError`.
 
 ## 5. Statements
 
@@ -247,6 +255,11 @@ return answer.value because answer.reason
 **Tools.** `consult(prompt, expect: T, tools: [a, b])` lets the model call top-level actions
 while it works out its answer, for example a formulary lookup or a daily-maximum rule.
 
+* Every tool must be declared in the agent: `uses formulary, max_daily;` (v2.18). A tool
+  that is not declared is a `SafetyCage` error; a declared name that is not a top-level
+  action is a `NameError`. `pulse audit` lists each agent's tools.
+* A model slower than `PULSE_MODEL_TIMEOUT` seconds (default 60) fails with `ModelError`,
+  which is catchable: a program routes it to a safe state (see `examples/ai/triage/`).
 * A tool must be a top-level `action` whose parameters and result are unit types, `Number`,
   `Text` or `Bool`. A tool that takes an object is rejected (`PHILeak` for objects that hold
   PHI, `TypeError` otherwise), so the model can never pull patient records through a tool.
@@ -620,7 +633,9 @@ api function chart(String id): Child for "Nurse", "Doctor" { ... }
 * Replies are `{"ok": true, "result": ...}` or
   `{"ok": false, "error": "<Kind>", "message": "...", "line": n}`. HTTP status: 200; 400 for
   bad input and caught errors; 401 not signed in; 403 wrong role; 404 unknown function;
-  422 a safety stop; 502 the AI model failed.
+  422 a safety stop or a broken contract (`ContractViolation`, `LimitError`); 502 the AI model
+  failed. `pulse serve --audit FILE` appends every call and answer to a SHA-256 chained JSON
+  Lines file; `pulse audit --verify FILE` finds any changed, deleted or moved entry (v2.17).
 * Parameters are read with the same rules as `from_json` (§9b): units converted, limits and
   missing fields checked, unknown parameter names refused.
 * **Sign-in:** headers `X-Pulse-User` and `X-Pulse-Pin`, or HTTP Basic auth, checked against
@@ -1045,6 +1060,26 @@ The tutorial is `docs/guide/31-requirements.md`.
   results, and `verified` only when there is code and every verifying test passed; per hazard
   (most severe first), `controlled` only when every mitigation is verified. Exit code 0 when
   everything is verified and controlled, 2 otherwise, 1 on a compile error.
+
+## 9w. Version 2.19 additions: device firmware
+
+* **`safe STATE;`** in a machine (once): STATE becomes final, and the machine gains
+  `fault(Text reason)` and the field `fault_reason` (`""` until a fault). `fault` moves to STATE
+  from any state that is not final, records the state, sets `fault_reason` and runs
+  `on enter STATE`; in a final state it does nothing (the safe state is latched). STATE must be
+  a state of the machine and not its first one (`MachineError`).
+* **`watchdog N ms|s|min;`** (once, N a whole number of ms from 1 to 2^32-1) needs `safe`
+  (`MachineError`). It adds the field `ms watchdog_left` (starts at N), `feed()` (back to N) and
+  `tick(ms dt)` (requires `dt >= 0 ms`): `watchdog_left` goes down by `dt`, and when it is
+  under 0.5 ms it is set to 0 and the machine faults with `"watchdog timeout"`. Both do nothing
+  once the machine is final. The resolution is 1 ms, as in C.
+* The names a machine makes itself (`fault`, `fault_reason`; `feed`, `tick`, `watchdog_left`) are
+  reserved only when `safe` / `watchdog` is written.
+* **C target:** see `pulse build` in `docs/cli.md`: `-o NAME.c` writes `NAME.h` too; `int`
+  values are `int64_t`, and an `int` field with a constant `limit` uses the smallest of
+  `uint8_t`...`int32_t` that holds it; every assignment to a limited field in an event block
+  is range-checked: out of range returns `PULSE_ERR_LIMIT` and latches the safe state, where
+  Pulse itself stops with `PhysiologicalLimit`.
 
 ## 10. Privacy: PHI taint
 

@@ -1,7 +1,7 @@
 # Pulse
 
 ![tests](https://github.com/Joysilas389/Pulse-Lang/actions/workflows/tests.yml/badge.svg)
-![version](https://img.shields.io/badge/version-2.15.0-blue)
+![version](https://img.shields.io/badge/version-2.21.0-blue)
 ![licence](https://img.shields.io/badge/licence-Apache--2.0-green)
 
 **Pulse is a programming language for clinical software and medical AI agents.**
@@ -100,7 +100,7 @@ sh install.sh
 pulse version
 ```
 
-On every system, `pulse version` should print `pulse 2.15.0`. If `pulse` is not found, use
+On every system, `pulse version` should print `pulse 2.21.0`. If `pulse` is not found, use
 `python -m pulse` instead (on Windows: `py -m pulse`). It works everywhere and does the same
 thing.
 
@@ -165,7 +165,8 @@ argon                             # the Pulse IDE in your browser
 pulse argon --install             # add Argon to your desktop / app menu as an app
 ```
 
-**Try it with nothing installed:** [Argon in your browser](https://joysilas389.github.io/Pulse-Lang/).
+**Try it with nothing installed:** [Argon in your browser](https://joysilas389.github.io/Pulse-Lang/), with the
+AI and the coding agent (bring your own key; it stays in your browser).
 
 ## Documentation
 
@@ -181,25 +182,29 @@ from these docs on every change, so the link always gives the newest copy. To ma
 | **[Documentation home](docs/index.md)** | Everything, organised like a reference manual |
 | [Installation](docs/get-started/install.md) | Windows, macOS, Linux and Android, step by step |
 | [Quick start](docs/get-started/quickstart.md) | Your first programs in ten minutes |
-| [Tutorials: the Pulse guide](docs/guide/00-start-here.md) | The whole language from the first line, in 32 chapters, including safety engineering: proven tables, contracts, state machines and traceability |
+| [Tutorials: the Pulse guide](docs/guide/00-start-here.md) | The whole language from the first line, in 33 chapters, including safety engineering: proven tables, contracts, state machines, traceability, audit trails and device firmware |
 | [Use cases](docs/usecases.md) | Complete medical programs written only in Pulse: a paediatric emergency department, medication safety and an HL7 laboratory results interface, each with requirements, hazards, tests and traceability |
 | [Language reference](docs/reference/index.md) | Syntax, types, units, statements, classes, agents, privacy |
 | [Built-in function reference](docs/api/index.md) | Every function and method: signature, parameters, returns, errors, example |
 | [Command-line reference](docs/cli.md) | Every `pulse` command and option |
 | [Libraries](docs/LIBRARIES.md) | 30 installable clinical libraries: renal, dosing, growth, trials, genomics ... |
+| [Running in production](docs/PRODUCTION.md) | Workers, HTTPS, health and metrics, logs, the audit trail, Docker and speed |
 | [Changelog](docs/changelog.md) | What each version added |
 
 ## What Pulse has
 
-- **Units of measure** checked at compile time, with conversion (`0.5 g + 250 mg`) and clinical types (`type SystolicBP = mmHg`).
+- **Units of measure** checked at compile time, with conversion (`0.5 g + 250 mg`), clinical types (`type SystolicBP = mmHg`) and UCUM spellings (`250 ug`, `37.2 Cel`).
+- **Identifier types** that never mix: `type PatientId = Text;` and `type DrugCode = Text;`.
 - **Patient privacy** by taint tracking: `confidential` fields, `deidentify()`, `pseudonymize()`, `redact()`.
-- **AI agents in a safety cage**: reasoning traces, constraints, specialist review, human sign-off, consent checks.
-- **A tamper-evident audit log**, hash-chained with SHA-256.
+- **AI agents in a safety cage**: reasoning traces, constraints, specialist review, human sign-off, consent checks, declared tools (`uses`), model timeouts and a refuse-or-escalate state machine.
+- **A tamper-evident audit trail**: every run or server call chained with SHA-256 (or HMAC with `PULSE_AUDIT_KEY`), recording who, what, the outcome, and the Pulse version and program hash. `pulse audit` lists each function's effects.
+- **Hospital servers**: `api` functions with roles, contracts and structured error codes (422, 401, 403), served with `pulse serve`: isolated workers, HTTPS, `/health`, `/metrics`, JSON logs, an audit trail and a Dockerfile.
+- **Device firmware**: `pulse build --target c` writes `.h` and `.c` C99 with no heap, fixed-width numbers, range checks, a latched safe state and a watchdog. The machine logic it translates (states, guards, field assignments, limits, faults, watchdog) behaves exactly like the Python and Rust engines; `on enter` actions become hooks your device code fills in.
 - **Clinical data**: CSV, JSON, FHIR R4, HL7 v2, ICD-10, ICD-11, LOINC and SNOMED CT codes, clinical text tools.
 - **Saved records** in SQLite or PostgreSQL, with optional encryption.
 - **Hospital workflows**: departments, referrals, handovers, events and alerts.
 - **Tools**: a formatter, a REPL, a test runner, a debugger, an IDE (Argon) with an AI coding agent for any model (`docs/AGENT.md`), go to definition, rename, quick fixes and Git, a language server and VS Code extension (`docs/EDITORS.md`), and a web service mode for PHP and Java.
-- **Two engines**: a Python interpreter and a Rust virtual machine that give identical results.
+- **Three ways to run**: a Python interpreter, a Rust virtual machine, and compiled C for devices, all giving the same results.
 - **Familiar syntax**: Pulse style, Java style and PHP style can be mixed.
 
 ## Running the tests

@@ -122,7 +122,7 @@ def _rust_engine(engine: str):
 
 def cmd_run(path: str, check_only: bool, mock: str | None = None,
             user_name: str | None = None, user_role: str | None = None, user_dept: str | None = None,
-            engine: str = "auto") -> int:
+            engine: str = "auto", audit_file: str | None = None) -> int:
     compiled = _compile(path)
     if compiled is None:
         return 1
@@ -130,6 +130,15 @@ def cmd_run(path: str, check_only: bool, mock: str | None = None,
     if check_only:
         print(f"{path}: verified OK (units, PHI flow, safety cage)")
         return 0
+    trail = None
+    if audit_file:                   # the audit trail is written by the Python engine
+        from .audit import AuditTrail
+        try:
+            trail = AuditTrail(audit_file, path)
+        except ValueError as e:
+            print(f"pulse: {e}", file=sys.stderr)
+            return 1
+        engine = "python"
     exe = _rust_engine(engine)
     if exe is False:
         return 1
@@ -160,7 +169,9 @@ def cmd_run(path: str, check_only: bool, mock: str | None = None,
         from .model import ScriptedProvider
         model = ScriptedProvider(mock)     # fresh answers: nothing was used on the Rust engine
     try:
-        Interpreter(syms, model=model, user=user).run(prog)
+        it = Interpreter(syms, model=model, user=user)
+        it.trail = trail
+        it.run(prog)
     except PulseError as e:
         sys.stdout.flush()
         print(e.diag.render(src, path, sources).replace(" error ", " runtime error ", 1), file=sys.stderr)
@@ -201,7 +212,8 @@ def _staff(staff_file):
         return None
 
 
-def cmd_serve(path: str, mock, port: int, host: str, staff_file, web_dir=None) -> int:
+def cmd_serve(path: str, mock, port: int, host: str, staff_file, audit_file=None, workers: int = 1,
+              tls_cert=None, tls_key=None, log: str = "text", web_dir=None) -> int:
     compiled = _compile(path)
     if compiled is None:
         return 1
@@ -232,8 +244,20 @@ def cmd_serve(path: str, mock, port: int, host: str, staff_file, web_dir=None) -
     except PulseError as e:
         print(e.diag.render(src, path, sources).replace(" error ", " runtime error ", 1), file=sys.stderr)
         return 2
+    if audit_file:
+        from .audit import AuditTrail
+        try:
+            interp.trail = AuditTrail(audit_file, path)
+        except ValueError as e:
+            print(f"pulse: {e}", file=sys.stderr)
+            return 1
+        print(f"Audit trail: {audit_file} (check it with: pulse audit --verify {audit_file})")
     try:
-        serve(interp, staff, host=host, port=port, title=os.path.basename(path), web=web)
+        if bool(tls_cert) != bool(tls_key):
+            print("pulse: HTTPS needs both --tls-cert and --tls-key", file=sys.stderr)
+            return 1
+        serve(interp, staff, host=host, port=port, title=os.path.basename(path), workers=max(1, workers),
+              tls=(tls_cert, tls_key) if tls_cert else None, json_log=(log == "json"), web=web)
     except OSError as e:
         print(f"pulse: cannot start on port {port}: {e.strerror}. Try --port 8081", file=sys.stderr)
         return 1
@@ -397,8 +421,20 @@ def cmd_doc(path: str, out: str | None) -> int:
     return 0
 
 
-def cmd_audit(path: str, out: str | None) -> int:
-    """Print (or write) the compliance and security report of a program."""
+def cmd_audit(path: str, out: str | None, verify: bool = False, head: str | None = None) -> int:
+    """Print (or write) the compliance and security report of a program, or check an audit trail."""
+    if verify:
+        from .audit import verify_trail
+        try:
+            if head and os.path.isfile(head):
+                with open(head, encoding="utf-8") as hf:
+                    head = hf.read().strip()
+            ok, _, _, msg = verify_trail(path, head)
+        except OSError as e:
+            print(f"pulse: cannot read {path}: {e.strerror}", file=sys.stderr)
+            return 1
+        print(f"{path}: {'OK' if ok else 'ALTERED'}: {msg}")
+        return 0 if ok else 2
     compiled = _compile(path)
     if compiled is None:
         return 1
@@ -411,6 +447,40 @@ def cmd_audit(path: str, out: str | None) -> int:
         print(f"wrote {out}")
     else:
         print(text, end="")
+    return 0
+
+
+def cmd_build(path: str, target: str, out: str | None) -> int:
+    """Compile a verified Pulse program into a standalone target artifact."""
+    if target != "c":
+        print(f"pulse: unsupported build target '{target}' (supported: c)", file=sys.stderr)
+        return 1
+    compiled = _compile(path)
+    if compiled is None:
+        return 1
+    prog, syms, src_text, sources = compiled
+    from .c_target import emit_c99, emit_c99_split
+    try:
+        emit_c99(prog, source_name=path)    # refuses what the device could not start with
+    except ValueError as err:
+        print(f"{path}: error [LimitError] {err}", file=sys.stderr)
+        return 1
+    if out and out.endswith(".c"):          # v2.19: NAME.c + NAME.h
+        h_path = out[:-2] + ".h"
+        h_code, c_code = emit_c99_split(prog, h_path, source_name=path)
+        with open(h_path, "w", encoding="utf-8") as fh:
+            fh.write(h_code)
+        with open(out, "w", encoding="utf-8") as fh:
+            fh.write(c_code)
+        print(f"wrote {h_path} and {out}")
+        return 0
+    c_code = emit_c99(prog, source_name=path)
+    if out:
+        with open(out, "w", encoding="utf-8") as fh:
+            fh.write(c_code)
+        print(f"wrote {out}")
+    else:
+        print(c_code, end="")
     return 0
 
 
@@ -702,6 +772,7 @@ def main(argv=None) -> int:
     p_app.add_argument("--host", default="127.0.0.1",
                        help="address to listen on (default: this device only)")
     p_run.add_argument("--user", metavar="NAME", help="who is running it (used by confirm() and the audit log)")
+    p_run.add_argument("--audit", metavar="TRAIL.jsonl", help="append every audit entry (prompts, tool calls, constraints, refusals, transitions) to a tamper-evident file")
     p_run.add_argument("--role", metavar="ROLE", default="Clinician", help="their role, e.g. Nurse or Doctor")
     p_run.add_argument("--department", metavar="NAME", help="their department, e.g. Emergency")
     p_run.add_argument("--engine", choices=["auto", "python", "rust"], default="auto",
@@ -709,9 +780,15 @@ def main(argv=None) -> int:
     p_serve = sub.add_parser("serve", help="answer 'api function' calls as a JSON web service (for PHP, Java, ...)")
     p_serve.add_argument("file")
     p_serve.add_argument("--mock", metavar="ANSWERS.json", help="answer consult() calls from a JSON file")
-    p_serve.add_argument("--port", type=int, default=8080)
-    p_serve.add_argument("--host", default="127.0.0.1", help="address to listen on (default: this device only)")
-    p_serve.add_argument("--staff", metavar="STAFF.csv", help="staff who may sign in: name, role, pin (or pin_sha256)")
+    env = os.environ.get          # v2.21: every option can also come from the environment (containers)
+    p_serve.add_argument("--port", type=int, default=int(env("PULSE_PORT", "8080")))
+    p_serve.add_argument("--host", default=env("PULSE_HOST", "127.0.0.1"), help="address to listen on (default: this device only)")
+    p_serve.add_argument("--staff", metavar="STAFF.csv", default=env("PULSE_STAFF"), help="staff who may sign in: name, role, pin (or pin_sha256)")
+    p_serve.add_argument("--audit", metavar="TRAIL.jsonl", default=env("PULSE_AUDIT"), help="append every call, contract check and refusal to a tamper-evident audit file")
+    p_serve.add_argument("--workers", type=int, default=int(env("PULSE_WORKERS", "1")), help="isolated worker processes sharing the port (Linux, macOS, Termux)")
+    p_serve.add_argument("--tls-cert", default=env("PULSE_TLS_CERT"), metavar="CERT.pem", help="serve HTTPS with this certificate")
+    p_serve.add_argument("--tls-key", default=env("PULSE_TLS_KEY"), metavar="KEY.pem", help="the certificate's private key")
+    p_serve.add_argument("--log", choices=("text", "json"), default=env("PULSE_LOG", "text"), help="json: one JSON line per request, for log collectors")
     p_serve.add_argument("--web", metavar="FOLDER", help="serve your own pages (HTML, JavaScript, CSS) from this folder "
                          "at / (default: a folder called web/ next to the program, if it has an index.html)")
     p_call = sub.add_parser("call", help="run one api function with JSON arguments and print the JSON reply")
@@ -737,12 +814,18 @@ def main(argv=None) -> int:
     p_fmt.add_argument("files", nargs="+")
     p_fmt.add_argument("--check", action="store_true", help="only report files that would change (exit 1 if any)")
     p_fmt.add_argument("--stdout", action="store_true", help="print the tidied code instead of writing the file")
+    p_build = sub.add_parser("build", help="emit deterministic code for a target (e.g. --target c)")
+    p_build.add_argument("file")
+    p_build.add_argument("--target", required=True, help="build target (e.g. c)")
+    p_build.add_argument("-o", "--out", metavar="FILE.c", help="output file path (defaults to stdout)")
     p_doc = sub.add_parser("doc", help="write a Markdown clinical safety summary of a .pulse file")
     p_doc.add_argument("file")
     p_doc.add_argument("-o", "--out", metavar="FILE.md", help="where to write it (default: <file>_safety.md; - for screen)")
     p_audit = sub.add_parser("audit", help="compliance report: confidential fields, declassify() releases, agents, library hashes")
     p_audit.add_argument("file")
     p_audit.add_argument("-o", "--out", metavar="FILE.md")
+    p_audit.add_argument("--verify", action="store_true", help="check an audit trail file (from pulse serve --audit) for changes")
+    p_audit.add_argument("--head", metavar="HASH_OR_FILE", help="with --verify: the last hash kept elsewhere (a copy of TRAIL.head), to catch lines cut off the end")
     p_check = sub.add_parser("check", help="verify a .pulse file without running it")
     p_check.add_argument("file")
     p_new = sub.add_parser("new", help="create a new project folder with a starter program")
@@ -808,11 +891,11 @@ def main(argv=None) -> int:
         from .dap import main as dap_main
         return dap_main()
     if ns.command == "run":
-        return cmd_run(ns.file, False, ns.mock, ns.user, ns.role, ns.department, ns.engine)
+        return cmd_run(ns.file, False, ns.mock, ns.user, ns.role, ns.department, ns.engine, ns.audit)
     if ns.command == "app":
         return cmd_app(ns.file, ns.mock, ns.port, ns.host, ns.staff)
     if ns.command == "serve":
-        return cmd_serve(ns.file, ns.mock, ns.port, ns.host, ns.staff, ns.web)
+        return cmd_serve(ns.file, ns.mock, ns.port, ns.host, ns.staff, ns.audit, ns.workers, ns.tls_cert, ns.tls_key, ns.log, ns.web)
     if ns.command == "call":
         return cmd_call(ns.file, ns.function, ns.json, ns.mock, ns.staff, ns.user, ns.pin)
     if ns.command == "test":
@@ -826,10 +909,12 @@ def main(argv=None) -> int:
         return repl_main()
     if ns.command == "fmt":
         return cmd_fmt(ns.files, ns.check, ns.stdout)
+    if ns.command == "build":
+        return cmd_build(ns.file, ns.target, ns.out)
     if ns.command == "doc":
         return cmd_doc(ns.file, ns.out)
     if ns.command == "audit":
-        return cmd_audit(ns.file, ns.out)
+        return cmd_audit(ns.file, ns.out, ns.verify, ns.head)
     if ns.command == "new":
         return cmd_new(ns.name)
     if ns.command in ("lib", "publish", "retire"):

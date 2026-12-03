@@ -49,7 +49,8 @@ class Expect:
     def allowed_units(self) -> list[str]:
         """Units of the same dimension as the expected one (simple unit expressions only)."""
         want = dims_of(self.units)
-        same = [u for u in UNITS if dims_of({u: 1}) == want]
+        from .units import UCUM_ALIASES
+        same = [u for u in UNITS if dims_of({u: 1}) == want and u not in UCUM_ALIASES]
         expected = format_units(self.units)
         return same if expected in same else [expected] + same
 
@@ -169,6 +170,16 @@ def to_pulse_value(data: dict, expect: Expect):
     return v, reason.strip()
 
 
+def model_timeout() -> float:
+    """Seconds a consult() may wait for the model (PULSE_MODEL_TIMEOUT, default 60). A model that
+    takes longer fails with ModelError, so a program's catch can route to a safe state."""
+    try:
+        t = float(os.environ.get("PULSE_MODEL_TIMEOUT", "60"))
+    except ValueError:
+        t = 60.0
+    return t if t > 0 else 60.0
+
+
 class AnthropicProvider:
     """Calls Claude through the official Anthropic SDK (`pip install anthropic`)."""
 
@@ -252,8 +263,11 @@ class AnthropicProvider:
                     "effort": self.effort,
                     "format": {"type": "json_schema", "schema": expect.schema()},
                 },
+                timeout=model_timeout(),
                 **extra,
             )
+        except anthropic.APITimeoutError:
+            raise ModelError(f"the model did not answer within {model_timeout():g} s (PULSE_MODEL_TIMEOUT)")
         except anthropic.AuthenticationError:
             raise ModelError("the API key was rejected. Check ANTHROPIC_API_KEY")
         except anthropic.PermissionDeniedError as e:
@@ -277,6 +291,8 @@ class ScriptedProvider:
       [{"value": 1050, "unit": "mg", "reason": "15 mg/kg loading dose"}]
     and may include tool calls before an answer:
       {"tool": "max_daily_dose", "input": {"weight": {"value": 16, "unit": "kg"}}}
+    or a failure, to test what the program does when the model fails:
+      {"error": "timeout"}   or   {"error": "the service is overloaded"}
     """
 
     def __init__(self, path: str):
@@ -306,4 +322,8 @@ class ScriptedProvider:
                     raise ModelError(f"mock answer calls tool '{entry['tool']}', which this consult() does not offer")
                 tool.run(entry.get("input", {}))
                 continue
+            if isinstance(entry, dict) and "error" in entry:     # a model that fails, for testing the cage
+                if entry["error"] == "timeout":
+                    raise ModelError(f"the model did not answer within {model_timeout():g} s (PULSE_MODEL_TIMEOUT)")
+                raise ModelError(str(entry["error"]))
             return entry

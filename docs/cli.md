@@ -63,7 +63,7 @@ Every command uses the same exit codes, so scripts and CI can rely on them:
 Verify a program, then run it.
 
 ```
-pulse run [--engine auto|python|rust] [--mock ANSWERS.json]
+pulse run [--engine auto|python|rust] [--mock ANSWERS.json] [--audit TRAIL.jsonl]
           [--user NAME] [--role ROLE] [--department NAME] FILE
 ```
 
@@ -74,6 +74,7 @@ pulse run [--engine auto|python|rust] [--mock ANSWERS.json]
 | `--engine python` | Always use the Python engine |
 | `--engine rust` | Use the Rust engine, and say so if Python has to run the program instead |
 | `--mock ANSWERS.json` | Answer `consult()` calls from a JSON file instead of a real AI model |
+| `--audit TRAIL.jsonl` | Append every audit entry (prompts and answers, tool calls, proposals and their constraint results, alerts, state changes) to a tamper-evident file, checked with `pulse audit --verify`. Runs on the Python engine. |
 | `--user NAME` | Who is running the program. Used by `signoff(p)`, `confirm()`, departments and the audit log. |
 | `--role ROLE` | That person's role, for example `Nurse` or `Doctor` |
 | `--department NAME` | That person's department, for example `Emergency` |
@@ -97,6 +98,11 @@ A mock file is a JSON list with one answer per `consult()` call, in order:
   {"value": "dengue", "reason": "fever, rash and low platelets"}
 ]
 ```
+
+An entry `{"tool": "name", "input": {...}}` makes the model call that tool first. An entry
+`{"error": "timeout"}` or `{"error": "any message"}` makes that call fail with `ModelError`,
+to test what the program does when the model is slow or down. A real model that takes longer
+than `PULSE_MODEL_TIMEOUT` seconds (default 60) fails the same way.
 
 ## pulse check
 
@@ -170,13 +176,29 @@ pulse doc [-o FILE.md] FILE
 ## pulse audit
 
 Write a compliance report: confidential fields, every `declassify()` release with its
-reason, agents and their safeguards, and the checksums of installed libraries.
+reason, agents and their safeguards, the effects of each function, and the checksums of
+installed libraries.
+
+**Effects (v2.20)** are worked out from the code, so they can't go out of date: for each
+function and method, what it may do beyond computing, including through the functions it
+calls: reads records, writes records, gives treatment, asks an AI model, uses the network,
+raises alerts, sends to a department, asks a person, releases confidential data. A function
+that only computes is not listed.
 
 ```
 pulse audit [-o FILE.md] FILE
+pulse audit --verify TRAIL.jsonl
 ```
 
-Without `-o`, the report is printed to the screen.
+Without `-o`, the report is printed to the screen. `--verify` checks an audit trail written by
+`pulse serve --audit`: it prints `OK` and the number of entries, or `ALTERED` and the first line
+that was changed, deleted, moved or inserted (exit code 2). Lines cut off the end can't be
+detected from the file alone: copy `TRAIL.head` (written after every entry) somewhere else and
+check with `pulse audit --verify TRAIL.jsonl --head COPY`. Every `pulse serve` option can also be
+set in the environment: `PULSE_PORT`, `PULSE_HOST`, `PULSE_WORKERS`, `PULSE_STAFF`, `PULSE_AUDIT`,
+`PULSE_TLS_CERT`, `PULSE_TLS_KEY`, `PULSE_LOG`. `GET /health` and `GET /metrics` are always on. Since v2.20 every entry also has
+`version`: the Pulse version and the SHA-256 of the program that made the decision, so a
+reviewer can tell which rules were running.
 
 ## pulse explain
 
@@ -232,7 +254,7 @@ Offer a program's `api function`s as a JSON web service, so programs in PHP, Jav
 JavaScript or anything else can call them. See [The web](guide/21-web.md).
 
 ```
-pulse serve [--port PORT] [--host HOST] [--staff STAFF.csv] [--mock ANSWERS.json] FILE
+pulse serve [--port PORT] [--host HOST] [--staff STAFF.csv] [--audit TRAIL.jsonl] [--mock ANSWERS.json] FILE
 ```
 
 | Option | Meaning |
@@ -240,6 +262,10 @@ pulse serve [--port PORT] [--host HOST] [--staff STAFF.csv] [--mock ANSWERS.json
 | `--port PORT` | The port (default `8080`) |
 | `--host HOST` | The address to listen on (default: this device only) |
 | `--staff STAFF.csv` | Staff who may sign in. Required when any function is limited to roles (`api function f() for "Doctor"`). |
+| `--workers N` | v2.21: run N isolated worker processes sharing the port (Linux, macOS, Termux). See [production](PRODUCTION.md). |
+| `--tls-cert CERT.pem`, `--tls-key KEY.pem` | v2.21: serve HTTPS. |
+| `--log json` | v2.21: one JSON line per request (time, worker, function, status, user, ms), never request values. |
+| `--audit TRAIL.jsonl` | Append every call to a tamper-evident audit file: who called which function, the answer's HTTP status, and for a refusal the error kind and message (a broken contract, a missing role). Each line is chained to the one before by SHA-256; a restart continues the chain, and the server refuses to start on a file that was altered. Check it with `pulse audit --verify`. Each call is recorded before it runs (if the file can't be written, the call is refused with 503 and nothing is done). A refusal is recorded by its kind; its message is copied only when it comes from the program (a contract, a limit, a role), never when it quotes the request, which may hold patient data. Set `PULSE_AUDIT_KEY` in the environment to chain the entries with HMAC-SHA256 instead of plain SHA-256: then someone who can edit the file can't recompute the chain without the key, and `--verify` needs the same key. |
 | `--mock ANSWERS.json` | Answer `consult()` from a file |
 
 | Request | Reply |
@@ -477,4 +503,61 @@ pulse dap
 
 ## pulse version
 
-Print the Pulse version, for example `pulse 2.15.0`. `pulse --version` does the same.
+Print the Pulse version, for example `pulse 2.21.0`. `pulse --version` does the same.
+
+## `pulse build --target c`
+
+Emit deterministic, zero-allocation C99 code from a verified `.pulse` file:
+
+```bash
+pulse build examples/engineering/infusion_pump.pulse --target c -o infusion_pump.c
+```
+
+To stdout, or with `-o` naming anything other than a `.c` file, the output is one file. With
+`-o NAME.c` (v2.19) Pulse writes two: `NAME.h` with the statuses, types and prototypes behind an
+include guard, and `NAME.c` with the code, which includes it. Either way the code needs only a C99 compiler: no `malloc`, no recursion, fixed-size
+buffers. It compiles cleanly with `-std=c99 -pedantic -Wall -Wextra -Werror` on gcc and clang.
+
+- **Every call returns a `pulse_status_t`:** `PULSE_OK`, `PULSE_ERR_INVALID_TRANSITION` (the event
+  is not allowed from the current state), `PULSE_ERR_GUARD` (its `when` condition was false),
+  `PULSE_ERR_FINAL_STATE` (the machine has finished), `PULSE_ERR_CONTRACT` (a `requires`,
+  `ensures` or `invariant` failed; `out_msg` gets the reason), or `PULSE_ERR_LIMIT` (v2.19: a
+  value outside a field's `limit`).
+- **Numbers have fixed sizes (v2.19).** `int` is `int64_t`, other numbers `double`. An `int`
+  field with a `limit` is stored in the smallest type that holds it (`int spo2 limit 0..100` is
+  a `uint8_t`). Each assignment to a limited field in an event block is checked first; out of
+  range returns `PULSE_ERR_LIMIT`, leaves the field as it was, and latches the safe state if the
+  machine has one. (Pulse itself stops the program with `PhysiologicalLimit`.)
+- **Safe state and watchdog (v2.19).** A machine with `safe alarm;` gets
+  `<M>_fault(&m, "reason")`: it latches `alarm` from any state that is not final, sets
+  `m.fault_reason` and calls the `alarm` hook. With `watchdog 2 s;` it also gets `<M>_feed(&m)`
+  and `<M>_tick(&m, elapsed_ms)`; call `tick` from your timer and `feed` when the sensor answers.
+  When the ticks since the last feed reach 2000 ms, the machine faults with "watchdog timeout".
+  See `examples/engineering/patient_monitor.pulse`.
+- **Each state machine** becomes a struct `<M>_t` with `<M>_init`, one function per event
+  (`<M>_<event>(&m, params...)`), `<M>_is_final`, and its history in a ring buffer of the last
+  `PULSE_HISTORY_CAP` (32) states: `<M>_history_at(&m, 0)` is the oldest kept.
+- **`on enter` blocks become hooks** the device's own code provides: fill a `<M>_hooks_t` with
+  one function per state (`on_enter_<state>`) and pass it to `<M>_set_hooks(&m, &hooks, ctx)`.
+  Each hook is called after the machine has entered that state; leave an entry `NULL` (or set
+  no table) to do nothing. The Pulse body of each block is shown above its hook as a comment,
+  so the C side knows what it has to do (for example raise the alarm).
+- Event bodies that assign the machine's own fields (`this.count = this.count + 1;`) are
+  translated. Anything else is left as a `/* not translated */` comment with the Pulse line,
+  for a person to write in C.
+
+```c
+#include "infusion_pump.h"   /* from: pulse build ... -o infusion_pump.c */
+
+static void alarm(const struct Pump_s *pump, void *ctx) { (void)pump; (void)ctx; /* sound the buzzer */ }
+
+int main(void) {
+    Pump_t pump;
+    Pump_hooks_t hooks = {0};
+    hooks.on_enter_alarm = alarm;
+    Pump_init(&pump);
+    Pump_set_hooks(&pump, &hooks, NULL);
+    if (Pump_start(&pump, 5.0) != PULSE_OK) { return 1; }   /* refused: the status says why */
+    return 0;
+}
+```

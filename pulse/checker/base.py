@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from .. import ast as A
 from ..errors import Diagnostic, did_you_mean
-from ..types import CodeT, DateT, EnumT, DATE, ProtoT, SetT, QueueT
+from ..types import CodeT, DateT, EnumT, DATE, ProtoT, SetT, QueueT, IdT
 from ..types import (AnswerT, ANY, BOOL, NONE, NUMBER, TEXT, AgentT, AnyT, BoolT, ClassRefT, FuncT,
                     InstT, ListT, MapT, NoneT, NumT, ProposalT, T, TextT)
 from ..units import UNITS, Quantity, combine, dims_of, dim_name, format_units

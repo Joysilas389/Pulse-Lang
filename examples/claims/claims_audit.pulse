@@ -43,6 +43,8 @@ action tariff(product: Text) -> GHS {
 }
 
 agent ClaimAuditor {
+    uses tariff
+
     action audit(c: Deidentified<Claim>, unmatched: Number, gap: GHS) -> Text {
         let lines = ""
         for it in c.items {

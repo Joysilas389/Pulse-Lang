@@ -40,7 +40,14 @@
     const id = $("#ag-provider").value; save("provider", id);
     const p = A.providers.find(x => x.id === id) || {};
     const hint = $("#ag-keyhint");
-    if (p.key_env && !p.has_key) {
+    if (window.PulseWeb && p.key_env) {           // Argon in the browser: the user's own key, kept in this browser
+      hint.innerHTML = "";
+      const b = el("button", { class: "mini", text: p.has_key ? "Change key" : "Set key" });
+      b.addEventListener("click", () => PulseWeb.keyDialog(p, loadProviders));
+      hint.append(p.has_key ? `Using your ${p.key_env}, kept in this browser and sent only to the service. ` :
+        `${p.label.replace(" (on this device)", "")} needs your API key. It stays in this browser. `, b);
+    } else if (window.PulseWeb && p.local) hint.textContent = "Models on your own device can't be reached from this web page. Pick a service on the internet, or use Argon on your computer.";
+    else if (p.key_env && !p.has_key) {
       hint.innerHTML = `Set the key in the terminal (never here), then restart Argon:<br><code>export ${esc(p.key_env)}=your-key</code>` +
         (p.needs_base ? `<br><code>export PULSE_AGENT_BASE_URL=https://.../v1</code>` : "");
     } else if (p.local) hint.textContent = "Runs on this device. Start it first (for Ollama: ollama serve), then pick a model you have pulled.";

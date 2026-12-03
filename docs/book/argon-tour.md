@@ -13,8 +13,9 @@ with pictures of the real Argon. The next chapter is the full manual.
 | As an app | `pulse argon --install` once, then the **Argon** icon | everyday work on Windows, macOS, Linux and Android |
 
 The browser version runs the real Pulse inside the page and keeps your files in that
-browser. The terminal, Git, the live preview, the AI and the coding agent need Argon on
-your own device.
+browser. It has the same buttons: the AI and the coding agent work with your own key (kept
+in that browser), the terminal is a Pulse console, and Preview calls api functions. Git and
+the step debugger need Argon on your own device.
 
 ```sh
 pulse new my-clinic        # a new project folder with an example

@@ -376,10 +376,14 @@ pre.gitmsg { white-space: pre-wrap; font: 12.5px var(--mono); }
 #pv-frame { flex: 1; width: 100%; border: none; background: #fff; min-height: 300px; }
 #pv-frame.hidden, #pv-log.hidden { display: none; }
 
-/* Argon in the browser (web/): what needs a computer is hidden */
-body.web #btn-debug, body.web #btn-ai, body.web #btn-preview, body.web #btn-agents, body.web #st-ai,
-body.web [data-panel="git"], body.web [data-right="agent"], body.web [data-right="preview"],
-body.web [data-bottom="terminal"], body.web [data-bottom="debug"], body.web #nav-agent { display: none !important; }
+/* Argon in the browser (web/): every button stays; what needs a computer says so when used */
+.pv-api { padding: 8px; overflow: auto; flex: 1; }
+.pv-api .pv-fn { border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin-bottom: 8px; }
+.pv-api .pv-fn h4 { margin: 0 0 6px; font-family: var(--mono); font-size: 13px; }
+.pv-api label { display: block; margin: 4px 0; font-size: 12px; }
+.pv-api input { width: 100%; }
+.pv-api pre { margin: 6px 0 0; white-space: pre-wrap; font-family: var(--mono); font-size: 12px; }
+.pv-api.hidden { display: none; }
 
 /* the coding friend */
 .friend { display: flex; flex-direction: column; gap: 10px; }

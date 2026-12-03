@@ -166,17 +166,28 @@ On Termux, `install.sh` puts the commands in `$PREFIX/bin`, which is already on 
 ## Argon in your browser
 
 Open **https://joysilas389.github.io/Pulse-Lang/** in Chrome, Edge, Firefox or Safari. Pulse itself (the
-real checker and interpreter) loads into the page; nothing is installed and nothing you type
-is sent anywhere. The first visit downloads about 15 MB; after that it opens at once, even
-offline.
+real checker and interpreter) loads into the page, in the background so the page never freezes;
+nothing is installed, and nothing you type leaves the browser unless you use the AI (below). The
+first visit downloads about 15 MB; after that it opens at once, even offline.
 
 - Your files are kept in that browser on that device. Clearing the browser's site data
   deletes them, so keep a copy of anything important.
 - To keep it like an app: in Chrome or Edge choose **Install Argon** (the icon at the end of
   the address bar, or the menu); on a phone choose **Add to Home screen**.
-- What needs a computer is not in the browser version: the terminal, Git, the live preview,
-  the coding agent and the AI in the editor, saved records (`records`, `save`) and the Rust
-  engine. For those, install Pulse and use [Argon as an app](#argon-as-an-app).
+- It has every button Argon has on a computer:
+  - **AI** (Ask AI, suggestions as you type) and **Agents** (the coding agent) work with your own
+    key for Claude or another model service. Press **Set key** when it asks: the key stays in this
+    browser and is sent only to that service, never to Pulse or GitHub. It is forgotten when you
+    close the tab unless you tick **Remember on this device**. Models on your own device (Ollama,
+    LM Studio) can't be reached from a web page.
+  - **Terminal** is a Pulse console: `pulse run`, `test`, `check`, `fmt`, `doc` and more, plus
+    `ls` and `cat`. Type `help` to see them.
+  - **Preview** shows a program's api functions and calls them, inside the page. A web page
+    preview (`pulse app`) needs a computer; the Simulator shows the same questions there.
+  - **Git** and the step **Debugger** need processes a browser tab can't start: they say so
+    when you open them.
+- Saved records (`records`, `save`) and the Rust engine need a computer too. For those, install
+  Pulse and use [Argon as an app](#argon-as-an-app).
 
 ## Argon as an app
 

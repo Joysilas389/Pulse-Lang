@@ -23,6 +23,8 @@ action max_daily_paracetamol(weight: kg) -> mg {
 }
 
 agent FeverAgent {
+    uses formulary, max_daily_paracetamol    // the only tools this agent may give a model
+
     action propose_paracetamol(c: Deidentified<Child>) -> mg {
         let answer = consult(
             "Suggest one oral paracetamol dose for a child aged {c.age} years, weighing {c.weight}, with temperature {c.temperature}.",

@@ -1,0 +1,105 @@
+// A bedside patient monitor's alarm controller, written to be built for a device:
+//   pulse build --target c examples/engineering/patient_monitor.pulse -o monitor.c
+// writes monitor.c and monitor.h: no heap, fixed-width numbers, the same states as here.
+//
+//   safe alarm;     fault(reason) latches 'alarm' from any state, and nothing leaves it
+//   watchdog 2 s;   if the sensor loop doesn't call feed() within 2 s of ticks, it faults
+// Run: pulse run examples/engineering/patient_monitor.pulse
+
+requirement R1 "A lost sensor feed must latch the alarm state within 2 seconds" risk high source "IEC 60601-1-8 alarm systems";
+requirement R2 "A heart rate outside 30-220 bpm or SpO2 under 85% must latch the alarm" risk high;
+hazard H1 "Monitor shows stale vitals after the sensor stops" severity critical mitigated by R1;
+hazard H2 "Life-threatening vitals are not alarmed" severity critical mitigated by R2;
+
+machine Monitor satisfies R1, R2 {
+    states starting, watching, warning, alarm, off;
+    final off;
+    safe alarm;
+    watchdog 2 s;
+
+    int heart_rate limit 0..300 = 0;
+    int spo2 limit 0..100 = 0;
+    int warnings limit 0..1000 = 0;
+
+    event connect: starting -> watching;
+    event reading(int hr, int sat): watching, warning -> watching
+        when hr >= 50 and hr <= 120 and sat >= 92 {
+        this.heart_rate = hr;
+        this.spo2 = sat;
+    }
+    event borderline(int hr, int sat): watching, warning -> warning
+        when hr >= 30 and hr <= 220 and sat >= 85 {
+        this.heart_rate = hr;
+        this.spo2 = sat;
+        this.warnings = this.warnings + 1;
+    }
+    event power_off: starting, watching, warning -> off;
+
+    on enter warning { alert("Check patient: vitals borderline", level: "info", key: "monitor"); }
+    on enter alarm { alert("PATIENT ALARM: " + this.fault_reason, level: "urgent", key: "monitor-alarm"); }
+}
+
+// One sample from the sensor loop: normal, borderline or critical, then feed the watchdog.
+function void sample(Monitor m, int hr, int sat) satisfies R2 {
+    if (m.can("reading") and hr >= 50 and hr <= 120 and sat >= 92) {
+        m.reading(hr, sat);
+    } else if (m.can("borderline") and hr >= 30 and hr <= 220 and sat >= 85) {
+        m.borderline(hr, sat);
+    } else {
+        m.fault("vitals critical");
+    }
+    m.feed();
+}
+
+test "a lost sensor latches the alarm after 2 s" verifies R1 {
+    var m = new Monitor();
+    m.connect();
+    sample(m, 72, 98);
+    m.tick(1500 ms);
+    assert m.state == MonitorState.watching;
+    m.tick(500 ms);
+    assert m.state == MonitorState.alarm;
+    assert m.fault_reason == "watchdog timeout";
+    m.feed();                             // too late: the alarm is latched
+    m.tick(5 s);
+    assert m.is_final();
+}
+
+test "critical vitals latch the alarm" verifies R2 {
+    var m = new Monitor();
+    m.connect();
+    sample(m, 72, 98);
+    sample(m, 125, 93);
+    assert m.state == MonitorState.warning;
+    sample(m, 25, 80);
+    assert m.state == MonitorState.alarm;
+    assert m.fault_reason == "vitals critical";
+}
+
+test "feeding in time keeps watching" {
+    var m = new Monitor();
+    m.connect();
+    for (i in range(0, 30)) {
+        m.tick(100 ms);
+        sample(m, 80, 97);
+    }
+    assert m.state == MonitorState.watching;
+    assert m.warnings == 0;
+}
+
+var m = new Monitor();
+m.connect();
+sample(m, 72, 98);
+sample(m, 118, 95);
+sample(m, 130, 91);
+echo "after 3 samples: {m.state}, HR {m.heart_rate}, SpO2 {m.spo2}%, warnings {m.warnings}";
+for (i in range(0, 25)) {
+    m.tick(100 ms);
+}
+echo "sensor silent for 2.5 s: {m.state} ({m.fault_reason})";
+try {
+    m.connect();
+} catch (e) {
+    echo "refused: " + e;
+}
+echo "states: " + m.history;

@@ -72,13 +72,59 @@ class TestBridge(unittest.TestCase):
         self.assertIn("Paracetamol", r["data"]["content"])
         self.assertEqual(call("GET", "file", query={"path": "../outside"})["status"], 403)
 
-    def test_computer_only_features_explain_themselves(self):
-        for route in ("term/start", "git/status", "preview/start", "agent/start", "ai/edit", "debug/start"):
-            r = call("POST", route, {})
+    def test_every_button_answers_in_the_browser(self):
+        # what needs a computer says so, and how to get it; nothing is hidden or silent
+        for route, body in (("git/status", {}), ("git/commit", {"message": "x"}), ("debug/start", {"path": "welcome.pulse"}),
+                            ("preview/start", {"path": "welcome.pulse", "mode": "app"})):
+            r = call("POST", route, body)
             self.assertEqual(r["status"], 400, route)
-            self.assertIn("pulse argon --install", r["data"]["error"])
-        for route in ("agent/list", "preview/status", "ai/usage"):
+            self.assertIn("computer", r["data"]["error"], route)
+        for route in ("agent/list", "preview/status", "ai/usage", "agent/providers"):
             self.assertEqual(call("POST", route, {})["status"], 200, route)
+
+    def test_the_terminal_is_a_pulse_console(self):
+        tid = call("POST", "term/start")["data"]["id"]
+        call("POST", "term/write", {"id": tid, "data": "ls\nrun welcome.pulse\npulse check welcome.pulse\ngit status\ncat ../../etc/passwd\n"})
+        out = call("POST", "term/read", {"id": tid, "since": 0})["data"]
+        self.assertFalse(out["closed"])
+        text = out["data"]
+        self.assertIn("welcome.pulse", text)
+        self.assertIn("Paracetamol dose: 240 mg", text)
+        self.assertIn("verified OK", text)
+        self.assertIn("git needs Argon on your computer", text)
+        self.assertIn("outside your projects folder", text)
+        self.assertEqual(call("POST", "term/read", {"id": tid, "since": out["next"]})["data"]["data"], "")
+
+    def test_preview_calls_api_functions_inside_the_page(self):
+        call("POST", "file", {"path": "api.pulse", "content": "api function dose(kg w): mg { return w * 15 mg/kg; }\n"})
+        st = call("POST", "preview/start", {"path": "api.pulse", "mode": "api"})["data"]
+        self.assertTrue(st["running"] and st["inline"])
+        fns = call("POST", "preview/list")["data"]["functions"]
+        self.assertEqual(fns[0]["name"], "dose")
+        r = call("POST", "preview/call", {"function": "dose", "args": {"w": "16 kg"}})["data"]
+        self.assertEqual((r["status"], r["reply"]["result"]), (200, {"value": 240, "unit": "mg"}))
+        bad = call("POST", "preview/call", {"function": "dose", "args": {"w": "16 mL"}})["data"]
+        self.assertFalse(bad["reply"]["ok"])
+        call("POST", "preview/stop")
+
+    def test_keys_typed_in_the_browser(self):
+        env = "GROQ_API_KEY"
+        saved = os.environ.pop(env, None)
+        try:
+            r = call("POST", "web/keys", {"env": env, "value": "gsk-test-value"})
+            self.assertEqual(r["status"], 200)
+            self.assertIn(env, r["data"]["set"])
+            self.assertNotIn("gsk-test-value", json.dumps(r))                  # the page learns only the name
+            groq = next(p for p in call("POST", "agent/providers")["data"]["providers"] if p["id"] == "groq")
+            self.assertTrue(groq["has_key"])
+            self.assertNotIn("gsk-test-value", json.dumps(groq))
+            self.assertEqual(call("POST", "web/keys", {"env": "PATH", "value": "/x"})["status"], 400)
+            self.assertEqual(call("POST", "web/keys", {"env": env, "value": "a\nb"})["status"], 400)
+            call("POST", "web/keys", {"env": env, "value": ""})
+            self.assertNotIn(env, os.environ)
+        finally:
+            if saved is not None:
+                os.environ[env] = saved
 
 
 class TestBuild(unittest.TestCase):
@@ -92,6 +138,7 @@ class TestBuild(unittest.TestCase):
             with open(os.path.join(out, "index.html"), encoding="utf-8") as fh:
                 html = fh.read()
             self.assertLess(html.index('src="shim.js"'), html.index('src="argon.js"'))
+            self.assertTrue(os.path.isfile(os.path.join(out, "worker.js")))
             self.assertIn('rel="manifest"', html)
             with zipfile.ZipFile(os.path.join(out, "pulse-bundle.zip")) as z:
                 names = set(z.namelist())

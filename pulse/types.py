@@ -42,6 +42,16 @@ class TextT(_Simple):
     name = "Text"
 
 
+class IdT(TextT):
+    """v2.20: a nominal text type, `type PatientId = Text;`. Plain text can be used where one is
+    expected, and one can be used as text; two different ones never mix."""
+    def __init__(self, tag: str):
+        self.tag = tag
+
+    def __str__(self) -> str:
+        return self.tag
+
+
 class BoolT(_Simple):
     name = "Bool"
 

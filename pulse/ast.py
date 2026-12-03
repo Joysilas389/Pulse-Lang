@@ -108,6 +108,7 @@ class AgentDecl(Node):
     signoff_roles: list = field(default_factory=list)   # `signoff by "Doctor", ...`; empty = anyone
     follows: list = field(default_factory=list)
     doc: str | None = None
+    uses: list = field(default_factory=list)     # Name nodes: the tools its consult() calls may offer (v2.18)
 
 
 # ---- statements --------------------------------------------------------
@@ -487,3 +488,5 @@ class MachineDecl(Node):
     methods: list
     enter: dict = field(default_factory=dict)   # state -> statements run on entering it
     doc: str | None = None
+    safe: tuple | None = None       # v2.19: (state, line, col) that fault() latches
+    watchdog: tuple | None = None   # v2.19: (milliseconds, line, col)

@@ -1,7 +1,148 @@
 # Changelog
 
 What changed in each version of Pulse, newest first. The detailed rules each version added are
-in the [language specification](SPEC.md) (sections 9a to 9v).
+in the [language specification](SPEC.md) (sections 9a to 9w).
+
+## v2.21
+
+**Ready for production serving.** See [Running Pulse in production](PRODUCTION.md).
+
+- **`pulse serve --workers N`** runs N isolated copies of the program on one port. A worker that
+  crashes is replaced, and `SIGTERM` stops them all cleanly.
+- **HTTPS** with `--tls-cert` and `--tls-key`. Also new: **`GET /health`**, **`GET /metrics`**
+  (Prometheus), and **`--log json`** (one line per request, without request values).
+- Every `serve` option can come from the environment (`PULSE_PORT`, `PULSE_WORKERS`, ...).
+  There is also a **Dockerfile**.
+- **The audit trail is safe with many workers.** The file is locked while an entry is written.
+  It also gets a **`TRAIL.head`** file: copy it elsewhere, and `pulse audit --verify TRAIL --head
+  COPY` will find lines cut off the end.
+- **Hardening.** Requests must arrive within 30 s, a negative or oversized `Content-Length` is
+  refused, and an unexpected error answers 500 without stopping the worker. The listen queue
+  is now 128. The new `tests/test_production.py` sends 60 requests at once to 3 workers and junk
+  requests to the server. A bug hunt over 3,000 altered programs found nothing.
+- **`tools/bench.py`** times the patient monitor on Python, Rust and compiled C.
+
+## v2.20
+
+**Medical-safety review.** Your list of Rust-style and medical-DSL features, checked against
+what Pulse already has. Only the missing ones were added, so nothing overlaps or conflicts.
+
+- **Identifier types.** `type PatientId = Text;` and `type DrugCode = Text;` are text that
+  never mix: passing a drug code where a patient ID is expected is a `NominalTypeError` before
+  the program runs. The backend example now uses `HospitalNumber` and `DrugCode`.
+- **Effects in `pulse audit`.** Each function's effects (reads or writes records, gives
+  treatment, asks an AI model, uses the network, raises alerts, ...) are worked out from the
+  code, including through the functions it calls, and listed for review.
+- **Versioned audit entries.** Every entry in a `--audit` trail now records the Pulse version and
+  the SHA-256 of the program that made the decision.
+- **UCUM spellings.** `250 ug`, `37.2 Cel`, `6 wk` and `3 mo` are accepted as written.
+
+Already in Pulse, so not added again: units with dimension checks (§4), nominal clinical types,
+enums and state machines, no stored null, exhaustive `switch`/`match`, catchable errors, field
+`limit` ranges, contracts, roles, PHI taint, declared AI tools, and the tamper-evident trail.
+Left out on purpose: required explicit `mg`/`mcg` conversion (Pulse converts exactly within a
+dimension and refuses bare numbers, so the mix-up can't happen), ownership and borrowing and
+thread-safety traits (Pulse programs are single-threaded and the C target never allocates), and
+an `unsafe` keyword (device code stays behind the C hooks, outside Pulse).
+
+## v2.19
+
+**Device firmware.** Pillar 3 of the roadmap: one Pulse machine, three engines that agree.
+
+- **`safe alarm;`** makes `alarm` a latched safe state and gives the machine `fault(reason)`:
+  from any running state it goes to `alarm`, records why in `fault_reason`, and nothing leaves it.
+- **`watchdog 2 s;`** adds `feed()` and `tick(ms)`: if the ticks since the last feed reach 2 s,
+  the machine faults with "watchdog timeout".
+- **`pulse build --target c -o monitor.c`** now writes `monitor.h` (types, statuses, prototypes,
+  include guard) and `monitor.c`. To stdout it is still one file.
+- **Fixed-width, bounded numbers in C.** `int` is `int64_t`; an `int` field with a `limit` is
+  stored in the smallest fixed-width type that fits (`int heart_rate limit 0..300` is a
+  `uint16_t`), and every assignment to a limited field is range-checked. Out of range returns the
+  new `PULSE_ERR_LIMIT` and latches the safe state. New C functions: `<M>_fault`, `<M>_feed`,
+  `<M>_tick(self, elapsed_ms)`.
+- New example `examples/engineering/patient_monitor.pulse`: a bedside monitor's alarm
+  controller with requirements and hazards, a 2 s sensor watchdog, critical-vitals latching and
+  3 tests.
+- `tests/test_firmware.py` runs one scenario on the Python interpreter, the Rust engine and the
+  compiled C (gcc and clang, `-std=c99 -pedantic -Wall -Wextra -Werror`, no heap) and checks
+  that all three print the same lines, alerts included.
+- Classes Pulse adds itself (such as `Alert`) are no longer emitted into the C.
+
+## v2.18
+
+**AI agents in a deterministic safety cage.** Pillar 1 of the roadmap: the model only suggests;
+Pulse decides, and every path is known before the program runs.
+
+- **Declared tools.** An agent lists the tools it may give a model once: `uses news2;`. A
+  `consult(..., tools: [...])` that offers anything else is a `SafetyCage` error, and
+  `pulse audit` lists each agent's tools. **Upgrading:** an agent that already offers tools needs
+  one `uses` line (the fever and claims examples show it).
+- **A slow or failing model is an ordinary error.** `PULSE_MODEL_TIMEOUT` (default 60 s) bounds
+  every model call; a timeout, an unusable answer or a service error is a catchable
+  `ModelError`. Mock files can now fail on purpose (`{"error": "timeout"}`) to test this.
+- **`pulse run --audit TRAIL.jsonl`** writes the run's audit log (prompts and answers, tool calls,
+  proposals and their constraints, alerts, state changes) to the same tamper-evident file
+  format as `pulse serve --audit`.
+- New example `examples/ai/triage/`: an emergency triage assistant. The model sees only
+  de-identified vital signs and may call only the NEWS2 tool. A constraint stops it under-triaging
+  red-flag patients, and a state machine sends each case to `proposed`, `refused` (blocked by a
+  constraint) or `escalated` (the model failed). Mock answers for all three outcomes are included.
+- `tests/test_ai_cage.py` runs all three outcomes on both engines with identical output, and also
+  checks declared tools, PHI in prompts, timeouts and the audit trail.
+
+## v2.17
+
+**Hospital backends you can audit.** Pillar 2 of the roadmap: catch clinical, privacy and
+data-integrity bugs before a hospital server runs the code, and keep a record no one can quietly
+change.
+
+- **`pulse serve --audit TRAIL.jsonl`** appends every api call and answer to a JSON Lines file:
+  who called which function, the HTTP status, and for a refusal the error kind and message.
+  Each entry is chained to the one before by SHA-256, and a restart continues the chain.
+- **`pulse audit --verify TRAIL.jsonl`** finds any entry that was edited, deleted, moved or
+  inserted (exit code 2), and the server refuses to append to an altered file.
+- A broken `requires`/`ensures` in an api function (and a value outside a `limit`) now answers
+  **HTTP 422** `ContractViolation` instead of 400, so a ward system can tell a clinical refusal
+  from bad input.
+- New example `examples/backend/med_orders.pulse`: gentamicin dosing adjusted for kidney
+  function, infusion rates under the pump's limit, prescriber-only orders without patient
+  identity, and staff-only ward labels, with requirements, hazards and tests.
+- `tests/test_backend.py` shows that each unsafe change to it fails `pulse check`: a volume in
+  mg, kg passed where mg/kg is meant, a name in a public reply, an order, a log line, `print`
+  or an AI prompt. It also checks the 422 answers, the roles, and that every kind of change to
+  the trail is found.
+- The trail records each call before it runs (503 and nothing done if it can't be written),
+  never copies request values into refusal entries (they may be patient data), and, with
+  `PULSE_AUDIT_KEY` set in the environment, chains entries with HMAC-SHA256 so the file can't be
+  re-chained by someone without the key.
+
+## v2.16
+
+**C for devices, and the whole of Argon in the browser.**
+
+- **`pulse build --target c`** turns a verified `.pulse` file into one C99 file with no
+  `malloc` and no recursion, for the microcontroller inside a device (an infusion pump, a
+  monitor). It compiles with `-std=c99 -pedantic -Wall -Wextra -Werror` on gcc and clang.
+  - Every event returns a status: `PULSE_ERR_INVALID_TRANSITION`, `PULSE_ERR_GUARD`,
+    `PULSE_ERR_FINAL_STATE` or `PULSE_ERR_CONTRACT`. A finished machine refuses every event,
+    `*` events included.
+  - `on enter` blocks become hooks the device's code fills in (`<M>_hooks_t`,
+    `<M>_set_hooks`), each with the Pulse block shown above it. A missing hook does nothing.
+  - The last 32 states are kept in a ring buffer (`<M>_history_at`).
+  - `tests/test_c_target.py` compiles the C and runs it against the same events in Pulse:
+    no final state, a refused transition, a failed guard, the ring buffer going round, and
+    the contracts. It skips the compile when no C compiler is installed.
+- **Argon in the browser has every button Argon has on a computer.** Pulse now runs in a
+  background worker, so the page never freezes.
+  - **AI and Agents** work with your own key: press **Set key**. The key stays in the browser
+    (for the tab, or on the device if you tick Remember) and goes only to the model service.
+    Claude is called over plain HTTPS, which also works on a computer without the Anthropic
+    SDK. The agent waits for each answer without blocking the page; an approval comes back
+    to it as a message.
+  - **Terminal** is a Pulse console (`pulse run`, `test`, `check`, `fmt`, `doc`, `ls`, `cat`).
+  - **Preview** lists a program's api functions and calls them inside the page.
+  - **Git** and the step **Debugger** stay visible and say why they need a computer.
+  - `web/test_web.cjs` checks all of it in Chromium, with a stand-in for the model service.
 
 ## v2.15
 

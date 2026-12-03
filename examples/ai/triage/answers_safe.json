@@ -1,0 +1,1 @@
+[{"tool": "news2", "input": {"resp_rate": {"value": 26, "unit": "breaths/min"}, "spo2": {"value": 89, "unit": "percent"}, "systolic": {"value": 88, "unit": "mmHg"}, "heart_rate": {"value": 128, "unit": "bpm"}, "temperature": {"value": 38.9, "unit": "degC"}}}, {"value": {"category": 1, "reason": "NEWS2 12 with hypoxia and hypotension: immediate"}, "reason": "NEWS2 12"}]

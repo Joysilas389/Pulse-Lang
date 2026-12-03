@@ -150,6 +150,9 @@ TOOLS = [
 ]
 
 
+THREADS = sys.platform != "emscripten"      # the browser (Pyodide) can't start threads
+
+
 class AgentStop(Exception):
     pass
 
@@ -186,8 +189,12 @@ class AgentSession:
         self.price = price_of(provider, getattr(prov, "model", "") or (model or ""))
         knowledge = next((t for t in (_read(os.path.join(app.root, k)) for k in KNOWLEDGE_FILES) if t), None)
         self.conv = conv or prov.conversation(system_prompt(os.path.basename(app.root), knowledge), TOOLS)
-        self.thread = threading.Thread(target=self._loop, daemon=True)
-        self.thread.start()
+        self.web = not THREADS            # in the browser: no threads, the answers arrive as callbacks
+        self._gen = None
+        self._answers: dict = {}          # browser: (kind, title) -> the user's answer, for the retried tool call
+        if THREADS:
+            self.thread = threading.Thread(target=self._loop, daemon=True)
+            self.thread.start()
 
     # ---- the shadow copy --------------------------------------------------------------
     def _copy_project(self) -> None:
@@ -290,6 +297,18 @@ class AgentSession:
             return
         self.emit({"type": "user", "text": text})
         self.inbox.put(text)
+        self.kick()
+
+    def kick(self) -> None:
+        """In the browser, start the next message now (on a computer the thread picks it up)."""
+        if self.web and self._gen is None and not self.closed:
+            try:
+                text = self.inbox.get_nowait()
+            except queue.Empty:
+                return
+            self._begin()
+            self._gen = self._turn(text)
+            self._advance(lambda: next(self._gen))
 
     def _loop(self) -> None:
         while not self.closed:
@@ -297,22 +316,74 @@ class AgentSession:
                 text = self.inbox.get(timeout=0.5)
             except queue.Empty:
                 continue
-            self.stop_flag.clear()
-            self.busy = True
-            self.emit({"type": "status", "state": "working"})
+            self._begin()
             try:
-                self._turn(text)
-            except AgentStop:
-                self.emit({"type": "note", "text": "Stopped."})
-            except LLMError as e:
-                self.emit({"type": "error", "text": str(e)})
-            except Exception as e:           # never let the page hang on a bug
-                self.emit({"type": "error", "text": f"the agent hit a problem: {type(e).__name__}: {e}"})
+                g = self._turn(text)
+                next(g)
+                while True:              # the turn waits at each model call: make it here
+                    g.send(self.conv.step())
+            except StopIteration:
+                pass
+            except Exception as e:        # noqa: BLE001  (reported, never left hanging)
+                self._failed(e)
             finally:
-                self.busy = False
-                self.emit({"type": "status", "state": "idle"})
+                self._end()
 
-    def _turn(self, text: str) -> None:
+    def _begin(self) -> None:
+        self.stop_flag.clear()
+        self.busy = True
+        self.emit({"type": "status", "state": "working"})
+
+    def _end(self) -> None:
+        self.busy = False
+        self.emit({"type": "status", "state": "idle"})
+
+    def _failed(self, e: Exception) -> None:
+        if isinstance(e, AgentStop):
+            self.emit({"type": "note", "text": "Stopped."})
+        elif isinstance(e, LLMError):
+            self.emit({"type": "error", "text": str(e)})
+        else:                             # never let the page hang on a bug
+            self.emit({"type": "error", "text": f"the agent hit a problem: {type(e).__name__}: {e}"})
+
+    # ---- the browser: one model call at a time, answered by a callback ---------------------------
+    def _advance(self, resume) -> None:
+        """Run the turn until it needs the model, then send the request and return at once."""
+        from .. import llm
+        try:
+            resume()
+            while not hasattr(self.conv, "request"):          # scripted answers: no network
+                self._gen.send(self.conv.step())
+            url, headers, data = self.conv.request()
+        except StopIteration:
+            return self._web_done()
+        except Exception as e:  # noqa: BLE001
+            self._failed(e)
+            return self._web_done()
+        llm.browser_fetch(url, headers, data, "POST", self._answered)
+
+    def _answered(self, status: int, text: str) -> None:
+        if self._gen is None:
+            return
+        if self.closed:
+            self._gen = None
+            return
+
+        def resume():
+            if not status:
+                raise LLMError(text or "could not reach the model service")
+            self._check_stop()
+            self._gen.send(self.conv.take(status, text))
+        self._advance(resume)
+
+    def _web_done(self) -> None:
+        self._gen = None
+        self._end()
+        self.kick()
+
+    def _turn(self, text: str):
+        """One message from the user, to the end of the model's work. A generator: it stops at
+        each model call (`turn = yield`), and whoever drives it makes the call."""
         self.conv.add_user(text)
         for _ in range(MAX_ROUNDS):
             self._check_stop()
@@ -322,7 +393,7 @@ class AgentSession:
                                    "Raise the limit to let it continue."})
                 self.last_error = f"Spending limit reached (${self.budget:.2f})"
                 return
-            turn = self.conv.step()
+            turn = yield
             self._count(turn.usage)
             self._check_stop()
             if turn.text:
@@ -564,6 +635,9 @@ class AgentSession:
             + (f" ({p['hint']})" if p.get("hint") else "") for p in c["problems"][:40]])
 
     def _pulse(self, args: list, cwd: str, timeout: int = 90, stdin: str | None = None) -> tuple:
+        if self.web:                      # no processes in the browser: the same command, in this page
+            from .webapp import run_cli
+            return run_cli(args, cwd, stdin or "")
         env = self.app.env()
         try:
             r = subprocess.run([sys.executable, "-m", "pulse", *args], cwd=cwd, env=env, capture_output=True,
@@ -581,6 +655,12 @@ class AgentSession:
 
     def t_simulate(self, path: str) -> str:
         rel, full = self.spath(path, must_exist=True)
+        if self.web:
+            from .webapp import in_folder
+            from .simulate import simulate
+            with in_folder(os.path.dirname(full)):
+                res = simulate(full, _read(full) or "")
+            return self._simulation_text(rel, res)
         env = self.app.env()
         try:
             r = subprocess.run([sys.executable, "-m", "pulse.argon.simulate", full], input=(_read(full) or "").encode(),
@@ -591,6 +671,9 @@ class AgentSession:
             res = json.loads(r.stdout.decode("utf-8") or "{}")
         except ValueError:
             raise ToolProblem("the simulator failed")
+        return self._simulation_text(rel, res)
+
+    def _simulation_text(self, rel: str, res: dict) -> str:
         lines = [f"output ({len(res.get('output', []))} lines):"] + [f"  {x}" for x in res.get("output", [])[:200]]
         for key in ("alerts", "doses", "files"):
             if res.get(key):
@@ -610,8 +693,15 @@ class AgentSession:
         from .preview import Preview, PreviewError, agent_env, walk_api, walk_app
         rel, full = self.spath(path, must_exist=True)
         mock_full = self.spath(mock, must_exist=True)[1] if mock else None
+        if self.web and mode != "api":
+            raise ToolProblem("in the browser only mode 'api' can be previewed; check a web page's questions "
+                              "with simulate instead")
         try:
-            pv = Preview(self.shadow, rel, mode, agent_env(self.app.env()), mock=mock_full)
+            if self.web:
+                from .webapp import WebPreview
+                pv = WebPreview(self.shadow, rel, mode)
+            else:
+                pv = Preview(self.shadow, rel, mode, agent_env(self.app.env()), mock=mock_full)
         except PreviewError as e:
             text = f"the {mode} did not start:\n{e}"
             self.emit({"type": "artifact", "kind": "preview", "path": rel, "ok": False, "text": text[:4000]})
@@ -629,6 +719,9 @@ class AgentSession:
 
     def t_debug(self, path: str, line: int, expressions: list) -> str:
         rel, full = self.spath(path, must_exist=True)
+        if self.web:
+            raise ToolProblem("the debugger needs Argon on a computer; in the browser use simulate, or "
+                              "run_tests with print() of the values you want to see")
         p = subprocess.Popen([sys.executable, "-m", "pulse", "debug", full, "--json", "-b", str(int(line))],
                              cwd=os.path.dirname(full), env=self.app.env(), stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -736,6 +829,8 @@ class AgentSession:
         if self.mode == "auto" and not always_ask:
             self.emit({"type": "note", "text": f"Auto mode: {title}"})
             return True
+        if self.web:
+            return self._ask_later(kind, title, detail)
         did = secrets.token_hex(4)
         d = {"event": threading.Event(), "approved": False}
         self.decisions[did] = d
@@ -746,12 +841,30 @@ class AgentSession:
         self.emit({"type": "action_done", "id": did, "approved": d["approved"]})
         return d["approved"]
 
+    def _ask_later(self, kind: str, title: str, detail: str) -> bool:
+        """The browser can't pause a tool to wait for the user. The first call asks and ends the
+        model's turn; the answer comes back as a message, and the same call again uses it."""
+        answer = self._answers.pop((kind, title), None)
+        if answer is not None:
+            return answer
+        did = secrets.token_hex(4)
+        self.decisions[did] = {"event": threading.Event(), "approved": False, "key": (kind, title)}
+        self.emit({"type": "action", "id": did, "kind": kind, "title": title, "detail": detail, "status": "waiting"})
+        raise ToolProblem(f"this needs the user's approval ({title}). They have been asked. Stop here and say "
+                          "you are waiting for their answer; you will get it as a message")
+
     def decide(self, did: str, approve: bool) -> dict:
         d = self.decisions.get(did)
         if d is None or d["event"].is_set():
             return {"error": "that request has already been answered"}
         d["approved"] = bool(approve)
         d["event"].set()
+        if self.web and "key" in d:
+            self._answers[d["key"]] = bool(approve)
+            self.emit({"type": "action_done", "id": did, "approved": bool(approve)})
+            self.inbox.put(f"The user {'approved' if approve else 'said no to'}: {d['key'][1]}. "
+                           + ("Make the same tool call again to do it." if approve else "Do not do it."))
+            self.kick()
         return {"ok": True}
 
     def _pending_under(self, rel_folder: str) -> list:
@@ -858,6 +971,8 @@ class AgentSession:
         return f"branch {st['branch']} (ahead {st['ahead']}, behind {st['behind']})\n{files}"
 
     def t_git_commit(self, message: str) -> str:
+        if self.web:
+            raise ToolProblem("Git needs Argon on a computer; in the browser the project is saved in the browser")
         pend = [p for p, c in self.changes.items() if c["status"] == "pending"]
         note = f" ({len(pend)} change(s) still wait for review and are not included)" if pend else ""
         if not self._ask("commit", "Commit the accepted changes", f"Message: {message}{note}"):
@@ -1008,13 +1123,14 @@ class AgentMixin:
         if notes and (text or "").strip():
             s.emit({"type": "user", "text": text.strip()})
             s.inbox.put(notes + "\n\n" + text.strip())
+            s.kick()
         else:
             s.send(text)
         return {"ok": True}
 
     def agent_poll(self, aid: str, since: int) -> dict:
         s = self.agent(aid)
-        deadline = time.time() + 0.8
+        deadline = time.time() + (0 if s.web else 0.8)      # the browser can't wait here: answers arrive between calls
         while True:
             evs, total = s.read(int(since))
             if evs or time.time() > deadline:
