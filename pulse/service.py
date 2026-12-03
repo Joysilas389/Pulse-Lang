@@ -39,22 +39,42 @@ REQUEST_TIMEOUT = 30          # seconds a client may take to send its request
 
 
 class Metrics:
-    """Counters for GET /metrics (per worker process; a scraper adds them up)."""
-    def __init__(self):
+    """Counters for GET /metrics. Each worker keeps its own and writes them to a shared folder,
+    so whichever worker answers a scrape reports the totals of all of them."""
+    def __init__(self, folder: str | None = None):
+        import tempfile
         self.started = time.time()
+        self.folder = folder or tempfile.mkdtemp(prefix="pulse-metrics-")
         self.by_status: dict = {}
         self.seconds = 0.0
 
     def add(self, code: int, seconds: float) -> None:
         self.by_status[code] = self.by_status.get(code, 0) + 1
         self.seconds += seconds
+        tmp = os.path.join(self.folder, f"{os.getpid()}.tmp")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"status": self.by_status, "seconds": self.seconds}, fh)
+        os.replace(tmp, os.path.join(self.folder, f"{os.getpid()}.json"))
 
     def text(self) -> str:
+        totals, seconds, workers = {}, 0.0, 0
+        for name in os.listdir(self.folder):
+            if not name.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(self.folder, name), encoding="utf-8") as fh:
+                    d = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            workers += 1
+            seconds += d["seconds"]
+            for c, n in d["status"].items():
+                totals[int(c)] = totals.get(int(c), 0) + n
         lines = ["# TYPE pulse_requests_total counter"]
-        lines += [f'pulse_requests_total{{status="{c}"}} {n}' for c, n in sorted(self.by_status.items())]
-        lines += ["# TYPE pulse_request_seconds_total counter", f"pulse_request_seconds_total {self.seconds:.6f}",
+        lines += [f'pulse_requests_total{{status="{c}"}} {n}' for c, n in sorted(totals.items())]
+        lines += ["# TYPE pulse_request_seconds_total counter", f"pulse_request_seconds_total {seconds:.6f}",
                   "# TYPE pulse_uptime_seconds gauge", f"pulse_uptime_seconds {time.time() - self.started:.0f}",
-                  f'pulse_worker_info{{pid="{os.getpid()}"}} 1']
+                  "# TYPE pulse_workers_reporting gauge", f"pulse_workers_reporting {workers}"]
         return "\n".join(lines) + "\n"
 
 # HTTP status for each error kind; anything else is 400.
@@ -288,8 +308,10 @@ def serve(interp, staff, host: str = "127.0.0.1", port: int = 8080, title: str =
 
 
 def _run(server) -> None:
-    def stop(*_):
-        raise KeyboardInterrupt
+    import threading
+
+    def stop(*_):                       # finish the request in hand, then leave serve_forever
+        threading.Thread(target=server.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, stop)
     try:
         server.serve_forever()
@@ -303,6 +325,9 @@ def _prefork(server, workers: int) -> None:
     """N isolated worker processes accept on the one listening socket; a worker that dies is
     replaced, and SIGTERM or Ctrl+C stops them all."""
     children: dict = {}
+    # several workers wake for one connection; the losers must not block in accept(), or they
+    # never see a shutdown request
+    server.socket.setblocking(False)
 
     def spawn():
         pid = os.fork()

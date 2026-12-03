@@ -249,6 +249,11 @@ def cmd_serve(path: str, mock, port: int, host: str, staff_file, audit_file=None
             return 1
         print(f"Audit trail: {audit_file} (check it with: pulse audit --verify {audit_file})")
     try:
+        if workers > 1 and not getattr(interp, "store_path", None) and any(
+                w in src for w in ("administer(", "doses_given(", "total_given(", "given_doses(")):
+            print("pulse: this program keeps its dose history in memory (no records(...) file), so each worker "
+                  "would see only its own doses; running 1 worker. Save records to share them.", file=sys.stderr)
+            workers = 1
         if bool(tls_cert) != bool(tls_key):
             print("pulse: HTTPS needs both --tls-cert and --tls-key", file=sys.stderr)
             return 1
