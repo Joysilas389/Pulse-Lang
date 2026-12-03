@@ -45,6 +45,10 @@ _BUILTIN_UNITS: dict[str, tuple[float, dict[str, int]]] = {
     "IU": (1.0, {IU: 1}), "degC": (1.0, {TEMP: 1}), "percent": (0.01, {}),
     # counts, so that rates read naturally: 22 breaths/min, 110 beats/min (= 110 bpm)
     "breaths": (1.0, {}), "beats": (1.0, {}),
+    # v2.20: UCUM codes that are also valid names, so values copied from lab and FHIR systems
+    # can be written as they are: 250 ug (= mcg), 37.2 Cel (= degC), 6 wk, 3 mo
+    "ug": (1e-9, {MASS: 1}), "Cel": (1.0, {TEMP: 1}),
+    "wk": (604800.0, {TIME: 1}), "mo": (2629800.0, {TIME: 1}),
     # money: each currency is its own dimension, so cedis never silently mix with dollars
     "GHS": (1.0, {"GHS": 1}), "USD": (1.0, {"USD": 1}), "EUR": (1.0, {"EUR": 1}),
     "GBP": (1.0, {"GBP": 1}), "NGN": (1.0, {"NGN": 1}), "KES": (1.0, {"KES": 1}),
@@ -269,3 +273,7 @@ class Quantity:
     def __str__(self) -> str:
         u = format_units(self.units)
         return f"{_fmt_num(self.value)} {u}".rstrip() if u else _fmt_num(self.value)
+
+
+# v2.20: the UCUM spellings above are aliases, not offered again where a list of units is shown
+UCUM_ALIASES = {"ug", "Cel", "wk", "mo"}

@@ -20,15 +20,19 @@ hazard H1 "Overdose of a nephrotoxic drug" severity critical mitigated by R1;
 hazard H2 "Fluid overload from a wrong rate" severity serious mitigated by R2;
 hazard H3 "Patient identity disclosed" severity serious mitigated by R3;
 
+// Identifiers are text, but never interchangeable: a drug code can't be passed as a hospital number.
+type HospitalNumber = Text;
+type DrugCode = Text;
+
 class Patient {
     confidential String name = "";
-    confidential String hospital_number = "";
+    confidential HospitalNumber hospital_number = "";
     kg weight limit 0.5 kg .. 300 kg;
     mL/min creatinine_clearance limit 0 mL/min .. 200 mL/min;
 }
 
 class Order {
-    String drug;
+    DrugCode drug;
     mg dose;
     mL volume;
     mL/h rate;

@@ -116,6 +116,10 @@ class UnitRules:
                 return BOOL, taint            # alphabetical order, e.g. code ranges "A00" <= c < "C00"
             if op in ("==", "!=") and (self.assignable(lt, rt) or self.assignable(rt, lt)):
                 return BOOL, taint
+            if isinstance(lt, IdT) and isinstance(rt, IdT):
+                self.err(e, "NominalTypeError", f"cannot compare {lt} and {rt}",
+                         "they are both text but identify different things")
+                return BOOL, taint
             self.err(e, "TypeError", f"unsupported operands for '{op}': {lt} and {rt}",
                      "use text(x) to turn a value into Text" if op == "+" else None)
             return ANY, taint

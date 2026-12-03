@@ -83,6 +83,9 @@ A number followed by a unit on the same line is a quantity: `70 kg`, `15 mg/kg`,
 | ratio | `percent` |
 | counts | `breaths beats` (so `22 breaths/min` is a rate, convertible to `bpm`) |
 
+UCUM codes that are also valid names can be written as they are (v2.20): `ug` (= `mcg`),
+`Cel` (= `degC`), `wk`, `mo`. FHIR and other outside data are read and written in UCUM (§8.7).
+
 ### 4.2 Dimensional rules
 
 * `+`, `-`, `%`, comparisons, `min`, `max`: both sides must have the **same dimension**. The
@@ -103,6 +106,11 @@ A number followed by a unit on the same line is a quantity: `70 kg`, `15 mg/kg`,
 * `*` and `/` drop the nominal type. `.to(unit)` drops it too, and is the explicit way to say
   "treat this as a plain pressure".
 * `SystolicBP(120 mmHg)` constructs a value explicitly.
+* **Identifiers (v2.20):** `type PatientId = Text;` makes a nominal text type. Plain text can
+  be used where a `PatientId` is expected and a `PatientId` can be used as text, but two
+  different identifier types never mix: passing, assigning or comparing a `DrugCode` as a
+  `PatientId` is a `NominalTypeError`. It is checked before the program runs and costs nothing
+  at run time. A nominal type based on anything other than a unit or `Text` is a `TypeError`.
 
 ## 5. Statements
 

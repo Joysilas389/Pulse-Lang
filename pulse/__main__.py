@@ -134,7 +134,7 @@ def cmd_run(path: str, check_only: bool, mock: str | None = None,
     if audit_file:                   # the audit trail is written by the Python engine
         from .audit import AuditTrail
         try:
-            trail = AuditTrail(audit_file)
+            trail = AuditTrail(audit_file, path)
         except ValueError as e:
             print(f"pulse: {e}", file=sys.stderr)
             return 1
@@ -242,7 +242,7 @@ def cmd_serve(path: str, mock, port: int, host: str, staff_file, audit_file=None
     if audit_file:
         from .audit import AuditTrail
         try:
-            interp.trail = AuditTrail(audit_file)
+            interp.trail = AuditTrail(audit_file, path)
         except ValueError as e:
             print(f"pulse: {e}", file=sys.stderr)
             return 1

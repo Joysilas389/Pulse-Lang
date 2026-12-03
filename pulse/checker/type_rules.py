@@ -13,6 +13,9 @@ class TypeRules:
             if target.dims != src.dims:
                 return False
             return target.tag is None or src.tag is None or target.tag == src.tag
+        if isinstance(target, TextT) and isinstance(src, TextT):     # v2.20: IdT is a TextT
+            ta, sa = getattr(target, "tag", None), getattr(src, "tag", None)
+            return ta is None or sa is None or ta == sa
         if isinstance(target, InstT) and isinstance(src, InstT):
             return target.deid == src.deid and self.is_subclass(src.cls, target.cls)
         if isinstance(target, ListT) and isinstance(src, ListT):
@@ -49,6 +52,10 @@ class TypeRules:
                 self.err(node, "NominalTypeError",
                          f"{what}: expected {target}, got {src}",
                          f"{src} and {target} share a unit but are different clinical quantities")
+            return
+        if isinstance(target, IdT) and isinstance(src, IdT):
+            self.err(node, "NominalTypeError", f"{what}: expected {target}, got {src}",
+                     f"{src} and {target} are both text but identify different things")
             return
         if isinstance(target, InstT) and isinstance(src, InstT) and target.cls == src.cls:
             if target.deid and not src.deid:

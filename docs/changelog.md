@@ -3,6 +3,29 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9w).
 
+## v2.20
+
+**Medical-safety review.** Your list of Rust-style and medical-DSL features, checked against
+what Pulse already has. Only the missing ones were added, so nothing overlaps or conflicts.
+
+- **Identifier types.** `type PatientId = Text;` and `type DrugCode = Text;` are text that
+  never mix: passing a drug code where a patient ID is expected is a `NominalTypeError` before
+  the program runs. The backend example now uses `HospitalNumber` and `DrugCode`.
+- **Effects in `pulse audit`.** Each function's effects (reads or writes records, gives
+  treatment, asks an AI model, uses the network, raises alerts, ...) are worked out from the
+  code, including through the functions it calls, and listed for review.
+- **Versioned audit entries.** Every entry in a `--audit` trail now records the Pulse version and
+  the SHA-256 of the program that made the decision.
+- **UCUM spellings.** `250 ug`, `37.2 Cel`, `6 wk` and `3 mo` are accepted as written.
+
+Already in Pulse, so not added again: units with dimension checks (§4), nominal clinical types,
+enums and state machines, no stored null, exhaustive `switch`/`match`, catchable errors, field
+`limit` ranges, contracts, roles, PHI taint, declared AI tools, and the tamper-evident trail.
+Left out on purpose: required explicit `mg`/`mcg` conversion (Pulse converts exactly within a
+dimension and refuses bare numbers, so the mix-up can't happen), ownership and borrowing and
+thread-safety traits (Pulse programs are single-threaded and the C target never allocates), and
+an `unsafe` keyword (device code stays behind the C hooks, outside Pulse).
+
 ## v2.19
 
 **Device firmware.** Pillar 3 of the roadmap: one Pulse machine, three engines that agree.

@@ -2,14 +2,17 @@
 
 It lists what a reviewer (a data protection officer, an auditor, a clinical safety officer)
 needs to see without reading the code: the confidential fields, every declassify() release
-with its reason, the AI agents and the constraints that guard them, and the libraries in use
-with a SHA-256 of each installed file so a change to a library shows up.
+with its reason, the AI agents and the constraints that guard them, what each function may do
+beyond computing (its effects, v2.20), and the libraries in use with a SHA-256 of each
+installed file so a change to a library shows up.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+
+from . import ast as A
 
 
 def _where(node, path: str) -> str:
@@ -77,6 +80,16 @@ def report(prog, syms, path: str) -> str:
         lines.append("- none")
     lines.append("")
 
+    lines += ["## Effects of each function", ""]
+    effects = function_effects(prog)
+    shown = {k: v for k, v in effects.items() if v}
+    if shown:
+        for name in sorted(shown):
+            lines.append(f"- {name}: {', '.join(sorted(shown[name]))}")
+    else:
+        lines.append("- none: every function only computes")
+    lines.append("")
+
     lines += ["## Libraries (SHA-256 of installed files)", ""]
     libs = libraries(os.path.dirname(os.path.abspath(path)))
     if libs:
@@ -90,14 +103,82 @@ def report(prog, syms, path: str) -> str:
     return "\n".join(lines)
 
 
+# ---- effects (v2.20) --------------------------------------------------------------------------
+EFFECTS = {
+    "reads records": {"load", "load_fhir", "records", "find", "find_by_id", "form", "read_text",
+                      "read_json", "file_exists", "inbox", "given_doses", "doses_given", "total_given"},
+    "writes records": {"save", "export_fhir", "write_text", "append_text", "write_json"},
+    "gives treatment": {"administer"},
+    "asks an AI model": {"consult", "panel"},
+    "uses the network": {"http_get", "http_post"},
+    "raises alerts": {"alert", "clear_alert"},
+    "sends to a department": {"refer", "handover", "accept", "decline", "complete"},
+    "asks a person": {"confirm", "choose", "pick", "form"},
+    "releases confidential data": {"declassify"},
+}
+
+
+def function_effects(prog) -> dict:
+    """What each function (and method, as Class.name) may do beyond computing, including through
+    the functions it calls. Worked out from the code, so it can't fall out of date."""
+    funcs = {}
+    for item in prog.items or []:
+        if isinstance(item, A.ActionDecl):
+            funcs[item.name] = item
+        elif isinstance(item, (A.ClassDecl, A.AgentDecl)):
+            for m in getattr(item, "methods", None) or getattr(item, "actions", None) or []:
+                if isinstance(m, A.ActionDecl) and not getattr(m, "generated", False):
+                    funcs[f"{item.name}.{m.name}"] = m
+    direct, calls = {}, {}
+    for name, fn in funcs.items():
+        found, used = set(), set()
+
+        def walk(n):
+            if isinstance(n, A.Consult):
+                found.add("asks an AI model")
+            if isinstance(n, A.Call):
+                f = n.func
+                callee = f.name if isinstance(f, A.Name) else (f.name if isinstance(f, A.Member) else None)
+                if isinstance(f, A.Name):         # built-ins are called by name
+                    for eff, names in EFFECTS.items():
+                        if callee in names:
+                            found.add(eff)
+                if callee:
+                    used.add(callee)
+            if isinstance(n, A.Node):
+                for v in vars(n).values():
+                    walk(v)
+            elif isinstance(n, (list, tuple)):
+                for x in n:
+                    walk(x)
+        walk(fn.body)
+        direct[name], calls[name] = found, used
+    total = {k: set(v) for k, v in direct.items()}
+    changed = True
+    while changed:
+        changed = False
+        for name, used in calls.items():
+            for other in funcs:
+                if other.split(".")[-1] in used and other != name and not total[other] <= total[name]:
+                    total[name] |= total[other]
+                    changed = True
+    return total
+
+
 # ---- the audit trail of a running service (pulse serve --audit FILE) --------------------------
 class AuditTrail:
     """An append-only file of audit entries, one JSON object per line, each chained to the one
     before by SHA-256 (`prev`, `hash`). Restarting the service continues the chain, so editing,
     deleting or reordering any line breaks it, and `pulse audit --verify FILE` finds where."""
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, program: str | None = None):
+        """program: the source file; each entry then names the Pulse version and the SHA-256
+        of the code that made the decision (v2.20), so a reviewer knows which rules ran."""
+        from . import __version__
         self.path = path
+        self.version = {"pulse": __version__}
+        if program and os.path.isfile(program):
+            self.version["program"] = _sha256(program)
         self.seq, self.prev = 0, "0" * 64
         if os.path.isfile(path):
             ok, n, last, _ = verify_trail(path)
@@ -109,7 +190,7 @@ class AuditTrail:
     def append(self, event: str, detail: dict) -> dict:
         from datetime import datetime, timezone
         entry = {"seq": self.seq + 1, "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                 "event": event, **detail, "prev": self.prev}
+                 "event": event, **detail, "version": self.version, "prev": self.prev}
         entry["hash"] = _chain(self.prev, entry)
         with open(self.path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, sort_keys=True, ensure_ascii=False, default=str) + "\n")
