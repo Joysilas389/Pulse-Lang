@@ -678,8 +678,10 @@ class Interpreter:
         if getattr(self, "store_path", None):
             from .store import open_store
             self.store = open_store(self.store_path, getattr(self, "store_key", None))
-            self.reload_doses()             # another worker may have given a dose since
         try:
+            if self.store is not None and getattr(self, "uses_doses", True):
+                self.store.lock_doses()     # one dose decision at a time, across workers and computers
+                self.reload_doses()         # another worker may have given a dose since
             self.record("api_call", {"function": name, "line": mi.decl.line})
             value, _ = self.invoke(mi, None, Env(), values=([], kwargs))
         except BaseException:

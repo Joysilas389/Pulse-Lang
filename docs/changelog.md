@@ -25,6 +25,10 @@ in the [language specification](SPEC.md) (sections 9a to 9w).
   limits hold across workers; without a store, a program that records doses runs on one worker.
   The `TRAIL.head` write is inside the lock. `SIGTERM` lets the request in hand finish.
   `/metrics` sums all workers. The Docker health check works with HTTPS.
+- **Second review.** Dose calls are found in the parsed program, imported libraries included.
+  Each call that gives or counts doses holds the records' write lock (PostgreSQL: an advisory
+  lock) from reading the history to saving, so two workers or computers can't both pass a limit.
+  The Docker probe, `python -m pulse.health`, tries HTTPS then HTTP.
 
 ## v2.20
 

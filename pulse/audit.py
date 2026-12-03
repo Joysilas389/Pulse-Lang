@@ -119,6 +119,22 @@ EFFECTS = {
 }
 
 
+DOSE_CALLS = {"administer", "doses_given", "total_given", "given_doses"}
+
+
+def uses_dose_history(prog) -> bool:
+    """True when any code, imported libraries included, gives or counts doses."""
+    def walk(n):
+        if isinstance(n, A.Call) and isinstance(n.func, A.Name) and n.func.name in DOSE_CALLS:
+            return True
+        if isinstance(n, A.Node):
+            return any(walk(v) for v in vars(n).values())
+        if isinstance(n, (list, tuple)):
+            return any(walk(v) for v in n)
+        return False
+    return walk(prog)
+
+
 def function_effects(prog) -> dict:
     """What each function (and method, as Class.name) may do beyond computing, including through
     the functions it calls. Worked out from the code, so it can't fall out of date."""
