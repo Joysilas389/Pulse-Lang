@@ -1053,6 +1053,26 @@ The tutorial is `docs/guide/31-requirements.md`.
   (most severe first), `controlled` only when every mitigation is verified. Exit code 0 when
   everything is verified and controlled, 2 otherwise, 1 on a compile error.
 
+## 9w. Version 2.19 additions: device firmware
+
+* **`safe STATE;`** in a machine (once): STATE becomes final, and the machine gains
+  `fault(Text reason)` and the field `fault_reason` (`""` until a fault). `fault` moves to STATE
+  from any state that is not final, records the state, sets `fault_reason` and runs
+  `on enter STATE`; in a final state it does nothing (the safe state is latched). STATE must be
+  a state of the machine and not its first one (`MachineError`).
+* **`watchdog N ms|s|min;`** (once, N a whole number of ms from 1 to 2^32-1) needs `safe`
+  (`MachineError`). It adds the field `ms watchdog_left` (starts at N), `feed()` (back to N) and
+  `tick(ms dt)` (requires `dt >= 0 ms`): `watchdog_left` goes down by `dt`, and when it is
+  under 0.5 ms it is set to 0 and the machine faults with `"watchdog timeout"`. Both do nothing
+  once the machine is final. The resolution is 1 ms, as in C.
+* The names a machine makes itself (`fault`, `fault_reason`; `feed`, `tick`, `watchdog_left`) are
+  reserved only when `safe` / `watchdog` is written.
+* **C target:** see `pulse build` in `docs/cli.md`: `-o NAME.c` writes `NAME.h` too; `int`
+  values are `int64_t`, and an `int` field with a constant `limit` uses the smallest of
+  `uint8_t`...`int32_t` that holds it; every assignment to a limited field in an event block
+  is range-checked: out of range returns `PULSE_ERR_LIMIT` and latches the safe state, where
+  Pulse itself stops with `PhysiologicalLimit`.
+
 ## 10. Privacy: PHI taint
 
 A value is **tainted** (contains PHI) if it comes from:

@@ -1,7 +1,30 @@
 # Changelog
 
 What changed in each version of Pulse, newest first. The detailed rules each version added are
-in the [language specification](SPEC.md) (sections 9a to 9v).
+in the [language specification](SPEC.md) (sections 9a to 9w).
+
+## v2.19
+
+**Device firmware.** Pillar 3 of the roadmap: one Pulse machine, three engines that agree.
+
+- **`safe alarm;`** makes `alarm` a latched safe state and gives the machine `fault(reason)`:
+  from any running state it goes to `alarm`, records why in `fault_reason`, and nothing leaves it.
+- **`watchdog 2 s;`** adds `feed()` and `tick(ms)`: if the ticks since the last feed reach 2 s,
+  the machine faults with "watchdog timeout".
+- **`pulse build --target c -o monitor.c`** now writes `monitor.h` (types, statuses, prototypes,
+  include guard) and `monitor.c`. To stdout it is still one file.
+- **Fixed-width, bounded numbers in C.** `int` is `int64_t`; an `int` field with a `limit` is
+  stored in the smallest fixed-width type that fits (`int heart_rate limit 0..300` is a
+  `uint16_t`), and every assignment to a limited field is range-checked. Out of range returns the
+  new `PULSE_ERR_LIMIT` and latches the safe state. New C functions: `<M>_fault`, `<M>_feed`,
+  `<M>_tick(self, elapsed_ms)`.
+- New example `examples/engineering/patient_monitor.pulse`: a bedside monitor's alarm
+  controller with requirements and hazards, a 2 s sensor watchdog, critical-vitals latching and
+  3 tests.
+- `tests/test_firmware.py` runs one scenario on the Python interpreter, the Rust engine and the
+  compiled C (gcc and clang, `-std=c99 -pedantic -Wall -Wextra -Werror`, no heap) and checks
+  that all three print the same lines, alerts included.
+- Classes Pulse adds itself (such as `Alert`) are no longer emitted into the C.
 
 ## v2.18
 
