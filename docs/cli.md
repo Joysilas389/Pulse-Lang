@@ -176,7 +176,14 @@ pulse doc [-o FILE.md] FILE
 ## pulse audit
 
 Write a compliance report: confidential fields, every `declassify()` release with its
-reason, agents and their safeguards, and the checksums of installed libraries.
+reason, agents and their safeguards, the effects of each function, and the checksums of
+installed libraries.
+
+**Effects (v2.20)** are worked out from the code, so they can't go out of date: for each
+function and method, what it may do beyond computing, including through the functions it
+calls: reads records, writes records, gives treatment, asks an AI model, uses the network,
+raises alerts, sends to a department, asks a person, releases confidential data. A function
+that only computes is not listed.
 
 ```
 pulse audit [-o FILE.md] FILE
@@ -185,7 +192,9 @@ pulse audit --verify TRAIL.jsonl
 
 Without `-o`, the report is printed to the screen. `--verify` checks an audit trail written by
 `pulse serve --audit`: it prints `OK` and the number of entries, or `ALTERED` and the first line
-that was changed, deleted, moved or inserted (exit code 2).
+that was changed, deleted, moved or inserted (exit code 2). Since v2.20 every entry also has
+`version`: the Pulse version and the SHA-256 of the program that made the decision, so a
+reviewer can tell which rules were running.
 
 ## pulse explain
 
@@ -487,7 +496,7 @@ pulse dap
 
 ## pulse version
 
-Print the Pulse version, for example `pulse 2.19.0`. `pulse --version` does the same.
+Print the Pulse version, for example `pulse 2.20.0`. `pulse --version` does the same.
 
 ## `pulse build --target c`
 

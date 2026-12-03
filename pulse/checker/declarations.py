@@ -43,8 +43,12 @@ class DeclarationsRules:
         for d in decls.values():
             if isinstance(d, A.TypeDecl):
                 base = self.resolve(d.base)
+                if type(base) is TextT:          # v2.20: identifiers, type PatientId = Text;
+                    self.syms.nominals[d.name] = IdT(d.name)
+                    continue
                 if not isinstance(base, NumT) or isinstance(base, AnyT):
-                    self.err(d, "TypeError", f"nominal type '{d.name}' must be based on a unit, e.g. 'type {d.name} = mmHg'")
+                    self.err(d, "TypeError", f"nominal type '{d.name}' must be based on a unit or Text, "
+                                             f"e.g. 'type {d.name} = mmHg' or 'type {d.name} = Text'")
                     continue
                 self.syms.nominals[d.name] = NumT(base.dims, base.units, d.name)
         for d in decls.values():

@@ -49,7 +49,8 @@ class Expect:
     def allowed_units(self) -> list[str]:
         """Units of the same dimension as the expected one (simple unit expressions only)."""
         want = dims_of(self.units)
-        same = [u for u in UNITS if dims_of({u: 1}) == want]
+        from .units import UCUM_ALIASES
+        same = [u for u in UNITS if dims_of({u: 1}) == want and u not in UCUM_ALIASES]
         expected = format_units(self.units)
         return same if expected in same else [expected] + same
 
