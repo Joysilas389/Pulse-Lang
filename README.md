@@ -198,7 +198,7 @@ from these docs on every change, so the link always gives the newest copy. To ma
 - **AI agents in a safety cage**: reasoning traces, constraints, specialist review, human sign-off, consent checks, declared tools (`uses`), model timeouts and a refuse-or-escalate state machine.
 - **A tamper-evident audit trail**: every run or server call chained with SHA-256 (or HMAC with `PULSE_AUDIT_KEY`), recording who, what, the outcome, and the Pulse version and program hash. `pulse audit` lists each function's effects.
 - **Hospital servers**: `api` functions with roles, contracts and structured error codes (422, 401, 403), served with `pulse serve --audit`.
-- **Device firmware**: `pulse build --target c` writes `.h` and `.c` C99 with no heap, fixed-width numbers, range checks, a latched safe state and a watchdog. It behaves exactly like the Python and Rust engines.
+- **Device firmware**: `pulse build --target c` writes `.h` and `.c` C99 with no heap, fixed-width numbers, range checks, a latched safe state and a watchdog. The machine logic it translates (states, guards, field assignments, limits, faults, watchdog) behaves exactly like the Python and Rust engines; `on enter` actions become hooks your device code fills in.
 - **Clinical data**: CSV, JSON, FHIR R4, HL7 v2, ICD-10, ICD-11, LOINC and SNOMED CT codes, clinical text tools.
 - **Saved records** in SQLite or PostgreSQL, with optional encryption.
 - **Hospital workflows**: departments, referrals, handovers, events and alerts.
