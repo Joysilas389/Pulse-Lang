@@ -14,7 +14,8 @@
 .ep-bed.lv-alert { border-left-color: var(--ep-alert); }
 .ep-bed.lv-watch { border-left-color: var(--ep-watch); }
 .ep-bed.lv-normal { border-left-color: var(--ep-ok); }
-.ep-bed.lv-danger .ep-dot { animation: ep-blink 1s ease-in-out infinite; }
+.ep-bed.lv-danger .ep-clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ep-dot { animation: ep-blink 1s ease-in-out infinite; }
 .ep-dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; }
 .bg-lv-danger { background: var(--ep-danger) !important; color: #fff !important; }
 .bg-lv-alert { background: var(--ep-alert) !important; color: #fff !important; }

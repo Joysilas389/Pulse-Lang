@@ -396,6 +396,13 @@ def usecase_markdown(folder: str) -> str:
              "```", ""]
     if mock:
         parts += ["The AI's answers come from `answers.json`, so it runs the same way without an API key.", ""]
+    if os.path.isfile(os.path.join(folder, "web", "index.html")):
+        img = os.path.relpath(os.path.join(ROOT, "docs", "images", f"{os.path.basename(folder)}.jpg"), folder)
+        parts += ["## Its own pages", "",
+                  f"The folder `web/` holds the program's own pages. `pulse serve {name} --staff staff.csv` "
+                  "serves them at `/` and the api functions at `/api`; the page calls the functions with "
+                  "`fetch`, so every decision on screen is made by the Pulse program.", "",
+                  f"![The page, served by pulse serve]({img.replace(os.sep, '/')})", ""]
     parts += ["## What it prints", "", "```output", _run(run_args, folder), "```", "",
               "## Its tests", "", "```output", _run(["test", name], folder), "```", "",
               "## The program", "", f"`{name}`, in full:", "", "```pulse"]
@@ -404,7 +411,8 @@ def usecase_markdown(folder: str) -> str:
     parts += ["```", ""]
     for data in sorted(os.listdir(folder)):
         path = os.path.join(folder, data)
-        if data.endswith(".pulse") or not os.path.isfile(path) or data.startswith("."):
+        if (data.endswith((".pulse", ".db", ".db-journal", ".db-wal", ".db-shm")) or not os.path.isfile(path)
+                or data.startswith(".")):
             continue
         with open(path, encoding="utf-8", newline="") as fh:
             text = fh.read().replace("\r\n", "\n").replace("\r", "\n").rstrip()

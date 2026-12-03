@@ -87,12 +87,12 @@
       <button type="button" class="list-group-item list-group-item-action ep-bed lv-${r.level}${r.id === S.current ? " ep-active" : ""}" data-id="${esc(r.id)}">
         <div class="d-flex align-items-center gap-2">
           <span class="ep-dot bg-lv-${r.level}"></span>
-          <span class="fw-semibold">${esc(r.bed)}</span>
-          <span class="text-truncate">${esc(r.name)}</span>
-          ${r.open_calls ? `<span class="badge rounded-pill text-bg-danger ms-auto">${r.open_calls} call${r.open_calls > 1 ? "s" : ""}</span>` : ""}
+          <span class="fw-semibold text-truncate flex-grow-1 ep-min0">${esc(r.bed)}</span>
+          ${r.open_calls ? `<span class="badge rounded-pill text-bg-danger ms-auto flex-shrink-0">${r.open_calls} call${r.open_calls > 1 ? "s" : ""}</span>` : ""}
         </div>
-        <div class="small text-body-secondary mt-1">G${r.gravida}P${r.para} &middot; ${r.state === "in labour" ? esc(r.phase) + (v(r.dilatation) ? " &middot; " + v(r.dilatation) + " cm" : "") : esc(r.state)}</div>
-        ${r.state === "in labour" && r.level !== "normal" ? `<div class="small mt-1">${esc(r.summary)}</div>` : ""}
+        <div class="text-truncate">${esc(r.name)}</div>
+        <div class="small text-body-secondary">G${r.gravida}P${r.para} &middot; ${r.state === "in labour" ? esc(r.phase) + (v(r.dilatation) ? " &middot; " + v(r.dilatation) + " cm" : "") : esc(r.state)}</div>
+        ${r.state === "in labour" && r.level !== "normal" ? `<div class="small mt-1 ep-clamp">${esc(r.summary)}</div>` : ""}
       </button>`).join("");
     board.querySelectorAll(".ep-bed").forEach((b) => b.addEventListener("click", () => select(b.dataset.id, "all")));
   }

@@ -3,6 +3,24 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9w).
 
+## v2.22
+
+**ePart, a live electronic partograph, is now use case 4** and the largest example of Pulse in
+a real clinical setting. See [Use cases](usecases.md#epart-a-live-chart-in-the-browser).
+
+- The WHO modified partograph as a web page, with every decision made by the Pulse program
+  behind it. Each assessment is read as part of the series: the alert and action lines, three
+  abnormal fetal heart rates in a row, no progress with moulding 3+, oxytocin safety,
+  pre-eclampsia, shock and sepsis, and overdue observations.
+- Each finding says what was seen, what was expected and how far off it is. Each danger sign
+  calls the obstetrician once, and the call stays open until an obstetrician acknowledges it.
+- Eight requirements and five hazards, all traced; tests in `tests/test_epart.py`, and the
+  same output on the Python interpreter and the Rust engine.
+- **`pulse serve --web FOLDER`** serves your own pages at `/`. A `web/` folder next to the
+  program is used when there is no `--web`. The page that tries every function moves to
+  `/explorer`.
+- The Pulse book has a chapter for ePart with a picture of the live chart.
+
 ## v2.21
 
 **Ready for production serving.** See [Running Pulse in production](PRODUCTION.md).
