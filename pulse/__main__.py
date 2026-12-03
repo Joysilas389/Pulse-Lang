@@ -448,6 +448,11 @@ def cmd_build(path: str, target: str, out: str | None) -> int:
         return 1
     prog, syms, src_text, sources = compiled
     from .c_target import emit_c99, emit_c99_split
+    try:
+        emit_c99(prog, source_name=path)    # refuses what the device could not start with
+    except ValueError as err:
+        print(f"{path}: error [LimitError] {err}", file=sys.stderr)
+        return 1
     if out and out.endswith(".c"):          # v2.19: NAME.c + NAME.h
         h_path = out[:-2] + ".h"
         h_code, c_code = emit_c99_split(prog, h_path, source_name=path)

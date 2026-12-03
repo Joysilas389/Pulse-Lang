@@ -211,6 +211,14 @@ class Firmware(unittest.TestCase):
                 self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
                 self.assertEqual(out.stdout.strip(), "0 0 5 2 1 1 Counter.count out of its limit 0..2")
 
+    def test_bad_default_and_nan(self):
+        src = self.write("bad.pulse", LIMITED.replace("limit 0..2 = 0", "limit 0..2 = 3").split("var c")[0])
+        r = pulse("build", "--target", "c", src)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("starts at 3, outside its limit 0..2", r.stderr)
+        c = pulse("build", "--target", "c", MONITOR).stdout
+        self.assertIn("if (!(value_ >= 0 && value_ <= 300))", c)     # NaN is out of range too
+
     def test_checker_errors(self):
         cases = {
             "watchdog 1 s;": "needs a safe state",

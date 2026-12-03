@@ -384,6 +384,11 @@ def _emit_machine(m: A.MachineDecl, types: list, public, defs: list) -> None:
     if watchdog:
         defs.append(f"    self->watchdog_left_ms = {watchdog[0]}U;")
     for f in fields:
+        d, lo, hi = _const(_first_attr(f, "default")), _const(f.limit_lo), _const(f.limit_hi)
+        if d is not None and lo is not None and hi is not None and not lo <= d <= hi:
+            raise ValueError(f"{m.name}.{f.name} starts at {_bound(f.default)}, outside its limit "
+                             f"{_bound(f.limit_lo)}..{_bound(f.limit_hi)}")
+    for f in fields:
         c_t = _c_type_for_typeref(f.type)
         init_val = "false" if c_t == "bool" else ('""' if c_t == "const char *" else "0")
         default_node = _first_attr(f, "default", "init", "expr", "value")
@@ -512,7 +517,7 @@ def _checked_assign(m: Any, mname: str, f: Any, rhs_c: str, safe: str | None) ->
     msg = _c_str(f"{m.name}.{f.name} out of its limit {lo}..{hi}")
     out = ["    {",
            f"        {wide} value_ = {rhs_c};",
-           f"        if (value_ < {lo} || value_ > {hi}) {{",
+           f"        if (!(value_ >= {lo} && value_ <= {hi})) {{   /* NaN fails too */",
            f"            self->last_error = {msg};"]
     if safe:
         out.append(f"            (void){mname}_fault(self, {msg});")
