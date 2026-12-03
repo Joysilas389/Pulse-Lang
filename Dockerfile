@@ -19,5 +19,5 @@ RUN pip install --no-cache-dir . && useradd --system --create-home pulse && mkdi
 USER pulse
 ENV PULSE_HOST=0.0.0.0 PULSE_PORT=8080 PULSE_WORKERS=4 PULSE_LOG=json
 EXPOSE 8080
-HEALTHCHECK CMD python -c "import urllib.request,os; urllib.request.urlopen('http://127.0.0.1:'+os.environ['PULSE_PORT']+'/health', timeout=3)"
+HEALTHCHECK CMD python -m pulse.health
 ENTRYPOINT ["pulse", "serve"]

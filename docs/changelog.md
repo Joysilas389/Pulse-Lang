@@ -39,6 +39,16 @@ a real clinical setting. See [Use cases](usecases.md#epart-a-live-chart-in-the-b
   is now 128. The new `tests/test_production.py` sends 60 requests at once to 3 workers and junk
   requests to the server. A bug hunt over 3,000 altered programs found nothing.
 - **`tools/bench.py`** times the patient monitor on Python, Rust and compiled C.
+- **Review fixes.** With `--store`, each worker reloads the dose history before a call, so dose
+  limits hold across workers; without a store, a program that records doses runs on one worker.
+  The `TRAIL.head` write is inside the lock. `SIGTERM` lets the request in hand finish.
+  `/metrics` sums all workers. The Docker health check works with HTTPS.
+- **Second review.** Dose calls are found in the parsed program, imported libraries included.
+  Each call that gives or counts doses holds the records' write lock (PostgreSQL: an advisory
+  lock) from reading the history to saving, so two workers or computers can't both pass a limit.
+  Only the api functions that reach a dose call (agent constraints included) take the lock;
+  every call still reloads the history, so FHIR exports see all doses.
+  The Docker probe, `python -m pulse.health`, tries HTTPS then HTTP.
 
 ## v2.20
 

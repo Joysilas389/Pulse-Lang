@@ -106,7 +106,7 @@ class Workers(unittest.TestCase):
             pids = {json.loads(srv.get("/health")[1])["pid"] for _ in range(30)}
             self.assertGreaterEqual(len(pids), 1)
             metrics = srv.get("/metrics")[1]
-            self.assertIn('pulse_requests_total{status="200"}', metrics)
+            self.assertIn('pulse_requests_total{status="200"} 60', metrics)   # summed over workers
         finally:
             out = srv.stop()
         logs = [json.loads(x) for x in out.splitlines() if x.startswith("{")]
@@ -164,8 +164,61 @@ class Hardening(unittest.TestCase):
         try:
             code, body = srv.post("gentamicin_dose", {"weight": "70 kg", "creatinine_clearance": "80 mL/min"})
             self.assertEqual((code, body["result"]["value"]), (200, 350))
+            probe = [sys.executable, "-m", "pulse.health", str(srv.port)]      # the Docker health check
+            self.assertEqual(subprocess.run(probe, cwd=ROOT).returncode, 0)
         finally:
             srv.stop()
+            shutil.rmtree(d, ignore_errors=True)
+
+
+class DoseSafety(unittest.TestCase):
+    def test_dose_calls_are_found_in_imports_and_with_spaces(self):
+        from pulse import compile_source
+        from pulse.audit import uses_dose_history
+        d = tempfile.mkdtemp()
+        try:
+            os.makedirs(os.path.join(d, "lib"))
+            with open(os.path.join(ROOT, "examples", "api", "fever_api.pulse"), encoding="utf-8") as fh:
+                src = fh.read()
+            agent = src[src.index("class Child"):src.index("class FeverReply")]
+            with open(os.path.join(d, "lib", "fever.pulse"), "w", encoding="utf-8") as fh:
+                fh.write(agent.replace("doses_given(", "doses_given ("))
+            main = ('import "lib/fever.pulse"\n'
+                    "api function check(Deidentified<Child> child): mg {\n"
+                    "    return new FeverAgent().propose(child).value;\n}\n")
+            path = os.path.join(d, "main.pulse")
+            prog, _, _ = compile_source(main, path, {})
+            self.assertTrue(uses_dose_history(prog))
+            from pulse.audit import dose_functions
+            self.assertIn("check", dose_functions(prog))      # via the agent's schedule constraint
+            with open(EXAMPLE, encoding="utf-8") as fh:
+                prog, _, _ = compile_source(fh.read(), EXAMPLE, {})
+            self.assertFalse(uses_dose_history(prog))
+            fever = os.path.join(ROOT, "examples", "api", "fever_api.pulse")
+            with open(fever, encoding="utf-8") as fh:
+                apis = dose_functions(compile_source(fh.read(), fever, {})[0])
+            self.assertIn("give", apis)
+            self.assertNotIn("max_daily", apis)                # unrelated calls don't wait for the lock
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_one_dose_decision_at_a_time(self):
+        from pulse.store import Store
+        d = tempfile.mkdtemp()
+        try:
+            path = os.path.join(d, "ward.db")
+            first, second = Store(path), Store(path)
+            first.lock_doses()
+            second.db.execute("PRAGMA busy_timeout = 100")
+            from pulse.store import StoreError
+            with self.assertRaises(StoreError):       # waits for the first call to finish
+                second.lock_doses()
+            second.rollback()                          # nothing to undo, and no second error
+            first.commit()
+            second = Store(path)
+            second.lock_doses()
+            second.commit()
+        finally:
             shutil.rmtree(d, ignore_errors=True)
 
 

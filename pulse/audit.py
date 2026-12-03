@@ -119,10 +119,35 @@ EFFECTS = {
 }
 
 
-def function_effects(prog) -> dict:
+DOSE_CALLS = {"administer", "doses_given", "total_given", "given_doses"}
+
+
+def uses_dose_history(prog) -> bool:
+    """True when any code, imported libraries included, gives or counts doses."""
+    def walk(n):
+        if isinstance(n, A.Call) and isinstance(n.func, A.Name) and n.func.name in DOSE_CALLS:
+            return True
+        if isinstance(n, A.Node):
+            return any(walk(v) for v in vars(n).values())
+        if isinstance(n, (list, tuple)):
+            return any(walk(v) for v in n)
+        return False
+    return walk(prog)
+
+
+def dose_functions(prog) -> set:
+    """The functions that give or count doses, directly, through calls, or through the agent
+    constraints their proposals run. Only these need the dose lock."""
+    total = function_effects(prog, {"doses": DOSE_CALLS}, with_constraints=True)
+    return {name for name, eff in total.items() if eff}
+
+
+def function_effects(prog, effects: dict | None = None, with_constraints: bool = False) -> dict:
     """What each function (and method, as Class.name) may do beyond computing, including through
-    the functions it calls. Worked out from the code, so it can't fall out of date."""
-    funcs = {}
+    the functions it calls. Worked out from the code, so it can't fall out of date.
+    with_constraints: an agent method also counts what the agent's constraints do."""
+    effects = EFFECTS if effects is None else effects
+    funcs, extra = {}, {}
     for item in prog.items or []:
         if isinstance(item, A.ActionDecl):
             funcs[item.name] = item
@@ -130,6 +155,8 @@ def function_effects(prog) -> dict:
             for m in getattr(item, "methods", None) or getattr(item, "actions", None) or []:
                 if isinstance(m, A.ActionDecl) and not getattr(m, "generated", False):
                     funcs[f"{item.name}.{m.name}"] = m
+                    if with_constraints and isinstance(item, A.AgentDecl):
+                        extra[f"{item.name}.{m.name}"] = [item.constraints, item.reviews]
     direct, calls = {}, {}
     for name, fn in funcs.items():
         found, used = set(), set()
@@ -141,7 +168,7 @@ def function_effects(prog) -> dict:
                 f = n.func
                 callee = f.name if isinstance(f, A.Name) else (f.name if isinstance(f, A.Member) else None)
                 if isinstance(f, A.Name):         # built-ins are called by name
-                    for eff, names in EFFECTS.items():
+                    for eff, names in effects.items():
                         if callee in names:
                             found.add(eff)
                 if callee:
@@ -156,6 +183,7 @@ def function_effects(prog) -> dict:
                 for x in n.values():
                     walk(x)
         walk(fn.body)
+        walk(extra.get(name))
         direct[name], calls[name] = found, used
     total = {k: set(v) for k, v in direct.items()}
     changed = True
@@ -203,11 +231,11 @@ class AuditTrail:
                 fh.write(json.dumps(entry, sort_keys=True, ensure_ascii=False, default=str) + "\n")
                 fh.flush()
                 os.fsync(fh.fileno())
+                with open(self.path + ".head", "w", encoding="utf-8") as hf:   # copy this elsewhere to catch truncation
+                    hf.write(f"{entry['seq']} {entry['hash']}\n")
             finally:
                 _unlock(fh)
         self.seq, self.prev = entry["seq"], entry["hash"]
-        with open(self.path + ".head", "w", encoding="utf-8") as hf:   # copy this elsewhere to catch truncation
-            hf.write(f"{entry['seq']} {entry['hash']}\n")
         return entry
 
     def _entry(self, event, detail, datetime, timezone) -> dict:

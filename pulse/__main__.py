@@ -253,6 +253,13 @@ def cmd_serve(path: str, mock, port: int, host: str, staff_file, audit_file=None
             return 1
         print(f"Audit trail: {audit_file} (check it with: pulse audit --verify {audit_file})")
     try:
+        from .audit import dose_functions, uses_dose_history
+        interp.uses_doses = uses_dose_history(prog)
+        interp.dose_apis = dose_functions(prog)
+        if workers > 1 and not getattr(interp, "store_path", None) and interp.uses_doses:
+            print("pulse: this program keeps its dose history in memory (no records(...) file), so each worker "
+                  "would see only its own doses; running 1 worker. Save records to share them.", file=sys.stderr)
+            workers = 1
         if bool(tls_cert) != bool(tls_key):
             print("pulse: HTTPS needs both --tls-cert and --tls-key", file=sys.stderr)
             return 1

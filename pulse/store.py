@@ -145,13 +145,24 @@ class Store:
     # ---- transactions ---------------------------------------------------------
     ORDER = "rowid"
 
+    def lock_doses(self):
+        """Hold the write lock until commit, so two calls can't both read the same dose
+        history and both pass a limit."""
+        if self.db.in_transaction:
+            self._x("COMMIT")
+        try:
+            self._x("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as e:
+            raise StoreError(f"{self.name} is busy with another dose decision; try again ({e})")
+
     def commit(self):
         self._x("COMMIT")
         self.db.close()
 
     def rollback(self):
         try:
-            self._x("ROLLBACK")
+            if self.db.in_transaction:          # a busy BEGIN IMMEDIATE leaves none to undo
+                self._x("ROLLBACK")
         finally:
             self.db.close()
 
@@ -356,6 +367,9 @@ class PgStore(Store):
         except self._pg.Error as e:
             raise StoreError(f"database error on {self.name}: {_pg_message(e)}")
         return cur
+
+    def lock_doses(self):
+        self._x("SELECT pg_advisory_xact_lock(7419002)")    # released at commit or rollback
 
     def _setup_encryption(self, passphrase):
         # Two computers starting at once must not both create a salt.
