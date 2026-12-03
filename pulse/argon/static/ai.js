@@ -17,6 +17,20 @@
     return { provider: load("provider") || ready.id || "claude", model: load("model") || "", suggest: load("suggest") === "1" };
   }
   const money = c => "$" + (c || 0).toFixed((c || 0) < 1 ? 3 : 2);
+  // Argon in the browser: the key is typed here (it stays in this browser); on a computer it comes from the terminal
+  function keyLine(sel) {
+    const line = el("div", { class: "hint" });
+    const draw = () => {
+      line.innerHTML = "";
+      const p = X.providers.find(x => x.id === sel.value) || {};
+      if (!window.PulseWeb || !p.key_env) return;
+      const b = el("button", { class: "mini", text: p.has_key ? "Change key" : "Set key" });
+      b.addEventListener("click", () => PulseWeb.keyDialog(p, async () => { X.providers = []; await providers(); openAsk(); }));
+      line.append(p.has_key ? `Using your ${p.key_env}, kept in this browser. ` : `${p.label} needs your API key. `, b);
+    };
+    sel.addEventListener("change", draw); draw();
+    return line;
+  }
 
   // ---- Ask AI ------------------------------------------------------------------------------
   async function openAsk(prefill) {
@@ -46,7 +60,8 @@
       el("details", { class: "ai-settings" }, el("summary", { text: "Model and suggestions" }),
         el("label", {}, "Model service ", sel), el("label", {}, "Model ", model),
         el("label", { class: "check" }, sug, " Suggest code as I type (grey text; Tab or the Accept button takes it). Each suggestion is a small paid call."),
-        el("div", { class: "hint", text: "Keys are set in the terminal, never here. For Claude, suggestions use claude-haiku-5-5 (fast and cheap) unless you name a model." })),
+        keyLine(sel),
+        el("div", { class: "hint", text: (window.PulseWeb ? "" : "Keys are set in the terminal, never here. ") + "For Claude, suggestions use claude-haiku-5-5 (fast and cheap) unless you name a model." })),
       spend);
     const persist = () => { save("provider", sel.value); save("model", model.value.trim()); save("suggest", sug.checked ? "1" : "0"); if (!sug.checked) hideGhost(); };
     [sel, model, sug].forEach(x => x.addEventListener("change", persist));
@@ -191,13 +206,43 @@
     $("#pv-info").classList.remove("bad");
     $("#pv-stop").disabled = !on; $("#pv-open").disabled = !on; $("#pv-reload").disabled = !on;
     $("#pv-start").innerHTML = on ? "&#8635; Restart" : "&#9654; Preview";
-    $("#pv-frame").classList.toggle("hidden", !on);
+    $("#pv-frame").classList.toggle("hidden", !on || !!st.inline);
+    $("#pv-api").classList.toggle("hidden", !on || !st.inline);
     if (!on) { $("#pv-frame").src = "about:blank"; $("#pv-info").textContent = "Stopped."; return; }
+    if (st.inline) return showInline(st);      // Argon in the browser: the api functions, called inside the page
     $("#pv-info").textContent = `${st.path} is running at ${st.url} (this device only). Edit, save and press Restart to see changes.`;
     // both kinds are real Bootstrap pages served by Pulse: the app itself, or the API explorer
     $("#pv-frame").src = page(st);
   }
   const page = st => st.url.replace(/\/api$/, "/");
+  async function showInline(st) {
+    $("#pv-open").disabled = true; $("#pv-reload").disabled = false;
+    $("#pv-info").textContent = `${st.path}: its api functions, running inside this page. Edit, save and press Restart to see changes.`;
+    const box = $("#pv-api"); box.innerHTML = "";
+    let fns = [];
+    try { fns = (await api("preview/list", {})).functions; } catch (e) { box.append(el("p", { class: "muted", text: e.message })); return; }
+    const anyRoles = fns.some(f => f.roles && f.roles.length);
+    const user = el("input", { placeholder: "staff name", autocomplete: "off" }), pin = el("input", { type: "password", placeholder: "PIN", autocomplete: "off" });
+    if (anyRoles) box.append(el("div", { class: "pv-fn" }, el("h4", { text: "Staff sign-in (for functions that need a role)" }), user, pin));
+    for (const f of fns) {
+      const inputs = {};
+      const out = el("pre");
+      const go = el("button", { class: "primary mini", text: "Call" });
+      const card = el("div", { class: "pv-fn" }, el("h4", { text: `${f.name}(${Object.entries(f.params).map(([k, v]) => v + " " + k).join(", ")}) → ${f.returns}` +
+        (f.roles && f.roles.length ? `  [for ${f.roles.join(", ")}]` : "") }));
+      for (const [k, v] of Object.entries(f.params)) { inputs[k] = el("input", { placeholder: v === "Text" ? "text" : `e.g. 1 ${v}`, spellcheck: "false" }); card.append(el("label", {}, k + " ", inputs[k])); }
+      card.append(go, out);
+      go.addEventListener("click", async () => {
+        const args = {};
+        for (const [k, i] of Object.entries(inputs)) { const v = i.value.trim(); try { args[k] = JSON.parse(v); } catch (e) { args[k] = v; } }
+        go.disabled = true; out.textContent = "...";
+        try { const r = await api("preview/call", { function: f.name, args, user: user.value.trim(), pin: pin.value }); out.textContent = `HTTP ${r.status}\n` + JSON.stringify(r.reply, null, 1); }
+        catch (e) { out.textContent = e.message; }
+        finally { go.disabled = false; }
+      });
+      box.append(card);
+    }
+  }
 
   // ---- wiring --------------------------------------------------------------------------------
   $("#btn-ai").addEventListener("click", openAsk);
@@ -206,7 +251,7 @@
   $("#pv-start").addEventListener("click", startPreview);
   $("#pv-stop").addEventListener("click", stopPreview);
   $("#pv-open").addEventListener("click", () => P.st && P.st.url && window.open(page(P.st), "_blank", "noopener"));
-  $("#pv-reload").addEventListener("click", () => { if (P.st && P.st.running) $("#pv-frame").src = page(P.st); });
+  $("#pv-reload").addEventListener("click", () => { if (P.st && P.st.running) { if (P.st.inline) showInline(P.st); else $("#pv-frame").src = page(P.st); } });
   $$("#right .rtabs button").forEach(b => b.addEventListener("click", () => {
     if (b.dataset.right === "preview" && (!P.st || !P.st.running)) $("#pv-mode").value = guessMode();
   }));

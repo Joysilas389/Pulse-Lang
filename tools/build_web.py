@@ -2,8 +2,8 @@
 
     python tools/build_web.py [--out _site] [--pyodide FOLDER]
 
-The site is Argon's own page and scripts, web/shim.js (which answers the page's API calls
-inside the browser), a zip of Pulse itself (pulse/, docs/, registry/), and Pyodide, Python
+The site is Argon's own page and scripts, web/shim.js and web/worker.js (which answer the page's
+API calls inside the browser, in a background worker), a zip of Pulse itself (pulse/, docs/, registry/), and Pyodide, Python
 compiled to WebAssembly. Pyodide comes from its official npm package at a pinned version and
 is checked against the package's published SHA-512 before use; --pyodide uses an already
 unpacked copy instead.
@@ -101,7 +101,7 @@ def build(out: str, pyodide_dir: str | None = None) -> None:
     with open(os.path.join(out, "index.html"), "w", encoding="utf-8") as fh:
         fh.write(index)
     web = os.path.join(ROOT, "web")
-    for f in ("shim.js", "web.css"):
+    for f in ("shim.js", "worker.js", "web.css"):
         shutil.copy2(os.path.join(web, f), os.path.join(out, f))
     stamp = time.strftime("%Y%m%d%H%M%S")
     with open(os.path.join(web, "sw.js"), encoding="utf-8") as fh:

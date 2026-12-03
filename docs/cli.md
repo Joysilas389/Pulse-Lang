@@ -477,7 +477,7 @@ pulse dap
 
 ## pulse version
 
-Print the Pulse version, for example `pulse 2.15.0`. `pulse --version` does the same.
+Print the Pulse version, for example `pulse 2.16.0`. `pulse --version` does the same.
 
 ## `pulse build --target c`
 
@@ -485,4 +485,39 @@ Emit deterministic, zero-allocation C99 code from a verified `.pulse` file:
 
 ```bash
 pulse build examples/engineering/infusion_pump.pulse --target c -o infusion_pump.c
+```
+
+The output is one `.c` file that needs only a C99 compiler: no `malloc`, no recursion, fixed-size
+buffers. It compiles cleanly with `-std=c99 -pedantic -Wall -Wextra -Werror` on gcc and clang.
+
+- **Every call returns a `pulse_status_t`:** `PULSE_OK`, `PULSE_ERR_INVALID_TRANSITION` (the event
+  is not allowed from the current state), `PULSE_ERR_GUARD` (its `when` condition was false),
+  `PULSE_ERR_FINAL_STATE` (the machine has finished), or `PULSE_ERR_CONTRACT` (a `requires`,
+  `ensures` or `invariant` failed; `out_msg` gets the reason).
+- **Each state machine** becomes a struct `<M>_t` with `<M>_init`, one function per event
+  (`<M>_<event>(&m, params...)`), `<M>_is_final`, and its history in a ring buffer of the last
+  `PULSE_HISTORY_CAP` (32) states: `<M>_history_at(&m, 0)` is the oldest kept.
+- **`on enter` blocks become hooks** the device's own code provides: fill a `<M>_hooks_t` with
+  one function per state (`on_enter_<state>`) and pass it to `<M>_set_hooks(&m, &hooks, ctx)`.
+  Each hook is called after the machine has entered that state; leave an entry `NULL` (or set
+  no table) to do nothing. The Pulse body of each block is shown above its hook as a comment,
+  so the C side knows what it has to do (for example raise the alarm).
+- Event bodies that assign the machine's own fields (`this.count = this.count + 1;`) are
+  translated. Anything else is left as a `/* not translated */` comment with the Pulse line,
+  for a person to write in C.
+
+```c
+#include "infusion_pump.c"
+
+static void alarm(const struct Pump_s *pump, void *ctx) { (void)pump; (void)ctx; /* sound the buzzer */ }
+
+int main(void) {
+    Pump_t pump;
+    Pump_hooks_t hooks = {0};
+    hooks.on_enter_alarm = alarm;
+    Pump_init(&pump);
+    Pump_set_hooks(&pump, &hooks, NULL);
+    if (Pump_start(&pump, 5.0) != PULSE_OK) { return 1; }   /* refused: the status says why */
+    return 0;
+}
 ```
