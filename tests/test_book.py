@@ -87,8 +87,8 @@ class WholeBook(unittest.TestCase):
         assert "<h1>Contents</h1>" in self.book
         for part in ("Part I: The Pulse language", "Part II: Argon, the Pulse IDE", "Part III:", "Appendices:"):
             assert part in self.book
-        assert "Chapter 0: " in self.book and "Chapter 31: " in self.book
-        assert "Chapter 32: Argon: a guided tour" in self.book
+        assert "Chapter 0: " in self.book and "Chapter 32: " in self.book
+        assert "Chapter 33: Argon: a guided tour" in self.book
         assert "Appendix A: Command-line reference" in self.book
         # the guide's own chapter numbers are kept, so "see chapter 11" in the text is right
         assert re.search(r"Chapter 11: [^<]*privacy", self.book, re.I)
