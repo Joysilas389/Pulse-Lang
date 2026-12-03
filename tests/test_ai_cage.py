@@ -119,9 +119,10 @@ class TriageCage(Temp):
         self.assertIn("red-flag vital signs need category 1 or 2", pulse("run", "--mock", os.path.join(DIR, "answers_unsafe.json"), EXAMPLE)[1])
 
     def test_tests_and_trace(self):
+        safe = os.path.join(DIR, "answers_safe.json")      # the sign-off test asks the (mock) model
         for engine in ENGINES:
-            self.assertIn("3 passed, 0 failed", pulse("test", "--engine", engine, EXAMPLE)[1])
-        self.assertEqual(pulse("trace", EXAMPLE)[0], 0)
+            self.assertIn("4 passed, 0 failed", pulse("test", "--engine", engine, "--mock", safe, EXAMPLE)[1])
+        self.assertEqual(pulse("trace", "--mock", safe, EXAMPLE)[0], 0)
 
     def test_the_patient_name_can_never_reach_the_model(self):
         with open(EXAMPLE, encoding="utf-8") as fh:

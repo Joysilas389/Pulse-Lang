@@ -4,6 +4,7 @@
 //   pulse run --mock answers_safe.json examples/ai/triage/triage_cage.pulse
 //   pulse run --mock answers_unsafe.json examples/ai/triage/triage_cage.pulse
 //   pulse run --mock answers_timeout.json --audit triage_audit.jsonl examples/ai/triage/triage_cage.pulse
+//   pulse test --mock answers_safe.json examples/ai/triage/triage_cage.pulse
 //
 // The cage, every part of it checked before the program runs:
 //   * the model sees only de-identified vital signs (a name in the prompt is a PHILeak);
@@ -12,7 +13,8 @@
 //   * every answer passes the agent's constraints: a patient with red-flag vitals can never be
 //     sent to a low category, whatever the model says;
 //   * a state machine is the only way forward: a blocked proposal goes to `refused`, a model that
-//     fails or times out goes to `escalated`, and only a nurse's sign-off reaches `accepted`.
+//     fails or times out goes to `escalated`, and `accepted` needs the proposal itself signed off
+//     by a Nurse or Doctor (`accept` is guarded on `p.status == "approved"`).
 // Every prompt, tool call, constraint and transition is in the audit log (--audit writes it).
 // Teaching example only: thresholds follow the NEWS2 score but are not validated for use.
 
@@ -83,7 +85,8 @@ machine TriageCase {
     Text why = "";
 
     event propose(Number c): waiting -> proposed { this.category = c; }
-    event accept: proposed -> accepted;
+    // only a proposal a nurse or doctor has signed off (signoff by "Nurse", "Doctor") is accepted
+    event accept(Proposal<Number> p): proposed -> accepted when p.status == "approved";
     event refuse(Text reason): waiting -> refused { this.why = reason; }
     event escalate(Text reason): waiting -> escalated { this.why = reason; }
 
@@ -126,4 +129,17 @@ test "a case can only move forward along the cage" verifies R2, R3 {
     c.escalate("the model did not answer")
     assert c.is_final()
     assert c.state == TriageCaseState.escalated
+}
+
+test "a proposal is accepted only after a nurse or doctor signs it off" verifies R1 {
+    let c = new TriageCase()
+    let p = new TriageAgent().suggest(new Arrival(age: 67, resp_rate: 26 breaths/min, spo2: 89 percent, systolic: 88 mmHg,
+                                                  heart_rate: 128 bpm, temperature: 38.9 degC).deidentify())
+    assert p.status == "pending_signoff"
+    c.propose(p.value)
+    assert throws "TransitionError" { c.accept(p) }
+    // signoff(p, by: "Kwame", role: "Porter") would not even pass `pulse check`
+    signoff(p, by: "Nurse Akua", role: "Nurse")
+    c.accept(p)
+    assert c.state == TriageCaseState.accepted
 }
