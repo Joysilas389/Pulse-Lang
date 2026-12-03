@@ -70,7 +70,9 @@ def report(prog, syms, path: str) -> str:
             revs = [getattr(c, "name", str(c)) for c in ag.reviews]
             lines.append(f"- {ag.name} ({_where(ag.decl, path)}): constraints "
                          + (", ".join(cons) if cons else "NONE")
-                         + (f"; reviews {', '.join(revs)}" if revs else ""))
+                         + (f"; reviews {', '.join(revs)}" if revs else "")
+                         + (f"; tools it may give a model: {', '.join(u.name for u in ag.decl.uses)}"
+                            if ag.decl.uses else "; no tools"))
     else:
         lines.append("- none")
     lines.append("")

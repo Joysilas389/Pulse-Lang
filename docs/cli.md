@@ -63,7 +63,7 @@ Every command uses the same exit codes, so scripts and CI can rely on them:
 Verify a program, then run it.
 
 ```
-pulse run [--engine auto|python|rust] [--mock ANSWERS.json]
+pulse run [--engine auto|python|rust] [--mock ANSWERS.json] [--audit TRAIL.jsonl]
           [--user NAME] [--role ROLE] [--department NAME] FILE
 ```
 
@@ -74,6 +74,7 @@ pulse run [--engine auto|python|rust] [--mock ANSWERS.json]
 | `--engine python` | Always use the Python engine |
 | `--engine rust` | Use the Rust engine, and say so if Python has to run the program instead |
 | `--mock ANSWERS.json` | Answer `consult()` calls from a JSON file instead of a real AI model |
+| `--audit TRAIL.jsonl` | Append every audit entry (prompts and answers, tool calls, proposals and their constraint results, alerts, state changes) to a tamper-evident file, checked with `pulse audit --verify`. Runs on the Python engine. |
 | `--user NAME` | Who is running the program. Used by `signoff(p)`, `confirm()`, departments and the audit log. |
 | `--role ROLE` | That person's role, for example `Nurse` or `Doctor` |
 | `--department NAME` | That person's department, for example `Emergency` |
@@ -97,6 +98,11 @@ A mock file is a JSON list with one answer per `consult()` call, in order:
   {"value": "dengue", "reason": "fever, rash and low platelets"}
 ]
 ```
+
+An entry `{"tool": "name", "input": {...}}` makes the model call that tool first. An entry
+`{"error": "timeout"}` or `{"error": "any message"}` makes that call fail with `ModelError`,
+to test what the program does when the model is slow or down. A real model that takes longer
+than `PULSE_MODEL_TIMEOUT` seconds (default 60) fails the same way.
 
 ## pulse check
 
@@ -481,7 +487,7 @@ pulse dap
 
 ## pulse version
 
-Print the Pulse version, for example `pulse 2.17.0`. `pulse --version` does the same.
+Print the Pulse version, for example `pulse 2.18.0`. `pulse --version` does the same.
 
 ## `pulse build --target c`
 

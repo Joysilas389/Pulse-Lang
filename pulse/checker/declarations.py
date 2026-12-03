@@ -352,6 +352,10 @@ class DeclarationsRules:
         self.err(s, "SyntaxError", "event handlers are declared at the top level")
 
     def check_agent(self, ag: AgentInfo) -> None:
+        for u in ag.decl.uses:
+            if u.name not in self.syms.functions:
+                self.err(u, "NameError", f"tool '{u.name}' in 'uses' is not a top-level action",
+                         did_you_mean(u.name, self.syms.functions))
         for mi in ag.methods.values():
             if isinstance(mi.ret, NoneT):
                 self.err(mi.decl, "SafetyCage",
@@ -480,7 +484,11 @@ class DeclarationsRules:
         if isinstance(expect, NumT) and expect.dims and not expect.units:
             expect = ANY
         seen = set()
+        ag = self.syms.agents.get(self.ctx.self_type.name) if isinstance(self.ctx.self_type, AgentT) else None
         for tn in e.tools:
+            if ag is not None and tn.name not in {u.name for u in ag.decl.uses}:
+                self.err(tn, "SafetyCage", f"agent '{ag.name}' does not declare the tool '{tn.name}'",
+                         f"declare every tool the agent may give a model once, in the agent: uses {tn.name};")
             mi = self.syms.functions.get(tn.name)
             if mi is None:
                 self.err(tn, "NameError", f"tool '{tn.name}' is not a top-level action",

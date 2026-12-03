@@ -48,11 +48,15 @@ in by the agent's constraints and a clinician's sign-off.
   `mg`); limits on class fields are checked.
 - `tools` (*list of actions*, named, optional): top-level actions the model may call while it
   works out its answer, such as a formulary lookup. Their parameters and results must be units,
-  `Number`, `Text` or `Bool`, so no patient record can be pulled through a tool.
+  `Number`, `Text` or `Bool`, so no patient record can be pulled through a tool. Each tool
+  must also be declared once in the agent with `uses name, ...;` (v2.18), so the agent's
+  permissions are visible in one place (and in `pulse audit`); any other tool is a
+  `SafetyCage` error.
 
 **Model and settings.** By default the model is Claude Opus 5.5 through the Anthropic API,
 using `ANTHROPIC_API_KEY` from the environment. `PULSE_MODEL` and `PULSE_EFFORT` change the
-model and effort. `pulse run --mock answers.json` answers from a file instead (see
+model and effort; a model slower than `PULSE_MODEL_TIMEOUT` seconds (default 60) fails with
+`ModelError`, which `catch` can route to a safe state. `pulse run --mock answers.json` answers from a file instead (see
 [Command line](../cli.md#mock-answer-files)). Every call (prompt, answer and reason) is recorded
 in the audit log.
 
