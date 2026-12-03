@@ -108,6 +108,8 @@ class AuditTrail:
         from datetime import datetime, timezone
         entry = {"seq": self.seq + 1, "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                  "event": event, **detail, "prev": self.prev}
+        if _key():
+            entry["mac"] = "hmac-sha256"     # keyed: rewriting the file needs the key too
         entry["hash"] = _chain(self.prev, entry)
         with open(self.path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, sort_keys=True, ensure_ascii=False, default=str) + "\n")
@@ -117,9 +119,21 @@ class AuditTrail:
         return entry
 
 
+def _key() -> bytes:
+    """PULSE_AUDIT_KEY, from the environment only (never in code or chat)."""
+    return os.environ.get("PULSE_AUDIT_KEY", "").encode()
+
+
 def _chain(prev: str, entry: dict) -> str:
+    """SHA-256 of the entry and the previous hash; an HMAC with PULSE_AUDIT_KEY when the entry
+    says it is keyed. Without a key, anyone who can edit the file could recompute the whole
+    chain; with one, they can't, so keep the key off the machine that stores the trail if you can."""
     body = {k: v for k, v in entry.items() if k != "hash"}
-    return hashlib.sha256((prev + json.dumps(body, sort_keys=True, ensure_ascii=False, default=str)).encode()).hexdigest()
+    data = (prev + json.dumps(body, sort_keys=True, ensure_ascii=False, default=str)).encode()
+    if entry.get("mac") == "hmac-sha256":
+        import hmac
+        return hmac.new(_key(), data, hashlib.sha256).hexdigest()
+    return hashlib.sha256(data).hexdigest()
 
 
 def verify_trail(path: str) -> tuple:
@@ -133,6 +147,8 @@ def verify_trail(path: str) -> tuple:
                 e = json.loads(line)
             except ValueError:
                 return False, n, prev, f"line {n_line} is not a JSON entry"
+            if e.get("mac") == "hmac-sha256" and not _key():
+                return False, n, prev, f"line {n_line} is keyed: set PULSE_AUDIT_KEY to check it"
             if e.get("prev") != prev or e.get("seq") != n + 1:
                 return False, n, prev, f"line {n_line} does not follow line {n_line - 1} (deleted, moved or inserted)"
             if _chain(prev, e) != e.get("hash"):

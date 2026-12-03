@@ -243,7 +243,7 @@ pulse serve [--port PORT] [--host HOST] [--staff STAFF.csv] [--audit TRAIL.jsonl
 | `--port PORT` | The port (default `8080`) |
 | `--host HOST` | The address to listen on (default: this device only) |
 | `--staff STAFF.csv` | Staff who may sign in. Required when any function is limited to roles (`api function f() for "Doctor"`). |
-| `--audit TRAIL.jsonl` | Append every call to a tamper-evident audit file: who called which function, the answer's HTTP status, and for a refusal the error kind and message (a broken contract, a missing role). Each line is chained to the one before by SHA-256; a restart continues the chain, and the server refuses to start on a file that was altered. Check it with `pulse audit --verify`. |
+| `--audit TRAIL.jsonl` | Append every call to a tamper-evident audit file: who called which function, the answer's HTTP status, and for a refusal the error kind and message (a broken contract, a missing role). Each line is chained to the one before by SHA-256; a restart continues the chain, and the server refuses to start on a file that was altered. Check it with `pulse audit --verify`. Each call is recorded before it runs (if the file can't be written, the call is refused with 503 and nothing is done). A refusal is recorded by its kind; its message is copied only when it comes from the program (a contract, a limit, a role), never when it quotes the request, which may hold patient data. Set `PULSE_AUDIT_KEY` in the environment to chain the entries with HMAC-SHA256 instead of plain SHA-256: then someone who can edit the file can't recompute the chain without the key, and `--verify` needs the same key. |
 | `--mock ANSWERS.json` | Answer `consult()` from a file |
 
 | Request | Reply |

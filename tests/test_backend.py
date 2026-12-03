@@ -49,7 +49,9 @@ class UnsafeCodeFailsCheck(Temp):
         self.assertEqual(pulse("check", EXAMPLE)[0], 0)
         code, out = pulse("trace", EXAMPLE)
         self.assertEqual(code, 0, out)
-        self.assertIn("4 passed", pulse("test", "--engine", "rust", EXAMPLE)[1])
+        from pulse.engine import find_engine
+        if find_engine():                     # CI may not build the Rust engine
+            self.assertIn("4 passed", pulse("test", "--engine", "rust", EXAMPLE)[1])
 
     def test_each_unsafe_change_is_refused_before_running(self):
         for what, old, new, kind in self.CASES:
@@ -110,7 +112,10 @@ class AuditedApi(Temp):
             self.call(srv, "gentamicin_dose", {"weight": w, "creatinine_clearance": "80 mL/min"})
         with open(path, encoding="utf-8") as fh:
             good = fh.read().splitlines()
-        edits = {"edited": good[:1] + [good[1].replace('"status": 200', '"status": 201')] + good[2:],
+        i = next(n for n, x in enumerate(good) if '"status": 200' in x)
+        edited = list(good)
+        edited[i] = good[i].replace('"status": 200', '"status": 201')
+        edits = {"edited": edited,
                  "deleted": good[:1] + good[2:], "moved": [good[1], good[0]] + good[2:]}
         for what, lines in edits.items():
             with self.subTest(what):
@@ -123,6 +128,45 @@ class AuditedApi(Temp):
                 self.assertIn("ALTERED", out)
                 with self.assertRaises(ValueError):           # a server won't append to an altered trail
                     AuditTrail(path)
+
+    def test_refusals_never_copy_request_values(self):
+        path = os.path.join(self.dir, "trail.jsonl")
+        srv = self.server(path)
+        code, body = self.call(srv, "gentamicin_dose", {"weight": "Ama Mensah", "creatinine_clearance": "80 mL/min"})
+        self.assertEqual(code, 400)
+        self.assertIn("Ama Mensah", body["message"])               # the caller is told
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertNotIn("Ama Mensah", text)                       # the trail is not
+        self.assertIn('"error": "DataError"', text)
+        self.assertIn('"event": "api_request"', text)
+
+    def test_a_keyed_trail_needs_the_key(self):
+        path = os.path.join(self.dir, "trail.jsonl")
+        os.environ["PULSE_AUDIT_KEY"] = "test-only-key"
+        try:
+            srv = self.server(path)
+            self.call(srv, "gentamicin_dose", {"weight": "70 kg", "creatinine_clearance": "80 mL/min"})
+            self.assertTrue(verify_trail(path)[0])
+            with open(path, encoding="utf-8") as fh:
+                lines = [json.loads(x) for x in fh]
+            # rewrite an entry and recompute the plain SHA-256 chain: no longer enough
+            import hashlib
+            from pulse.audit import _chain
+            lines[0]["user"] = "someone else"
+            prev = "0" * 64
+            for e in lines:
+                e["prev"] = prev
+                body = {k: v for k, v in e.items() if k != "hash"}
+                e["hash"] = hashlib.sha256((prev + json.dumps(body, sort_keys=True, ensure_ascii=False)).encode()).hexdigest()
+                prev = e["hash"]
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("".join(json.dumps(e, sort_keys=True) + "\n" for e in lines))
+            self.assertFalse(verify_trail(path)[0])
+            self.assertNotEqual(_chain("0" * 64, lines[0]), lines[0]["hash"])
+        finally:
+            del os.environ["PULSE_AUDIT_KEY"]
+        self.assertIn("set PULSE_AUDIT_KEY", verify_trail(path)[3])
 
 
 if __name__ == "__main__":
