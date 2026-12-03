@@ -192,7 +192,8 @@ pulse audit --verify TRAIL.jsonl
 
 Without `-o`, the report is printed to the screen. `--verify` checks an audit trail written by
 `pulse serve --audit`: it prints `OK` and the number of entries, or `ALTERED` and the first line
-that was changed, deleted, moved or inserted (exit code 2). Since v2.20 every entry also has
+that was changed, deleted, moved or inserted (exit code 2). Lines cut off the end can't be
+detected from the file alone: keep the last hash elsewhere and compare it. Since v2.20 every entry also has
 `version`: the Pulse version and the SHA-256 of the program that made the decision, so a
 reviewer can tell which rules were running.
 

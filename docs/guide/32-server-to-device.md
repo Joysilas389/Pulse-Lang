@@ -98,7 +98,8 @@ entry records:
 - the Pulse version, and the SHA-256 of the program that made the decision.
 
 Each line is chained to the one before it, so `--verify` finds any line that was changed,
-deleted or moved. To lock the trail with a key, set `PULSE_AUDIT_KEY` in the environment.
+deleted or moved. It can't tell if the newest lines were cut off the end, so also keep a copy
+of the last hash somewhere else (a backup or a log server) and compare it. To lock the trail with a key, set `PULSE_AUDIT_KEY` in the environment.
 Then nobody without the key can rewrite the file and repair the chain. Request values are
 never copied into the trail, because they may be patient data.
 
@@ -155,8 +156,10 @@ true
 `pulse build --target c Monitor.pulse -o monitor.c` turns the same machine into `monitor.h` and
 `monitor.c`: plain C99 with no heap. `heart_rate` becomes a `uint16_t`, because 0..300 fits, and
 every assignment to it is range-checked. In C, a value out of range latches the alarm and
-returns `PULSE_ERR_LIMIT`. Pulse itself stops the program instead. The Python engine, the Rust
-engine and the compiled C give the same results, and the tests check that. See
+returns `PULSE_ERR_LIMIT`. Pulse itself stops the program instead. For what the C target
+translates (states, guards, field assignments, limits, faults and the watchdog), the Python
+engine, the Rust engine and the compiled C give the same results, and the tests check that.
+`on enter` actions such as `alert(...)` become hooks that your device code provides. See
 `examples/engineering/patient_monitor.pulse` for a complete bedside monitor with requirements,
 hazards and tests.
 
