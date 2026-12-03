@@ -21,6 +21,10 @@ in the [language specification](SPEC.md) (sections 9a to 9w).
   is now 128. The new `tests/test_production.py` sends 60 requests at once to 3 workers and junk
   requests to the server. A bug hunt over 3,000 altered programs found nothing.
 - **`tools/bench.py`** times the patient monitor on Python, Rust and compiled C.
+- **Review fixes.** With `--store`, each worker reloads the dose history before a call, so dose
+  limits hold across workers; without a store, a program that records doses runs on one worker.
+  The `TRAIL.head` write is inside the lock. `SIGTERM` lets the request in hand finish.
+  `/metrics` sums all workers. The Docker health check works with HTTPS.
 
 ## v2.20
 

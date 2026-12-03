@@ -203,11 +203,11 @@ class AuditTrail:
                 fh.write(json.dumps(entry, sort_keys=True, ensure_ascii=False, default=str) + "\n")
                 fh.flush()
                 os.fsync(fh.fileno())
+                with open(self.path + ".head", "w", encoding="utf-8") as hf:   # copy this elsewhere to catch truncation
+                    hf.write(f"{entry['seq']} {entry['hash']}\n")
             finally:
                 _unlock(fh)
         self.seq, self.prev = entry["seq"], entry["hash"]
-        with open(self.path + ".head", "w", encoding="utf-8") as hf:   # copy this elsewhere to catch truncation
-            hf.write(f"{entry['seq']} {entry['hash']}\n")
         return entry
 
     def _entry(self, event, detail, datetime, timezone) -> dict:

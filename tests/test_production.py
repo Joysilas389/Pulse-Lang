@@ -106,7 +106,7 @@ class Workers(unittest.TestCase):
             pids = {json.loads(srv.get("/health")[1])["pid"] for _ in range(30)}
             self.assertGreaterEqual(len(pids), 1)
             metrics = srv.get("/metrics")[1]
-            self.assertIn('pulse_requests_total{status="200"}', metrics)
+            self.assertIn('pulse_requests_total{status="200"} 60', metrics)   # summed over workers
         finally:
             out = srv.stop()
         logs = [json.loads(x) for x in out.splitlines() if x.startswith("{")]

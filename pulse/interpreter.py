@@ -627,6 +627,15 @@ class Interpreter:
         self.record("export_fhir", {"file": os.path.basename(path), "doses": len(self.history), "line": e.line})
         self.out(f"Saved {len(self.history)} given dose(s) as FHIR to {os.path.basename(path)}")
 
+    def reload_doses(self) -> None:
+        """The dose history from the saved records: what any process has given, not only this one."""
+        start = self.started_at.timestamp()
+        self.history = [h for h in self.history if not h.get("stored")]
+        for d in self.store.doses():
+            self.history.append({"source": d["source"], "patient": None, "ref": d["patient"],
+                                 "value": Quantity(d["value"], dict(d["units"])), "time": d["at"] - start,
+                                 "by": d["by"], "trace": d["trace"], "anon": None, "stored": True})
+
     def given(self, patient: Instance, within: Quantity) -> list:
         source, _ = self.current
         start = self.clock - within.si()
@@ -669,6 +678,7 @@ class Interpreter:
         if getattr(self, "store_path", None):
             from .store import open_store
             self.store = open_store(self.store_path, getattr(self, "store_key", None))
+            self.reload_doses()             # another worker may have given a dose since
         try:
             self.record("api_call", {"function": name, "line": mi.decl.line})
             value, _ = self.invoke(mi, None, Env(), values=([], kwargs))
@@ -1735,11 +1745,7 @@ class Interpreter:
             except StoreError as err:
                 self.fail(e, "DataError", str(err))
             self.store_path, self.store_key = full, passphrase
-            start = self.started_at.timestamp()
-            for d in self.store.doses():
-                self.history.append({"source": d["source"], "patient": None, "ref": d["patient"],
-                                     "value": Quantity(d["value"], dict(d["units"])), "time": d["at"] - start,
-                                     "by": d["by"], "trace": d["trace"], "anon": None})
+            self.reload_doses()
             self.record("records", {"file": safe_url(args[0]) if pg else os.path.basename(args[0]), "line": e.line})
             return None
         if n == "save":
@@ -1874,6 +1880,7 @@ class Interpreter:
                                  "anon": ("patient " + self.pseudonym(str(who.uid))) if who else None,
                                  "by": p.signed_by, "trace": p.trace})
             if self.store is not None:
+                self.history[-1]["stored"] = True
                 self.store.add_dose(p.source, who.ref if who else None, p.value.value if isinstance(p.value, Quantity) else 0,
                                     p.value.units if isinstance(p.value, Quantity) else {},
                                     self.started_at.timestamp() + self.clock, p.signed_by, p.trace)
