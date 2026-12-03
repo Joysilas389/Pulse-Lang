@@ -34,9 +34,12 @@ class Server:
         self.trail = os.path.join(self.dir, "trail.jsonl")
         self.base = f"{scheme}://127.0.0.1:{self.port}"
         env = dict(os.environ, PULSE_REGISTRY=self.dir, PYTHONPATH=ROOT)
+        # the server's output goes to a file, not a pipe: an unread pipe fills up (on Windows
+        # after about 4 KB) and the server would block on its next log line
+        self.log = open(os.path.join(self.dir, "server.log"), "w+", encoding="utf-8")
         self.proc = subprocess.Popen([sys.executable, "-m", "pulse", "serve", EXAMPLE, "--staff", STAFF,
                                       "--port", str(self.port), "--audit", self.trail, *extra],
-                                     cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                     cwd=ROOT, env=env, stdout=self.log, stderr=subprocess.STDOUT, text=True)
         self.ctx = ssl._create_unverified_context() if scheme == "https" else None
         for _ in range(100):
             try:
@@ -64,10 +67,13 @@ class Server:
     def stop(self):
         self.proc.send_signal(signal.SIGTERM)
         try:
-            out, _ = self.proc.communicate(timeout=10)
+            self.proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             self.proc.kill()
-            out, _ = self.proc.communicate()
+            self.proc.wait()
+        self.log.seek(0)
+        out = self.log.read()
+        self.log.close()
         shutil.rmtree(self.dir, ignore_errors=True)
         return out
 
