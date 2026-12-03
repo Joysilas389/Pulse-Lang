@@ -312,11 +312,18 @@ def code_block(body: str, lang: str) -> str:
 
 
 def figure(caption: str, target: str, ctx: Ctx) -> str:
-    name = target[5:] if target.startswith("shot:") else None
-    src = ctx.shots.get(name) if name else None
+    """A picture: shot:NAME is a screenshot taken while the book is built; a file path (such as
+    images/epart.jpg) uses a fresh screenshot of the same name when there is one, else the file."""
+    if target.startswith("shot:"):
+        name = target[5:]
+        src = ctx.shots.get(name)
+    else:
+        name = os.path.splitext(os.path.basename(target))[0]
+        full = os.path.normpath(os.path.join(ctx.src_dir, target))
+        src = ctx.shots.get(name) or ("file://" + full if os.path.isfile(full) else None)
     cap = f"<figcaption>{inline(caption, ctx)}</figcaption>"
     if not src:
-        return f'<figure class="missing"><div class="noshot">Picture: {html.escape(name or target)}</div>{cap}</figure>'
+        return f'<figure class="missing"><div class="noshot">Picture: {html.escape(name)}</div>{cap}</figure>'
     cls = "phone" if name == "phone" else ""
     return f'<figure class="{cls}"><img src="{html.escape(src)}" alt="">{cap}</figure>'
 
@@ -389,6 +396,13 @@ def usecase_markdown(folder: str) -> str:
              "```", ""]
     if mock:
         parts += ["The AI's answers come from `answers.json`, so it runs the same way without an API key.", ""]
+    if os.path.isfile(os.path.join(folder, "web", "index.html")):
+        img = os.path.relpath(os.path.join(ROOT, "docs", "images", f"{os.path.basename(folder)}.jpg"), folder)
+        parts += ["## Its own pages", "",
+                  f"The folder `web/` holds the program's own pages. `pulse serve {name} --staff staff.csv` "
+                  "serves them at `/` and the api functions at `/api`; the page calls the functions with "
+                  "`fetch`, so every decision on screen is made by the Pulse program.", "",
+                  f"![The page, served by pulse serve]({img.replace(os.sep, '/')})", ""]
     parts += ["## What it prints", "", "```output", _run(run_args, folder), "```", "",
               "## Its tests", "", "```output", _run(["test", name], folder), "```", "",
               "## The program", "", f"`{name}`, in full:", "", "```pulse"]
@@ -397,7 +411,8 @@ def usecase_markdown(folder: str) -> str:
     parts += ["```", ""]
     for data in sorted(os.listdir(folder)):
         path = os.path.join(folder, data)
-        if data.endswith(".pulse") or not os.path.isfile(path) or data.startswith("."):
+        if (data.endswith((".pulse", ".db", ".db-journal", ".db-wal", ".db-shm")) or not os.path.isfile(path)
+                or data.startswith(".")):
             continue
         with open(path, encoding="utf-8", newline="") as fh:
             text = fh.read().replace("\r\n", "\n").replace("\r", "\n").rstrip()

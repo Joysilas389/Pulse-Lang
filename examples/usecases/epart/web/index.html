@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ePart: live partograph</title>
+<link rel="stylesheet" href="/static/bootstrap.min.css">
+<link rel="stylesheet" href="epart.css">
+</head>
+<body class="bg-body-tertiary">
+
+<nav class="navbar navbar-dark ep-nav shadow-sm">
+  <div class="container-fluid">
+    <span class="navbar-brand d-flex align-items-center gap-2 fw-semibold">
+      <svg class="ep-beat" width="30" height="22" viewBox="0 0 30 22" aria-hidden="true"><polyline points="1,12 8,12 11,4 15,20 18,9 21,12 29,12"/></svg>
+      ePart <small class="fw-normal opacity-75 d-none d-sm-inline">live partograph</small>
+    </span>
+    <div class="d-flex align-items-center gap-2 ms-auto">
+      <span class="badge rounded-pill text-bg-light d-none d-md-inline" id="clock">--:--</span>
+      <button class="btn btn-sm btn-outline-light position-relative" id="btn-calls" type="button" data-bs-toggle="offcanvas" data-bs-target="#calls-panel" aria-controls="calls-panel">
+        Doctor calls <span class="badge rounded-pill text-bg-danger ms-1 d-none" id="calls-count">0</span>
+      </button>
+      <span class="navbar-text text-white small d-none d-sm-inline" id="who"></span>
+      <button class="btn btn-sm btn-outline-light d-none" id="btn-signout" type="button">Sign out</button>
+    </div>
+  </div>
+</nav>
+
+<div class="container-fluid py-3">
+  <div class="row g-3">
+    <!-- the ward -->
+    <div class="col-xxl-2 col-xl-3 col-lg-4">
+      <div class="card shadow-sm border-0">
+        <div class="card-header bg-white d-flex flex-wrap align-items-center gap-2">
+          <span class="fw-semibold text-nowrap">Labour ward</span>
+          <div class="ms-auto d-flex gap-1">
+            <div class="dropdown">
+              <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" id="btn-sample">Sample</button>
+              <ul class="dropdown-menu dropdown-menu-end" id="sample-menu">
+                <li><h6 class="dropdown-header">Replay a labour, live</h6></li>
+              </ul>
+            </div>
+            <button class="btn btn-sm btn-primary" type="button" data-bs-toggle="modal" data-bs-target="#admit-modal">Admit</button>
+          </div>
+        </div>
+        <div class="list-group list-group-flush" id="board">
+          <div class="list-group-item text-body-secondary small py-4 text-center">No women in labour yet. Admit one, or replay a sample.</div>
+        </div>
+      </div>
+      <div class="small text-body-secondary mt-3 px-1">
+        Every assessment is checked by Pulse against the earlier ones: the chart is read as a series,
+        never as one snapshot. Teaching example: follow your unit's protocol.
+      </div>
+    </div>
+
+    <!-- the partograph -->
+    <div class="col-xxl-7 col-xl-6 col-lg-8">
+      <div class="card shadow-sm border-0">
+        <div class="card-header bg-white">
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <div class="me-auto">
+              <div class="fw-semibold" id="woman-title">The partograph</div>
+              <div class="small text-body-secondary" id="woman-detail">Choose a woman on the left.</div>
+            </div>
+            <span class="badge rounded-pill" id="phase-badge"></span>
+            <button class="btn btn-sm btn-outline-secondary" type="button" id="btn-replay" disabled>Replay</button>
+            <div class="dropdown">
+              <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" id="btn-more" disabled>More</button>
+              <ul class="dropdown-menu dropdown-menu-end">
+                <li><button class="dropdown-item" type="button" data-state="delivered">Mark as delivered</button></li>
+                <li><button class="dropdown-item" type="button" data-state="transferred">Mark as transferred</button></li>
+                <li><button class="dropdown-item" type="button" data-state="in labour">Back in labour</button></li>
+              </ul>
+            </div>
+            <button class="btn btn-sm btn-primary" type="button" id="btn-record" disabled>Record assessment</button>
+          </div>
+        </div>
+        <div class="card-body p-2">
+          <div class="ep-chart-wrap" id="chart-wrap">
+            <svg id="partograph" class="ep-chart" role="img" aria-label="Partograph"></svg>
+          </div>
+          <div class="d-flex flex-wrap gap-3 small text-body-secondary px-2 pt-2" id="legend">
+            <span><span class="ep-key ep-key-x">&times;</span> cervix</span>
+            <span><span class="ep-key ep-key-o">&#9675;</span> descent (fifths)</span>
+            <span><span class="ep-key ep-key-fhr">&bull;</span> fetal heart</span>
+            <span><span class="ep-key ep-key-pulse">&bull;</span> pulse, <span class="ep-key ep-key-bp">&#8597;</span> blood pressure</span>
+            <span><span class="ep-sw ep-sw-dots"></span> &lt;20 s <span class="ep-sw ep-sw-hatch"></span> 20&ndash;40 s <span class="ep-sw ep-sw-solid"></span> &gt;40 s</span>
+            <span><span class="ep-key ep-key-now">|</span> now</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- the clinical assistant -->
+    <div class="col-xl-3">
+      <div class="card shadow-sm border-0">
+        <div class="card-header bg-white d-flex align-items-center">
+          <span class="fw-semibold">Clinical assistant</span>
+          <span class="ms-auto small text-body-secondary">reads the whole chart</span>
+        </div>
+        <div class="card-body p-2" id="assistant">
+          <div class="text-body-secondary small p-3 text-center">Findings, what is expected and the danger signs appear here.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- doctor calls -->
+<div class="offcanvas offcanvas-end" tabindex="-1" id="calls-panel" aria-labelledby="calls-title">
+  <div class="offcanvas-header">
+    <h5 class="offcanvas-title" id="calls-title">Calls for the obstetrician</h5>
+    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+  </div>
+  <div class="offcanvas-body" id="calls-body"></div>
+</div>
+
+<!-- sign in -->
+<div class="modal fade" id="signin-modal" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false" aria-labelledby="signin-title">
+  <div class="modal-dialog modal-dialog-centered">
+    <form class="modal-content" id="signin-form">
+      <div class="modal-header"><h5 class="modal-title" id="signin-title">Sign in to ePart</h5></div>
+      <div class="modal-body">
+        <div class="mb-2"><label class="form-label" for="si-name">Name</label><input class="form-control" id="si-name" autocomplete="username" required></div>
+        <div class="mb-2"><label class="form-label" for="si-pin">PIN</label><input class="form-control" id="si-pin" type="password" inputmode="numeric" autocomplete="current-password" required></div>
+        <div class="alert alert-danger py-2 small d-none" id="si-error"></div>
+        <div class="small text-body-secondary">Demo staff (staff.csv): <b>Akua</b>, midwife, PIN 1111; <b>Mensah</b>, obstetrician, PIN 2222.</div>
+      </div>
+      <div class="modal-footer"><button class="btn btn-primary" type="submit">Sign in</button></div>
+    </form>
+  </div>
+</div>
+
+<!-- admit -->
+<div class="modal fade" id="admit-modal" tabindex="-1" aria-labelledby="admit-title">
+  <div class="modal-dialog">
+    <form class="modal-content" id="admit-form">
+      <div class="modal-header"><h5 class="modal-title" id="admit-title">Admit to the labour ward</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+      <div class="modal-body">
+        <div class="row g-2">
+          <div class="col-8"><label class="form-label small" for="ad-name">Name</label><input class="form-control" id="ad-name" required></div>
+          <div class="col-4"><label class="form-label small" for="ad-age">Age</label><input class="form-control" id="ad-age" type="number" min="12" max="60" required></div>
+          <div class="col-6"><label class="form-label small" for="ad-hosp">Hospital number</label><input class="form-control" id="ad-hosp" required></div>
+          <div class="col-6"><label class="form-label small" for="ad-bed">Bed</label><input class="form-control" id="ad-bed" placeholder="Labour 5" required></div>
+          <div class="col-4"><label class="form-label small" for="ad-g">Gravida</label><input class="form-control" id="ad-g" type="number" min="1" max="20" value="1" required></div>
+          <div class="col-4"><label class="form-label small" for="ad-p">Para</label><input class="form-control" id="ad-p" type="number" min="0" max="20" value="0" required></div>
+          <div class="col-4"><label class="form-label small" for="ad-ga">Gestation (weeks)</label><input class="form-control" id="ad-ga" type="number" min="24" max="44" value="39" required></div>
+          <div class="col-12"><label class="form-label small" for="ad-time">Admitted at</label><input class="form-control" id="ad-time" type="datetime-local" required></div>
+          <div class="col-12"><label class="form-label small" for="ad-risks">Risks that can rule out oxytocin <span class="text-body-secondary">(comma separated)</span></label><input class="form-control" id="ad-risks" placeholder="previous caesarean, grand multipara, malpresentation"></div>
+        </div>
+        <div class="alert alert-danger py-2 small d-none mt-2" id="ad-error"></div>
+      </div>
+      <div class="modal-footer"><button class="btn btn-primary" type="submit">Admit</button></div>
+    </form>
+  </div>
+</div>
+
+<!-- record an assessment -->
+<div class="modal fade" id="record-modal" tabindex="-1" aria-labelledby="record-title">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <form class="modal-content" id="record-form">
+      <div class="modal-header">
+        <h5 class="modal-title" id="record-title">Record an assessment</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="row g-2 align-items-end mb-2">
+          <div class="col-sm-6"><label class="form-label small" for="rc-time">Time of the assessment</label><input class="form-control" id="rc-time" type="datetime-local" required></div>
+          <div class="col-sm-6 small text-body-secondary" id="rc-due"></div>
+        </div>
+
+        <div class="ep-part" data-part="fetal">
+          <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pt-fetal" data-toggle="fetal"><label class="form-check-label fw-semibold" for="pt-fetal">Fetal heart and liquor</label></div>
+          <div class="row g-2 ep-fields">
+            <div class="col-6 col-md-4"><label class="form-label small" for="rc-fhr">Fetal heart (bpm)</label><input class="form-control" id="rc-fhr" type="number" min="50" max="240"></div>
+            <div class="col-6 col-md-4"><label class="form-label small" for="rc-liquor">Membranes / liquor</label>
+              <select class="form-select" id="rc-liquor"><option value="">not noted</option><option value="I">I: intact</option><option value="C">C: clear</option><option value="M">M: meconium</option><option value="B">B: blood stained</option><option value="A">A: absent</option></select></div>
+          </div>
+        </div>
+
+        <div class="ep-part" data-part="exam">
+          <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pt-exam" data-toggle="exam"><label class="form-check-label fw-semibold" for="pt-exam">Vaginal examination</label></div>
+          <div class="row g-2 ep-fields">
+            <div class="col-4"><label class="form-label small" for="rc-dil">Cervix (cm)</label><input class="form-control" id="rc-dil" type="number" min="0" max="10" step="0.5"></div>
+            <div class="col-4"><label class="form-label small" for="rc-descent">Descent (fifths)</label><select class="form-select" id="rc-descent"><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option><option>0</option></select></div>
+            <div class="col-4"><label class="form-label small" for="rc-moulding">Moulding</label><select class="form-select" id="rc-moulding"><option value="0">0</option><option value="1">1+</option><option value="2">2+</option><option value="3">3+</option></select></div>
+          </div>
+        </div>
+
+        <div class="ep-part" data-part="contractions">
+          <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pt-ctx" data-toggle="contractions"><label class="form-check-label fw-semibold" for="pt-ctx">Contractions</label></div>
+          <div class="row g-2 ep-fields">
+            <div class="col-6 col-md-4"><label class="form-label small" for="rc-per10">In 10 minutes</label><input class="form-control" id="rc-per10" type="number" min="0" max="10"></div>
+            <div class="col-6 col-md-4"><label class="form-label small" for="rc-dur">Each lasting (seconds)</label><input class="form-control" id="rc-dur" type="number" min="0" max="200"></div>
+          </div>
+        </div>
+
+        <div class="ep-part" data-part="oxytocin">
+          <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pt-oxy" data-toggle="oxytocin"><label class="form-check-label fw-semibold" for="pt-oxy">Oxytocin, drugs and IV fluids</label></div>
+          <div class="row g-2 ep-fields">
+            <div class="col-6 col-md-3"><label class="form-label small" for="rc-oxy">Oxytocin (IU/L)</label><input class="form-control" id="rc-oxy" type="number" min="0" max="60" step="0.5"></div>
+            <div class="col-6 col-md-3"><label class="form-label small" for="rc-drops">Drops/min</label><input class="form-control" id="rc-drops" type="number" min="0" max="120"></div>
+            <div class="col-md-6"><label class="form-label small" for="rc-drugs">Drugs and IV fluids</label><input class="form-control" id="rc-drugs" placeholder="e.g. Ringer's lactate 1 L"></div>
+          </div>
+        </div>
+
+        <div class="ep-part" data-part="maternal">
+          <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pt-pulse" data-toggle="pulse"><label class="form-check-label fw-semibold" for="pt-pulse">Maternal pulse</label></div>
+          <div class="row g-2 ep-fields" data-fields="pulse">
+            <div class="col-6 col-md-4"><label class="form-label small" for="rc-pulse">Pulse (bpm)</label><input class="form-control" id="rc-pulse" type="number" min="30" max="220"></div>
+          </div>
+          <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" id="pt-bp" data-toggle="bp"><label class="form-check-label fw-semibold" for="pt-bp">Blood pressure and temperature</label></div>
+          <div class="row g-2 ep-fields" data-fields="bp">
+            <div class="col-4"><label class="form-label small" for="rc-sys">Systolic (mmHg)</label><input class="form-control" id="rc-sys" type="number" min="40" max="300"></div>
+            <div class="col-4"><label class="form-label small" for="rc-dia">Diastolic (mmHg)</label><input class="form-control" id="rc-dia" type="number" min="20" max="200"></div>
+            <div class="col-4"><label class="form-label small" for="rc-temp">Temperature (&deg;C)</label><input class="form-control" id="rc-temp" type="number" min="30" max="43" step="0.1"></div>
+          </div>
+          <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" id="pt-urine" data-toggle="urine"><label class="form-check-label fw-semibold" for="pt-urine">Urine</label></div>
+          <div class="row g-2 ep-fields" data-fields="urine">
+            <div class="col-4"><label class="form-label small" for="rc-vol">Volume (mL)</label><input class="form-control" id="rc-vol" type="number" min="0" max="3000"></div>
+            <div class="col-4"><label class="form-label small" for="rc-protein">Protein</label><select class="form-select" id="rc-protein"><option value="-">-</option><option>+</option><option>++</option><option>+++</option></select></div>
+            <div class="col-4"><label class="form-label small" for="rc-acetone">Acetone</label><select class="form-select" id="rc-acetone"><option value="-">-</option><option>+</option><option>++</option><option>+++</option></select></div>
+          </div>
+        </div>
+        <div class="alert alert-danger py-2 small d-none mt-2" id="rc-error"></div>
+      </div>
+      <div class="modal-footer">
+        <span class="small text-body-secondary me-auto">Pulse checks every value and its unit before it is saved.</span>
+        <button class="btn btn-primary" type="submit">Save and analyse</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="toast-container position-fixed bottom-0 end-0 p-3" id="toasts"></div>
+
+<script src="/static/bootstrap.bundle.min.js"></script>
+<script src="partograph.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

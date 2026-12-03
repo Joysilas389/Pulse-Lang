@@ -183,7 +183,7 @@ from these docs on every change, so the link always gives the newest copy. To ma
 | [Installation](docs/get-started/install.md) | Windows, macOS, Linux and Android, step by step |
 | [Quick start](docs/get-started/quickstart.md) | Your first programs in ten minutes |
 | [Tutorials: the Pulse guide](docs/guide/00-start-here.md) | The whole language from the first line, in 33 chapters, including safety engineering: proven tables, contracts, state machines, traceability, audit trails and device firmware |
-| [Use cases](docs/usecases.md) | Complete medical programs written only in Pulse: a paediatric emergency department, medication safety and an HL7 laboratory results interface, each with requirements, hazards, tests and traceability |
+| [Use cases](docs/usecases.md) | Complete medical programs written only in Pulse: ePart, a live electronic partograph for the labour ward, a paediatric emergency department, medication safety and an HL7 laboratory results interface, each with requirements, hazards, tests and traceability |
 | [Language reference](docs/reference/index.md) | Syntax, types, units, statements, classes, agents, privacy |
 | [Built-in function reference](docs/api/index.md) | Every function and method: signature, parameters, returns, errors, example |
 | [Command-line reference](docs/cli.md) | Every `pulse` command and option |

@@ -45,6 +45,7 @@ class Preview:
         if not os.path.isfile(full) or not rel.endswith(".pulse"):
             raise PreviewError(f"{rel} is not a .pulse file of the project")
         self.rel, self.mode, self.port = rel, mode, free_port()
+        self.root_dir = os.path.dirname(full)
         args = [sys.executable, "-m", "pulse", "app" if mode == "app" else "serve", full, "--port", str(self.port)]
         if mock:
             args += ["--mock", mock]
@@ -72,6 +73,8 @@ class Preview:
 
     @property
     def url(self) -> str:
+        if self.mode == "api" and os.path.isfile(os.path.join(self.root_dir, "web", "index.html")):
+            return f"http://127.0.0.1:{self.port}/"          # the program has its own pages
         return f"http://127.0.0.1:{self.port}/" + ("api" if self.mode == "api" else "")
 
     def output(self) -> str:

@@ -628,6 +628,9 @@ api function chart(String id): Child for "Nurse", "Doctor" { ... }
 * `pulse serve file.pulse [--port 8080] [--staff staff.csv] [--mock answers.json]` runs the
   program's top level once (for example `records("ward.db")`), then answers
   `POST /api/<name>` with a JSON object of the parameters. `GET /api` lists the functions.
+  `GET /` serves the program's own pages from `--web FOLDER`, or from a `web/` folder next to
+  the program that has an `index.html`; the page to try every function is then `/explorer`
+  (v2.22). Only regular, non-hidden files inside the folder, of known web types, are served.
 * `pulse call file.pulse <name> '<json>'` runs one call and prints the reply, for PHP's
   `shell_exec` or Java's `ProcessBuilder`. `-` reads the JSON from standard input.
 * Replies are `{"ok": true, "result": ...}` or

@@ -244,6 +244,7 @@ pulse app [--port PORT] [--host HOST] [--staff STAFF.csv] [--mock ANSWERS.json] 
 | `--host HOST` | The address to listen on. The default is this device only. Use `0.0.0.0` to allow other devices on the network. |
 | `--staff STAFF.csv` | Require sign-in. The CSV has the columns `name`, `role` and `pin` (or `pin_sha256`). |
 | `--mock ANSWERS.json` | Answer `consult()` from a file |
+| `--web FOLDER` | v2.22: serve your own pages (HTML, JavaScript, CSS, images) from this folder at `/`. Without it, a folder called `web/` next to the program is served when it has an `index.html`. Only files inside the folder, of known types, are served, never hidden files. The page to try every function is then at `/explorer`. |
 
 The pages are built with Bootstrap 5, which ships inside Pulse: nothing is loaded from the
 internet, and the pages allow no outside scripts.
@@ -254,7 +255,7 @@ Offer a program's `api function`s as a JSON web service, so programs in PHP, Jav
 JavaScript or anything else can call them. See [The web](guide/21-web.md).
 
 ```
-pulse serve [--port PORT] [--host HOST] [--staff STAFF.csv] [--audit TRAIL.jsonl] [--mock ANSWERS.json] FILE
+pulse serve [--port PORT] [--host HOST] [--staff STAFF.csv] [--audit TRAIL.jsonl] [--web FOLDER] [--mock ANSWERS.json] FILE
 ```
 
 | Option | Meaning |

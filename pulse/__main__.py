@@ -213,7 +213,7 @@ def _staff(staff_file):
 
 
 def cmd_serve(path: str, mock, port: int, host: str, staff_file, audit_file=None, workers: int = 1,
-              tls_cert=None, tls_key=None, log: str = "text") -> int:
+              tls_cert=None, tls_key=None, log: str = "text", web_dir=None) -> int:
     compiled = _compile(path)
     if compiled is None:
         return 1
@@ -234,7 +234,11 @@ def cmd_serve(path: str, mock, port: int, host: str, staff_file, audit_file=None
     model = _model(mock)
     if model is False:
         return 1
-    from .service import make_interpreter, serve
+    from .service import find_web, make_interpreter, serve
+    web = find_web(path, web_dir)
+    if web_dir and web is None:
+        print(f"pulse: --web {web_dir} is not a folder", file=sys.stderr)
+        return 1
     try:
         interp = make_interpreter(prog, syms, model)
     except PulseError as e:
@@ -260,7 +264,7 @@ def cmd_serve(path: str, mock, port: int, host: str, staff_file, audit_file=None
             print("pulse: HTTPS needs both --tls-cert and --tls-key", file=sys.stderr)
             return 1
         serve(interp, staff, host=host, port=port, title=os.path.basename(path), workers=max(1, workers),
-              tls=(tls_cert, tls_key) if tls_cert else None, json_log=(log == "json"))
+              tls=(tls_cert, tls_key) if tls_cert else None, json_log=(log == "json"), web=web)
     except OSError as e:
         print(f"pulse: cannot start on port {port}: {e.strerror}. Try --port 8081", file=sys.stderr)
         return 1
@@ -792,6 +796,8 @@ def main(argv=None) -> int:
     p_serve.add_argument("--tls-cert", default=env("PULSE_TLS_CERT"), metavar="CERT.pem", help="serve HTTPS with this certificate")
     p_serve.add_argument("--tls-key", default=env("PULSE_TLS_KEY"), metavar="KEY.pem", help="the certificate's private key")
     p_serve.add_argument("--log", choices=("text", "json"), default=env("PULSE_LOG", "text"), help="json: one JSON line per request, for log collectors")
+    p_serve.add_argument("--web", metavar="FOLDER", help="serve your own pages (HTML, JavaScript, CSS) from this folder "
+                         "at / (default: a folder called web/ next to the program, if it has an index.html)")
     p_call = sub.add_parser("call", help="run one api function with JSON arguments and print the JSON reply")
     p_call.add_argument("file")
     p_call.add_argument("function")
@@ -896,7 +902,7 @@ def main(argv=None) -> int:
     if ns.command == "app":
         return cmd_app(ns.file, ns.mock, ns.port, ns.host, ns.staff)
     if ns.command == "serve":
-        return cmd_serve(ns.file, ns.mock, ns.port, ns.host, ns.staff, ns.audit, ns.workers, ns.tls_cert, ns.tls_key, ns.log)
+        return cmd_serve(ns.file, ns.mock, ns.port, ns.host, ns.staff, ns.audit, ns.workers, ns.tls_cert, ns.tls_key, ns.log, ns.web)
     if ns.command == "call":
         return cmd_call(ns.file, ns.function, ns.json, ns.mock, ns.staff, ns.user, ns.pin)
     if ns.command == "test":
