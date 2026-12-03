@@ -161,7 +161,8 @@ class Store:
 
     def rollback(self):
         try:
-            self._x("ROLLBACK")
+            if self.db.in_transaction:          # a busy BEGIN IMMEDIATE leaves none to undo
+                self._x("ROLLBACK")
         finally:
             self.db.close()
 

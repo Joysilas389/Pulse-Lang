@@ -189,9 +189,16 @@ class DoseSafety(unittest.TestCase):
             path = os.path.join(d, "main.pulse")
             prog, _, _ = compile_source(main, path, {})
             self.assertTrue(uses_dose_history(prog))
+            from pulse.audit import dose_functions
+            self.assertIn("check", dose_functions(prog))      # via the agent's schedule constraint
             with open(EXAMPLE, encoding="utf-8") as fh:
                 prog, _, _ = compile_source(fh.read(), EXAMPLE, {})
             self.assertFalse(uses_dose_history(prog))
+            fever = os.path.join(ROOT, "examples", "api", "fever_api.pulse")
+            with open(fever, encoding="utf-8") as fh:
+                apis = dose_functions(compile_source(fh.read(), fever, {})[0])
+            self.assertIn("give", apis)
+            self.assertNotIn("max_daily", apis)                # unrelated calls don't wait for the lock
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
@@ -206,7 +213,9 @@ class DoseSafety(unittest.TestCase):
             from pulse.store import StoreError
             with self.assertRaises(StoreError):       # waits for the first call to finish
                 second.lock_doses()
+            second.rollback()                          # nothing to undo, and no second error
             first.commit()
+            second = Store(path)
             second.lock_doses()
             second.commit()
         finally:

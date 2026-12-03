@@ -28,6 +28,8 @@ in the [language specification](SPEC.md) (sections 9a to 9w).
 - **Second review.** Dose calls are found in the parsed program, imported libraries included.
   Each call that gives or counts doses holds the records' write lock (PostgreSQL: an advisory
   lock) from reading the history to saving, so two workers or computers can't both pass a limit.
+  Only the api functions that reach a dose call (agent constraints included) take the lock;
+  every call still reloads the history, so FHIR exports see all doses.
   The Docker probe, `python -m pulse.health`, tries HTTPS then HTTP.
 
 ## v2.20
