@@ -192,18 +192,63 @@ class AuditTrail:
             self.seq, self.prev = n, last
 
     def append(self, event: str, detail: dict) -> dict:
+        """Add one entry. Several server workers may share the file: the file is locked while
+        the entry is written, and the chain continues from the file's real last line."""
         from datetime import datetime, timezone
+        with open(self.path, "a+", encoding="utf-8") as fh:
+            _lock(fh)
+            try:
+                self.seq, self.prev = _tail(fh, self.seq, self.prev)
+                entry = self._entry(event, detail, datetime, timezone)
+                fh.write(json.dumps(entry, sort_keys=True, ensure_ascii=False, default=str) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            finally:
+                _unlock(fh)
+        self.seq, self.prev = entry["seq"], entry["hash"]
+        with open(self.path + ".head", "w", encoding="utf-8") as hf:   # copy this elsewhere to catch truncation
+            hf.write(f"{entry['seq']} {entry['hash']}\n")
+        return entry
+
+    def _entry(self, event, detail, datetime, timezone) -> dict:
         entry = {"seq": self.seq + 1, "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                  "event": event, **detail, "version": self.version, "prev": self.prev}
         if _key():
             entry["mac"] = "hmac-sha256"     # keyed: rewriting the file needs the key too
         entry["hash"] = _chain(self.prev, entry)
-        with open(self.path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry, sort_keys=True, ensure_ascii=False, default=str) + "\n")
-            fh.flush()
-            os.fsync(fh.fileno())
-        self.seq, self.prev = entry["seq"], entry["hash"]
         return entry
+
+
+def _lock(fh) -> None:
+    try:
+        import fcntl
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+    except ImportError:                 # Windows: one worker only, so no lock is needed
+        pass
+
+
+def _unlock(fh) -> None:
+    try:
+        import fcntl
+        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    except ImportError:
+        pass
+
+
+def _tail(fh, seq: int, prev: str) -> tuple:
+    """The seq and hash of the file's last entry (another worker may have written it)."""
+    fh.seek(0, os.SEEK_END)
+    size = fh.tell()
+    if size == 0:
+        return 0, "0" * 64
+    back = min(size, 65536)
+    fh.seek(size - back)
+    lines = [x for x in fh.read().splitlines() if x.strip()]
+    try:
+        last = json.loads(lines[-1])
+        return last["seq"], last["hash"]
+    except (ValueError, KeyError, IndexError):
+        return seq, prev
 
 
 def _key() -> bytes:
@@ -223,8 +268,19 @@ def _chain(prev: str, entry: dict) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def verify_trail(path: str) -> tuple:
-    """(ok, good entries, last hash, message). Stops at the first line that breaks the chain."""
+def verify_trail(path: str, head: str | None = None) -> tuple:
+    """(ok, good entries, last hash, message). Stops at the first line that breaks the chain.
+    head: the last hash (or "seq hash", as in TRAIL.head) kept somewhere else; if the file no
+    longer ends there, lines were cut off the end."""
+    ok, n, last, msg = _verify(path)
+    if ok and head:
+        want = head.split()[-1]
+        if last != want:
+            return False, n, last, f"the trail ends at entry {n}, not at the head kept elsewhere (lines cut off the end?)"
+    return ok, n, last, msg
+
+
+def _verify(path: str) -> tuple:
     prev, n = "0" * 64, 0
     with open(path, encoding="utf-8") as fh:
         for n_line, line in enumerate(fh, 1):

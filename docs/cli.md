@@ -193,7 +193,10 @@ pulse audit --verify TRAIL.jsonl
 Without `-o`, the report is printed to the screen. `--verify` checks an audit trail written by
 `pulse serve --audit`: it prints `OK` and the number of entries, or `ALTERED` and the first line
 that was changed, deleted, moved or inserted (exit code 2). Lines cut off the end can't be
-detected from the file alone: keep the last hash elsewhere and compare it. Since v2.20 every entry also has
+detected from the file alone: copy `TRAIL.head` (written after every entry) somewhere else and
+check with `pulse audit --verify TRAIL.jsonl --head COPY`. Every `pulse serve` option can also be
+set in the environment: `PULSE_PORT`, `PULSE_HOST`, `PULSE_WORKERS`, `PULSE_STAFF`, `PULSE_AUDIT`,
+`PULSE_TLS_CERT`, `PULSE_TLS_KEY`, `PULSE_LOG`. `GET /health` and `GET /metrics` are always on. Since v2.20 every entry also has
 `version`: the Pulse version and the SHA-256 of the program that made the decision, so a
 reviewer can tell which rules were running.
 
@@ -259,6 +262,9 @@ pulse serve [--port PORT] [--host HOST] [--staff STAFF.csv] [--audit TRAIL.jsonl
 | `--port PORT` | The port (default `8080`) |
 | `--host HOST` | The address to listen on (default: this device only) |
 | `--staff STAFF.csv` | Staff who may sign in. Required when any function is limited to roles (`api function f() for "Doctor"`). |
+| `--workers N` | v2.21: run N isolated worker processes sharing the port (Linux, macOS, Termux). See [production](PRODUCTION.md). |
+| `--tls-cert CERT.pem`, `--tls-key KEY.pem` | v2.21: serve HTTPS. |
+| `--log json` | v2.21: one JSON line per request (time, worker, function, status, user, ms), never request values. |
 | `--audit TRAIL.jsonl` | Append every call to a tamper-evident audit file: who called which function, the answer's HTTP status, and for a refusal the error kind and message (a broken contract, a missing role). Each line is chained to the one before by SHA-256; a restart continues the chain, and the server refuses to start on a file that was altered. Check it with `pulse audit --verify`. Each call is recorded before it runs (if the file can't be written, the call is refused with 503 and nothing is done). A refusal is recorded by its kind; its message is copied only when it comes from the program (a contract, a limit, a role), never when it quotes the request, which may hold patient data. Set `PULSE_AUDIT_KEY` in the environment to chain the entries with HMAC-SHA256 instead of plain SHA-256: then someone who can edit the file can't recompute the chain without the key, and `--verify` needs the same key. |
 | `--mock ANSWERS.json` | Answer `consult()` from a file |
 
@@ -497,7 +503,7 @@ pulse dap
 
 ## pulse version
 
-Print the Pulse version, for example `pulse 2.20.0`. `pulse --version` does the same.
+Print the Pulse version, for example `pulse 2.21.0`. `pulse --version` does the same.
 
 ## `pulse build --target c`
 
