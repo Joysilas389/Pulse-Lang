@@ -122,7 +122,7 @@ def _rust_engine(engine: str):
 
 def cmd_run(path: str, check_only: bool, mock: str | None = None,
             user_name: str | None = None, user_role: str | None = None, user_dept: str | None = None,
-            engine: str = "auto") -> int:
+            engine: str = "auto", audit_file: str | None = None) -> int:
     compiled = _compile(path)
     if compiled is None:
         return 1
@@ -130,6 +130,15 @@ def cmd_run(path: str, check_only: bool, mock: str | None = None,
     if check_only:
         print(f"{path}: verified OK (units, PHI flow, safety cage)")
         return 0
+    trail = None
+    if audit_file:                   # the audit trail is written by the Python engine
+        from .audit import AuditTrail
+        try:
+            trail = AuditTrail(audit_file)
+        except ValueError as e:
+            print(f"pulse: {e}", file=sys.stderr)
+            return 1
+        engine = "python"
     exe = _rust_engine(engine)
     if exe is False:
         return 1
@@ -160,7 +169,9 @@ def cmd_run(path: str, check_only: bool, mock: str | None = None,
         from .model import ScriptedProvider
         model = ScriptedProvider(mock)     # fresh answers: nothing was used on the Rust engine
     try:
-        Interpreter(syms, model=model, user=user).run(prog)
+        it = Interpreter(syms, model=model, user=user)
+        it.trail = trail
+        it.run(prog)
     except PulseError as e:
         sys.stdout.flush()
         print(e.diag.render(src, path, sources).replace(" error ", " runtime error ", 1), file=sys.stderr)
@@ -735,6 +746,7 @@ def main(argv=None) -> int:
     p_app.add_argument("--host", default="127.0.0.1",
                        help="address to listen on (default: this device only)")
     p_run.add_argument("--user", metavar="NAME", help="who is running it (used by confirm() and the audit log)")
+    p_run.add_argument("--audit", metavar="TRAIL.jsonl", help="append every audit entry (prompts, tool calls, constraints, refusals, transitions) to a tamper-evident file")
     p_run.add_argument("--role", metavar="ROLE", default="Clinician", help="their role, e.g. Nurse or Doctor")
     p_run.add_argument("--department", metavar="NAME", help="their department, e.g. Emergency")
     p_run.add_argument("--engine", choices=["auto", "python", "rust"], default="auto",
@@ -845,7 +857,7 @@ def main(argv=None) -> int:
         from .dap import main as dap_main
         return dap_main()
     if ns.command == "run":
-        return cmd_run(ns.file, False, ns.mock, ns.user, ns.role, ns.department, ns.engine)
+        return cmd_run(ns.file, False, ns.mock, ns.user, ns.role, ns.department, ns.engine, ns.audit)
     if ns.command == "app":
         return cmd_app(ns.file, ns.mock, ns.port, ns.host, ns.staff)
     if ns.command == "serve":

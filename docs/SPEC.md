@@ -247,6 +247,11 @@ return answer.value because answer.reason
 **Tools.** `consult(prompt, expect: T, tools: [a, b])` lets the model call top-level actions
 while it works out its answer, for example a formulary lookup or a daily-maximum rule.
 
+* Every tool must be declared in the agent: `uses formulary, max_daily;` (v2.18). A tool
+  that is not declared is a `SafetyCage` error; a declared name that is not a top-level
+  action is a `NameError`. `pulse audit` lists each agent's tools.
+* A model slower than `PULSE_MODEL_TIMEOUT` seconds (default 60) fails with `ModelError`,
+  which is catchable: a program routes it to a safe state (see `examples/ai/triage/`).
 * A tool must be a top-level `action` whose parameters and result are unit types, `Number`,
   `Text` or `Bool`. A tool that takes an object is rejected (`PHILeak` for objects that hold
   PHI, `TypeError` otherwise), so the model can never pull patient records through a tool.

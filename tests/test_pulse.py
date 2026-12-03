@@ -719,6 +719,7 @@ action max_daily(weight: kg) -> mg {
     return weight * 60 mg/kg
 }
 agent A {
+    uses max_daily
     action propose(c: Deidentified<Child>) -> mg {
         let x = consult("dose for {c.weight}", expect: mg, tools: [max_daily])
         return x.value because x.reason

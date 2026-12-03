@@ -3,6 +3,28 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9v).
 
+## v2.18
+
+**AI agents in a deterministic safety cage.** Pillar 1 of the roadmap: the model only suggests;
+Pulse decides, and every path is known before the program runs.
+
+- **Declared tools.** An agent lists the tools it may give a model once: `uses news2;`. A
+  `consult(..., tools: [...])` that offers anything else is a `SafetyCage` error, and
+  `pulse audit` lists each agent's tools. **Upgrading:** an agent that already offers tools needs
+  one `uses` line (the fever and claims examples show it).
+- **A slow or failing model is an ordinary error.** `PULSE_MODEL_TIMEOUT` (default 60 s) bounds
+  every model call; a timeout, an unusable answer or a service error is a catchable
+  `ModelError`. Mock files can now fail on purpose (`{"error": "timeout"}`) to test this.
+- **`pulse run --audit TRAIL.jsonl`** writes the run's audit log (prompts and answers, tool calls,
+  proposals and their constraints, alerts, state changes) to the same tamper-evident file
+  format as `pulse serve --audit`.
+- New example `examples/ai/triage/`: an emergency triage assistant. The model sees only
+  de-identified vital signs and may call only the NEWS2 tool. A constraint stops it under-triaging
+  red-flag patients, and a state machine sends each case to `proposed`, `refused` (blocked by a
+  constraint) or `escalated` (the model failed). Mock answers for all three outcomes are included.
+- `tests/test_ai_cage.py` runs all three outcomes on both engines with identical output, and also
+  checks declared tools, PHI in prompts, timeouts and the audit trail.
+
 ## v2.17
 
 **Hospital backends you can audit.** Pillar 2 of the roadmap: catch clinical, privacy and

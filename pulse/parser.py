@@ -652,7 +652,7 @@ class Parser:
         name = self.ident("agent name").value
         follows = self.follows_list()
         self.sym("{")
-        methods, constraints, reviews, roles = [], [], [], []
+        methods, constraints, reviews, roles, uses = [], [], [], [], []
         while not self.at_sym("}"):
             self.skip_public()
             if self.at_kw("function"):
@@ -691,6 +691,18 @@ class Parser:
                     if not self.at_sym(","):
                         break
                     self.next()
+            elif self.tok.kind == "IDENT" and self.tok.value == "uses" and self.peek().kind == "IDENT":
+                self.next()                 # uses formulary, max_daily;  the tools this agent may offer a model
+                while True:
+                    n = self.tok
+                    if n.kind != "IDENT":
+                        raise PulseError("SyntaxError", "uses lists top-level actions, e.g. uses formulary, max_daily;",
+                                         n.line, n.col)
+                    self.next()
+                    uses.append(A.Name(n.line, n.col, n.value))
+                    if not self.at_sym(","):
+                        break
+                    self.next()
             elif self.at_sym(";"):
                 self.next()
             else:
@@ -703,7 +715,7 @@ class Parser:
                                  f"expected 'action', 'function', 'constraint', 'review' or 'signoff by' in agent, found {t2.value!r}",
                                  t2.line, t2.col)
         self.sym("}")
-        return A.AgentDecl(t.line, t.col, name, methods, constraints, reviews, roles, follows, t.doc)
+        return A.AgentDecl(t.line, t.col, name, methods, constraints, reviews, roles, follows, t.doc, uses)
 
     # ---- types ---------------------------------------------------------
     def unit_expr(self) -> dict:

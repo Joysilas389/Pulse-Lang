@@ -108,6 +108,7 @@ class AgentDecl(Node):
     signoff_roles: list = field(default_factory=list)   # `signoff by "Doctor", ...`; empty = anyone
     follows: list = field(default_factory=list)
     doc: str | None = None
+    uses: list = field(default_factory=list)     # Name nodes: the tools its consult() calls may offer (v2.18)
 
 
 # ---- statements --------------------------------------------------------
