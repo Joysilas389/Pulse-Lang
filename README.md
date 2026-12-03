@@ -182,7 +182,7 @@ from these docs on every change, so the link always gives the newest copy. To ma
 | **[Documentation home](docs/index.md)** | Everything, organised like a reference manual |
 | [Installation](docs/get-started/install.md) | Windows, macOS, Linux and Android, step by step |
 | [Quick start](docs/get-started/quickstart.md) | Your first programs in ten minutes |
-| [Tutorials: the Pulse guide](docs/guide/00-start-here.md) | The whole language from the first line, in 32 chapters, including safety engineering: proven tables, contracts, state machines and traceability |
+| [Tutorials: the Pulse guide](docs/guide/00-start-here.md) | The whole language from the first line, in 33 chapters, including safety engineering: proven tables, contracts, state machines, traceability, audit trails and device firmware |
 | [Use cases](docs/usecases.md) | Complete medical programs written only in Pulse: a paediatric emergency department, medication safety and an HL7 laboratory results interface, each with requirements, hazards, tests and traceability |
 | [Language reference](docs/reference/index.md) | Syntax, types, units, statements, classes, agents, privacy |
 | [Built-in function reference](docs/api/index.md) | Every function and method: signature, parameters, returns, errors, example |
@@ -192,15 +192,18 @@ from these docs on every change, so the link always gives the newest copy. To ma
 
 ## What Pulse has
 
-- **Units of measure** checked at compile time, with conversion (`0.5 g + 250 mg`) and clinical types (`type SystolicBP = mmHg`).
+- **Units of measure** checked at compile time, with conversion (`0.5 g + 250 mg`), clinical types (`type SystolicBP = mmHg`) and UCUM spellings (`250 ug`, `37.2 Cel`).
+- **Identifier types** that never mix: `type PatientId = Text;` and `type DrugCode = Text;`.
 - **Patient privacy** by taint tracking: `confidential` fields, `deidentify()`, `pseudonymize()`, `redact()`.
-- **AI agents in a safety cage**: reasoning traces, constraints, specialist review, human sign-off, consent checks.
-- **A tamper-evident audit log**, hash-chained with SHA-256.
+- **AI agents in a safety cage**: reasoning traces, constraints, specialist review, human sign-off, consent checks, declared tools (`uses`), model timeouts and a refuse-or-escalate state machine.
+- **A tamper-evident audit trail**: every run or server call chained with SHA-256 (or HMAC with `PULSE_AUDIT_KEY`), recording who, what, the outcome, and the Pulse version and program hash. `pulse audit` lists each function's effects.
+- **Hospital servers**: `api` functions with roles, contracts and structured error codes (422, 401, 403), served with `pulse serve --audit`.
+- **Device firmware**: `pulse build --target c` writes `.h` and `.c` C99 with no heap, fixed-width numbers, range checks, a latched safe state and a watchdog. It behaves exactly like the Python and Rust engines.
 - **Clinical data**: CSV, JSON, FHIR R4, HL7 v2, ICD-10, ICD-11, LOINC and SNOMED CT codes, clinical text tools.
 - **Saved records** in SQLite or PostgreSQL, with optional encryption.
 - **Hospital workflows**: departments, referrals, handovers, events and alerts.
 - **Tools**: a formatter, a REPL, a test runner, a debugger, an IDE (Argon) with an AI coding agent for any model (`docs/AGENT.md`), go to definition, rename, quick fixes and Git, a language server and VS Code extension (`docs/EDITORS.md`), and a web service mode for PHP and Java.
-- **Two engines**: a Python interpreter and a Rust virtual machine that give identical results.
+- **Three ways to run**: a Python interpreter, a Rust virtual machine, and compiled C for devices, all giving the same results.
 - **Familiar syntax**: Pulse style, Java style and PHP style can be mixed.
 
 ## Running the tests

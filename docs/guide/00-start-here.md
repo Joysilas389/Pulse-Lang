@@ -184,3 +184,4 @@ for the hard problems of safety-critical code.
 | [29. Reliable code](29-reliability.md) | `retry` with backoff for unreliable services, and `\|>` pipelines |
 | [30. Putting it together](30-worked-example.md) | an early-warning system using all of them, with tests |
 | [31. Requirements and hazards](31-requirements.md) | `requirement`, `hazard`, `satisfies`, `verifies` and `pulse trace`: evidence for regulators |
+| [32. Safety from the server to the device](32-server-to-device.md) | identifier types, declared AI tools, the audit trail and effects, safe states and watchdogs built into C |
