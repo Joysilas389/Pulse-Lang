@@ -3,6 +3,25 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9w).
 
+## v2.21
+
+**Ready for production serving.** See [Running Pulse in production](PRODUCTION.md).
+
+- **`pulse serve --workers N`** runs N isolated copies of the program on one port. A worker that
+  crashes is replaced, and `SIGTERM` stops them all cleanly.
+- **HTTPS** with `--tls-cert` and `--tls-key`. Also new: **`GET /health`**, **`GET /metrics`**
+  (Prometheus), and **`--log json`** (one line per request, without request values).
+- Every `serve` option can come from the environment (`PULSE_PORT`, `PULSE_WORKERS`, ...).
+  There is also a **Dockerfile**.
+- **The audit trail is safe with many workers.** The file is locked while an entry is written.
+  It also gets a **`TRAIL.head`** file: copy it elsewhere, and `pulse audit --verify TRAIL --head
+  COPY` will find lines cut off the end.
+- **Hardening.** Requests must arrive within 30 s, a negative or oversized `Content-Length` is
+  refused, and an unexpected error answers 500 without stopping the worker. The listen queue
+  is now 128. The new `tests/test_production.py` sends 60 requests at once to 3 workers and junk
+  requests to the server. A bug hunt over 3,000 altered programs found nothing.
+- **`tools/bench.py`** times the patient monitor on Python, Rust and compiled C.
+
 ## v2.20
 
 **Medical-safety review.** Your list of Rust-style and medical-DSL features, checked against
