@@ -106,7 +106,8 @@ def report(prog, syms, path: str) -> str:
 # ---- effects (v2.20) --------------------------------------------------------------------------
 EFFECTS = {
     "reads records": {"load", "load_fhir", "records", "find", "find_by_id", "form", "read_text",
-                      "read_json", "file_exists", "inbox", "given_doses", "doses_given", "total_given"},
+                      "read_json", "file_exists", "inbox", "given_doses", "doses_given", "total_given",
+                      "versions_of"},
     "writes records": {"save", "export_fhir", "write_text", "append_text", "write_json"},
     "gives treatment": {"administer"},
     "asks an AI model": {"consult", "panel"},
@@ -150,6 +151,9 @@ def function_effects(prog) -> dict:
                     walk(v)
             elif isinstance(n, (list, tuple)):
                 for x in n:
+                    walk(x)
+            elif isinstance(n, dict):          # named arguments
+                for x in n.values():
                     walk(x)
         walk(fn.body)
         direct[name], calls[name] = found, used

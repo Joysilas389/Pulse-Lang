@@ -63,6 +63,7 @@ class MedicalTypes(unittest.TestCase):
             "function void give(PatientId x) { }\ngive(d);": "expected PatientId, got DrugCode",
             "PatientId q = d;": "expected PatientId, got DrugCode",
             "echo p == d;": "cannot compare PatientId and DrugCode",
+            "echo p < d;": "cannot compare PatientId and DrugCode",
             "var x = PatientId(d);": "expected PatientId, got DrugCode",
         }.items():
             with self.subTest(line=line):
@@ -88,11 +89,14 @@ class MedicalTypes(unittest.TestCase):
         self.assertIn("- TriageAgent.suggest: asks an AI model", r.stdout)
         self.assertIn("- triage: asks an AI model, raises alerts", r.stdout)   # through the functions it calls
         path = self.write('function void keep(Text s) { write_text("out.txt", s); }\n'
-                          'function void run() { keep("x"); }\nfunction Number pure(Number x) { return x * 2; }\n')
+                          'function void run() { keep("x"); }\nfunction Number pure(Number x) { return x * 2; }\n'
+                          'function Text take(Text x) { return x; }\n'
+                          'function void named() { echo take(x: read_text("in.txt")); }\n')
         out = pulse("audit", path).stdout
         self.assertIn("- keep: writes records", out)
         self.assertIn("- run: writes records", out)
         self.assertNotIn("- pure", out)
+        self.assertIn("- named: reads records", out)       # a call inside a named argument counts
 
     def test_trail_entries_name_the_version_and_program(self):
         from pulse import __version__
