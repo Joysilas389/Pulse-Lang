@@ -380,6 +380,11 @@ class Interpreter:
         entry["hash"] = hashlib.sha256((prev + json.dumps({k: v for k, v in entry.items() if k != "hash"},
                                                          sort_keys=True)).encode()).hexdigest()
         self.audit.append(entry)
+        if getattr(self, "trail", None) is not None:            # pulse serve --audit FILE
+            body = {k: v for k, v in entry.items() if k not in ("seq", "prev", "hash", "event")}
+            if self.user:
+                body["user"] = f"{self.user['name']} ({self.user['role']})"
+            self.trail.append(event, body)
         if self.store is not None:
             body = {k: v for k, v in entry.items() if k not in ("seq", "prev", "hash")}
             if self.user:

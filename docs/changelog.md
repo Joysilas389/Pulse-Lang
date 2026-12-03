@@ -3,6 +3,28 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9v).
 
+## v2.17
+
+**Hospital backends you can audit.** Pillar 2 of the roadmap: catch clinical, privacy and
+data-integrity bugs before a hospital server runs the code, and keep a record no one can quietly
+change.
+
+- **`pulse serve --audit TRAIL.jsonl`** appends every api call and answer to a JSON Lines file:
+  who called which function, the HTTP status, and for a refusal the error kind and message.
+  Each entry is chained to the one before by SHA-256, and a restart continues the chain.
+- **`pulse audit --verify TRAIL.jsonl`** finds any entry that was edited, deleted, moved or
+  inserted (exit code 2), and the server refuses to append to an altered file.
+- A broken `requires`/`ensures` in an api function (and a value outside a `limit`) now answers
+  **HTTP 422** `ContractViolation` instead of 400, so a ward system can tell a clinical refusal
+  from bad input.
+- New example `examples/backend/med_orders.pulse`: gentamicin dosing adjusted for kidney
+  function, infusion rates under the pump's limit, prescriber-only orders without patient
+  identity, and staff-only ward labels, with requirements, hazards and tests.
+- `tests/test_backend.py` shows that each unsafe change to it fails `pulse check`: a volume in
+  mg, kg passed where mg/kg is meant, a name in a public reply, an order, a log line, `print`
+  or an AI prompt. It also checks the 422 answers, the roles, and that every kind of change to
+  the trail is found.
+
 ## v2.16
 
 **C for devices, and the whole of Argon in the browser.**

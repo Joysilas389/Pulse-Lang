@@ -28,7 +28,8 @@ MAX_BODY = 1_000_000
 
 # HTTP status for each error kind; anything else is 400.
 STATUS = {"NameError": 404, "Unauthorized": 401, "Forbidden": 403, "ModelError": 502,
-          "PhysiologicalLimit": 422, "SafetyViolation": 422, "SafetyCage": 422, "LoopLimit": 422}
+          "PhysiologicalLimit": 422, "SafetyViolation": 422, "SafetyCage": 422, "LoopLimit": 422,
+          "ContractViolation": 422, "LimitError": 422}
 
 
 class NoPerson:
@@ -80,6 +81,15 @@ def error_reply(err: PulseError) -> tuple[int, dict]:
 
 
 def handle(interp, staff, name: str, raw: bytes, user_name=None, pin=None) -> tuple[int, dict]:
+    code, body = _handle(interp, staff, name, raw, user_name, pin)
+    trail = getattr(interp, "trail", None)
+    if trail is not None:            # every answer, refusals included, goes into the audit trail
+        trail.append("api_result", {"function": name, "status": code, "user": user_name or "",
+                                    **({"error": body["error"], "message": body["message"]} if not body.get("ok") else {})})
+    return code, body
+
+
+def _handle(interp, staff, name: str, raw: bytes, user_name=None, pin=None) -> tuple[int, dict]:
     try:
         user = authorize(interp, name, staff, user_name, pin)
         try:

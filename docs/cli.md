@@ -174,9 +174,12 @@ reason, agents and their safeguards, and the checksums of installed libraries.
 
 ```
 pulse audit [-o FILE.md] FILE
+pulse audit --verify TRAIL.jsonl
 ```
 
-Without `-o`, the report is printed to the screen.
+Without `-o`, the report is printed to the screen. `--verify` checks an audit trail written by
+`pulse serve --audit`: it prints `OK` and the number of entries, or `ALTERED` and the first line
+that was changed, deleted, moved or inserted (exit code 2).
 
 ## pulse explain
 
@@ -232,7 +235,7 @@ Offer a program's `api function`s as a JSON web service, so programs in PHP, Jav
 JavaScript or anything else can call them. See [The web](guide/21-web.md).
 
 ```
-pulse serve [--port PORT] [--host HOST] [--staff STAFF.csv] [--mock ANSWERS.json] FILE
+pulse serve [--port PORT] [--host HOST] [--staff STAFF.csv] [--audit TRAIL.jsonl] [--mock ANSWERS.json] FILE
 ```
 
 | Option | Meaning |
@@ -240,6 +243,7 @@ pulse serve [--port PORT] [--host HOST] [--staff STAFF.csv] [--mock ANSWERS.json
 | `--port PORT` | The port (default `8080`) |
 | `--host HOST` | The address to listen on (default: this device only) |
 | `--staff STAFF.csv` | Staff who may sign in. Required when any function is limited to roles (`api function f() for "Doctor"`). |
+| `--audit TRAIL.jsonl` | Append every call to a tamper-evident audit file: who called which function, the answer's HTTP status, and for a refusal the error kind and message (a broken contract, a missing role). Each line is chained to the one before by SHA-256; a restart continues the chain, and the server refuses to start on a file that was altered. Check it with `pulse audit --verify`. |
 | `--mock ANSWERS.json` | Answer `consult()` from a file |
 
 | Request | Reply |
@@ -477,7 +481,7 @@ pulse dap
 
 ## pulse version
 
-Print the Pulse version, for example `pulse 2.16.0`. `pulse --version` does the same.
+Print the Pulse version, for example `pulse 2.17.0`. `pulse --version` does the same.
 
 ## `pulse build --target c`
 
