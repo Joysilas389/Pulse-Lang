@@ -86,3 +86,72 @@ def report(prog, syms, path: str) -> str:
         lines.append("- none installed")
     lines.append("")
     return "\n".join(lines)
+
+
+# ---- the audit trail of a running service (pulse serve --audit FILE) --------------------------
+class AuditTrail:
+    """An append-only file of audit entries, one JSON object per line, each chained to the one
+    before by SHA-256 (`prev`, `hash`). Restarting the service continues the chain, so editing,
+    deleting or reordering any line breaks it, and `pulse audit --verify FILE` finds where."""
+
+    def __init__(self, path: str):
+        self.path = path
+        self.seq, self.prev = 0, "0" * 64
+        if os.path.isfile(path):
+            ok, n, last, _ = verify_trail(path)
+            if not ok:
+                raise ValueError(f"{path} has been altered (line {n + 1}); keep it for the investigation "
+                                 "and start a new file")
+            self.seq, self.prev = n, last
+
+    def append(self, event: str, detail: dict) -> dict:
+        from datetime import datetime, timezone
+        entry = {"seq": self.seq + 1, "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                 "event": event, **detail, "prev": self.prev}
+        if _key():
+            entry["mac"] = "hmac-sha256"     # keyed: rewriting the file needs the key too
+        entry["hash"] = _chain(self.prev, entry)
+        with open(self.path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, sort_keys=True, ensure_ascii=False, default=str) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        self.seq, self.prev = entry["seq"], entry["hash"]
+        return entry
+
+
+def _key() -> bytes:
+    """PULSE_AUDIT_KEY, from the environment only (never in code or chat)."""
+    return os.environ.get("PULSE_AUDIT_KEY", "").encode()
+
+
+def _chain(prev: str, entry: dict) -> str:
+    """SHA-256 of the entry and the previous hash; an HMAC with PULSE_AUDIT_KEY when the entry
+    says it is keyed. Without a key, anyone who can edit the file could recompute the whole
+    chain; with one, they can't, so keep the key off the machine that stores the trail if you can."""
+    body = {k: v for k, v in entry.items() if k != "hash"}
+    data = (prev + json.dumps(body, sort_keys=True, ensure_ascii=False, default=str)).encode()
+    if entry.get("mac") == "hmac-sha256":
+        import hmac
+        return hmac.new(_key(), data, hashlib.sha256).hexdigest()
+    return hashlib.sha256(data).hexdigest()
+
+
+def verify_trail(path: str) -> tuple:
+    """(ok, good entries, last hash, message). Stops at the first line that breaks the chain."""
+    prev, n = "0" * 64, 0
+    with open(path, encoding="utf-8") as fh:
+        for n_line, line in enumerate(fh, 1):
+            if not line.strip():
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                return False, n, prev, f"line {n_line} is not a JSON entry"
+            if e.get("mac") == "hmac-sha256" and not _key():
+                return False, n, prev, f"line {n_line} is keyed: set PULSE_AUDIT_KEY to check it"
+            if e.get("prev") != prev or e.get("seq") != n + 1:
+                return False, n, prev, f"line {n_line} does not follow line {n_line - 1} (deleted, moved or inserted)"
+            if _chain(prev, e) != e.get("hash"):
+                return False, n, prev, f"line {n_line} was changed after it was written"
+            prev, n = e["hash"], n + 1
+    return True, n, prev, f"{n} entries, chain intact"

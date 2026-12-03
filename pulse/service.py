@@ -28,7 +28,8 @@ MAX_BODY = 1_000_000
 
 # HTTP status for each error kind; anything else is 400.
 STATUS = {"NameError": 404, "Unauthorized": 401, "Forbidden": 403, "ModelError": 502,
-          "PhysiologicalLimit": 422, "SafetyViolation": 422, "SafetyCage": 422, "LoopLimit": 422}
+          "PhysiologicalLimit": 422, "SafetyViolation": 422, "SafetyCage": 422, "LoopLimit": 422,
+          "ContractViolation": 422, "LimitError": 422}
 
 
 class NoPerson:
@@ -79,7 +80,32 @@ def error_reply(err: PulseError) -> tuple[int, dict]:
     return STATUS.get(d.kind, 400), body
 
 
+# Refusal messages that come from the program's own text (contracts, limits, roles), never from
+# the request: only these are copied into the audit trail. Others (a DataError quotes the bad
+# input, which may be a patient's name) are recorded by kind alone.
+SAFE_MESSAGES = {"ContractViolation", "LimitError", "PhysiologicalLimit", "Unauthorized", "Forbidden", "NameError"}
+
+
 def handle(interp, staff, name: str, raw: bytes, user_name=None, pin=None) -> tuple[int, dict]:
+    trail = getattr(interp, "trail", None)
+    if trail is not None:            # the call is on record before anything runs
+        try:
+            trail.append("api_request", {"function": name, "user": user_name or ""})
+        except OSError as err:
+            return 503, {"ok": False, "error": "AuditUnavailable",
+                         "message": f"the audit trail can't be written ({err.strerror}); nothing was done"}
+    code, body = _handle(interp, staff, name, raw, user_name, pin)
+    if trail is not None:            # every answer, refusals included, goes into the audit trail
+        detail = {"function": name, "status": code, "user": user_name or ""}
+        if not body.get("ok"):
+            detail["error"] = body["error"]
+            if body["error"] in SAFE_MESSAGES:
+                detail["message"] = body["message"]
+        trail.append("api_result", detail)
+    return code, body
+
+
+def _handle(interp, staff, name: str, raw: bytes, user_name=None, pin=None) -> tuple[int, dict]:
     try:
         user = authorize(interp, name, staff, user_name, pin)
         try:

@@ -1,0 +1,86 @@
+// A hospital medication-ordering backend (Pulse v2.17): the clinical checks a Java or PHP
+// ward system would otherwise re-implement, served as JSON api functions.
+//
+//   pulse serve examples/backend/med_orders.pulse --staff examples/backend/staff.csv --audit orders_audit.jsonl
+//   pulse audit --verify orders_audit.jsonl        (finds any edited, deleted or moved entry)
+//   pulse call examples/backend/med_orders.pulse gentamicin_dose '{"weight": "70 kg", "creatinine_clearance": "80 mL/min"}'
+//
+// What Pulse proves before this runs (pulse check):
+//   * units: a dose in mg can't be mixed with a volume in mL, or passed where mg/kg is meant;
+//   * privacy: the patient's name and hospital number (confidential) can't reach a reply that
+//     isn't for signed-in staff, a log line, or an AI prompt;
+//   * contracts: every order is checked by requires/ensures; a broken one answers HTTP 422
+//     ContractViolation and is written to the audit trail with who asked.
+// Teaching example only: doses follow common adult references but are not validated for use.
+
+requirement R1 "A gentamicin dose is 5 mg/kg (7 mg/kg at most), adjusted for kidney function" risk high source "BNF gentamicin, once-daily regimen";
+requirement R2 "An infusion rate never exceeds the pump's 999 mL/h limit" risk high;
+requirement R3 "Only prescribers may order; patient names reach staff only" risk high;
+hazard H1 "Overdose of a nephrotoxic drug" severity critical mitigated by R1;
+hazard H2 "Fluid overload from a wrong rate" severity serious mitigated by R2;
+hazard H3 "Patient identity disclosed" severity serious mitigated by R3;
+
+class Patient {
+    confidential String name = "";
+    confidential String hospital_number = "";
+    kg weight limit 0.5 kg .. 300 kg;
+    mL/min creatinine_clearance limit 0 mL/min .. 200 mL/min;
+}
+
+class Order {
+    String drug;
+    mg dose;
+    mL volume;
+    mL/h rate;
+    String note;
+}
+
+// Anyone may ask: no patient identity goes in or out.
+api function gentamicin_dose(kg weight, mL/min creatinine_clearance): mg satisfies R1
+    requires weight >= 30 kg else "use the paediatric protocol below 30 kg"
+    ensures result <= weight * 7 mg/kg else "more than 7 mg/kg"
+{
+    mg dose = weight * 5 mg/kg;
+    if creatinine_clearance < 40 mL/min {
+        dose = weight * 3 mg/kg;              // reduced: poor kidney function
+    }
+    return round(dose / 10 mg) * 10 mg;
+}
+
+api function infusion_rate(mL volume, h over): mL/h satisfies R2
+    requires over > 0 h else "the infusion time must be more than zero"
+    ensures result <= 999 mL/h else "faster than the pump allows (999 mL/h)"
+{
+    return volume / over;
+}
+
+// Prescribers only: the order carries no identity, the patient stays in the ward system.
+api function order_gentamicin(Deidentified<Patient> p, h over): Order for "Doctor", "Pharmacist" satisfies R3
+    requires over >= 0.5 h else "give gentamicin over at least 30 minutes"
+{
+    mg dose = gentamicin_dose(p.weight, p.creatinine_clearance);
+    mL volume = 100 mL;
+    return new Order(drug: "gentamicin", dose: dose, volume: volume, rate: infusion_rate(volume, over),
+                     note: "check a level 6 to 14 hours after the first dose");
+}
+
+// Staff only: a ward label with the name (confidential data to signed-in staff is allowed).
+api function ward_label(Patient p, mg dose): Text for "Doctor", "Nurse", "Pharmacist" satisfies R3 {
+    return "{p.name} ({p.hospital_number}): gentamicin {dose}";
+}
+
+test "70 kg with normal kidneys gets 350 mg" verifies R1 {
+    assert gentamicin_dose(70 kg, 80 mL/min) == 350 mg;
+}
+test "poor kidney function lowers the dose" verifies R1 {
+    assert gentamicin_dose(70 kg, 30 mL/min) == 210 mg;
+}
+test "100 mL over 1 hour is 100 mL/h, under the pump limit" verifies R2 {
+    assert infusion_rate(100 mL, 1 h) == 100 mL/h;
+}
+test "an order has no identity and a safe rate" verifies R2, R3 {
+    var p = new Patient(name: "Ama Owusu", hospital_number: "KBTH-0042", weight: 60 kg, creatinine_clearance: 90 mL/min);
+    var o = order_gentamicin(p.deidentify(), 1 h);
+    assert o.dose == 300 mg;
+    assert o.rate == 100 mL/h;
+}

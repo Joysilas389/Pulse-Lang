@@ -201,7 +201,7 @@ def _staff(staff_file):
         return None
 
 
-def cmd_serve(path: str, mock, port: int, host: str, staff_file) -> int:
+def cmd_serve(path: str, mock, port: int, host: str, staff_file, audit_file=None) -> int:
     compiled = _compile(path)
     if compiled is None:
         return 1
@@ -228,6 +228,14 @@ def cmd_serve(path: str, mock, port: int, host: str, staff_file) -> int:
     except PulseError as e:
         print(e.diag.render(src, path, sources).replace(" error ", " runtime error ", 1), file=sys.stderr)
         return 2
+    if audit_file:
+        from .audit import AuditTrail
+        try:
+            interp.trail = AuditTrail(audit_file)
+        except ValueError as e:
+            print(f"pulse: {e}", file=sys.stderr)
+            return 1
+        print(f"Audit trail: {audit_file} (check it with: pulse audit --verify {audit_file})")
     try:
         serve(interp, staff, host=host, port=port, title=os.path.basename(path))
     except OSError as e:
@@ -393,8 +401,17 @@ def cmd_doc(path: str, out: str | None) -> int:
     return 0
 
 
-def cmd_audit(path: str, out: str | None) -> int:
-    """Print (or write) the compliance and security report of a program."""
+def cmd_audit(path: str, out: str | None, verify: bool = False) -> int:
+    """Print (or write) the compliance and security report of a program, or check an audit trail."""
+    if verify:
+        from .audit import verify_trail
+        try:
+            ok, _, _, msg = verify_trail(path)
+        except OSError as e:
+            print(f"pulse: cannot read {path}: {e.strerror}", file=sys.stderr)
+            return 1
+        print(f"{path}: {'OK' if ok else 'ALTERED'}: {msg}")
+        return 0 if ok else 2
     compiled = _compile(path)
     if compiled is None:
         return 1
@@ -728,6 +745,7 @@ def main(argv=None) -> int:
     p_serve.add_argument("--port", type=int, default=8080)
     p_serve.add_argument("--host", default="127.0.0.1", help="address to listen on (default: this device only)")
     p_serve.add_argument("--staff", metavar="STAFF.csv", help="staff who may sign in: name, role, pin (or pin_sha256)")
+    p_serve.add_argument("--audit", metavar="TRAIL.jsonl", help="append every call, contract check and refusal to a tamper-evident audit file")
     p_call = sub.add_parser("call", help="run one api function with JSON arguments and print the JSON reply")
     p_call.add_argument("file")
     p_call.add_argument("function")
@@ -761,6 +779,7 @@ def main(argv=None) -> int:
     p_audit = sub.add_parser("audit", help="compliance report: confidential fields, declassify() releases, agents, library hashes")
     p_audit.add_argument("file")
     p_audit.add_argument("-o", "--out", metavar="FILE.md")
+    p_audit.add_argument("--verify", action="store_true", help="check an audit trail file (from pulse serve --audit) for changes")
     p_check = sub.add_parser("check", help="verify a .pulse file without running it")
     p_check.add_argument("file")
     p_new = sub.add_parser("new", help="create a new project folder with a starter program")
@@ -830,7 +849,7 @@ def main(argv=None) -> int:
     if ns.command == "app":
         return cmd_app(ns.file, ns.mock, ns.port, ns.host, ns.staff)
     if ns.command == "serve":
-        return cmd_serve(ns.file, ns.mock, ns.port, ns.host, ns.staff)
+        return cmd_serve(ns.file, ns.mock, ns.port, ns.host, ns.staff, ns.audit)
     if ns.command == "call":
         return cmd_call(ns.file, ns.function, ns.json, ns.mock, ns.staff, ns.user, ns.pin)
     if ns.command == "test":
@@ -849,7 +868,7 @@ def main(argv=None) -> int:
     if ns.command == "doc":
         return cmd_doc(ns.file, ns.out)
     if ns.command == "audit":
-        return cmd_audit(ns.file, ns.out)
+        return cmd_audit(ns.file, ns.out, ns.verify)
     if ns.command == "new":
         return cmd_new(ns.name)
     if ns.command in ("lib", "publish", "retire"):

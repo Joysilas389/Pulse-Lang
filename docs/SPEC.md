@@ -620,7 +620,9 @@ api function chart(String id): Child for "Nurse", "Doctor" { ... }
 * Replies are `{"ok": true, "result": ...}` or
   `{"ok": false, "error": "<Kind>", "message": "...", "line": n}`. HTTP status: 200; 400 for
   bad input and caught errors; 401 not signed in; 403 wrong role; 404 unknown function;
-  422 a safety stop; 502 the AI model failed.
+  422 a safety stop or a broken contract (`ContractViolation`, `LimitError`); 502 the AI model
+  failed. `pulse serve --audit FILE` appends every call and answer to a SHA-256 chained JSON
+  Lines file; `pulse audit --verify FILE` finds any changed, deleted or moved entry (v2.17).
 * Parameters are read with the same rules as `from_json` (§9b): units converted, limits and
   missing fields checked, unknown parameter names refused.
 * **Sign-in:** headers `X-Pulse-User` and `X-Pulse-Pin`, or HTTP Basic auth, checked against
