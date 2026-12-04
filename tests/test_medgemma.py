@@ -1,4 +1,4 @@
-"""v2.24, MedGemma on a Hugging Face Space as the model behind consult(): no GPU on your side.
+"""v2.25, MedGemma on a Hugging Face Space as the model behind consult(): no GPU on your side.
 A local stand-in speaks the Space's Gradio HTTP API (/gradio_api/info, /gradio_api/call/chat and
 its server-sent events), so these tests need no internet and no Hugging Face account."""
 import json

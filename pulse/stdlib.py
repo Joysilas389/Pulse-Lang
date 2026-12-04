@@ -121,9 +121,16 @@ def from_plain(interp, data, t, where: str = "value"):
             raise ValueError(f"{where} should be an object with the fields of {t.cls}")
         ci = interp.syms.classes[t.cls]
         fields = {}
+        machine = getattr(ci.decl, "machine", None)
         for fname, fi in ci.fields.items():
             if t.deid and fi.confidential:
                 continue
+            if machine is not None and fname in ("state", "history") and data.get(fname) is not None:
+                # v2.24: a machine's state changes only through its events, never by sending it
+                start = machine.states[0][0]
+                if data[fname] != (start if fname == "state" else [start]):
+                    raise ValueError(f"{where}.{fname}: a new {t.cls} starts in '{start}'; its state changes "
+                                     "only through its events")
             if fname in data and data[fname] is not None:
                 v = from_plain(interp, data[fname], fi.type, f"{where}.{fname}")
             elif fi.decl.default is not None:

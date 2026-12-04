@@ -3,7 +3,7 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9w).
 
-## v2.24
+## v2.25
 
 - **MedGemma behind `consult()`, with no GPU.** Set `PULSE_MODEL_PROVIDER=medgemma` and
   `consult()` asks MedGemma 2 on the Hugging Face Space `pedrottic/medgemma-2` through its
@@ -13,6 +13,18 @@ in the [language specification](SPEC.md) (sections 9a to 9w).
   Space or an unreadable answer is a `ModelError` the program can catch. See
   [Agents and AI](guide/15-agents-and-ai.md#using-medgemma-free-and-without-a-gpu) and
   `examples/ai/medgemma/`.
+
+## v2.24
+
+- **ePart uses more of Pulse's safety features.** The alert level and the liquor are enums
+  (`Level`, `Liquor`), so a typo such as `"dangr"` can't compile and every `match` on them must
+  handle every value. The hospital number is its own ID type (`HospitalNumber`). A woman in labour
+  is a state machine (in labour, then delivered or transferred, with `reopen` to put a mistake
+  right), traced by a new requirement, `LABOUR_STATE`, and its test. The web page sends
+  `change_state` events instead of free text. The records file is now `labour_ward.db`.
+- **JSON can't set a machine's state.** A request or `from_json` that sends a `state` or
+  `history` other than the starting one is refused with `DataError`: a machine's state changes
+  only through its events, so every move is checked and recorded.
 
 ## v2.23
 
