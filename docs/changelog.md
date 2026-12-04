@@ -3,6 +3,19 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9w).
 
+## v2.23
+
+- **ePart is rewritten in object-oriented Pulse.** Each part of the partograph has its own
+  reader class (progress, fetal heart, contractions, the mother, the observation schedule).
+  They share a parent class, `Reader`, and follow one protocol, `ChartReader`, so `Partograph`
+  runs them all the same way. `Ward` owns the records and the doctor calls, `Samples` holds the
+  demo labours, and the api functions only hand each request on. The output, the tests, the
+  trace and the web page are unchanged.
+- **A list literal declared as `List<SomeProtocol>`** now takes the protocol as its element
+  type: `List<ChartReader> readers = [new ProgressReader(), new FetalReader()];` is accepted
+  even when those classes share a parent class that does not follow the protocol. A class that
+  doesn't follow the protocol is still refused.
+
 ## v2.22
 
 **ePart, a live electronic partograph, is now use case 4** and the largest example of Pulse in

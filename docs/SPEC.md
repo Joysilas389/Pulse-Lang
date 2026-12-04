@@ -804,6 +804,9 @@ classes may also write `extends` for `inherits`). Each protocol function must be
 with the same parameter and return types (`ProtocolError`). A protocol can be used as a
 type; calls dispatch on the actual object. When agents follow a protocol, calls through it
 return `Proposal`s as usual.
+A list literal in a declaration whose type is `List<P>`, for a protocol or class `P`,
+takes `P` as its element type when every element is assignable to `P` (v2.23); otherwise
+the element type is the nearest parent class or protocol all elements share.
 
 **Private members.** `private` or `protected` before a field or function makes it usable
 only inside its class (and subclasses) (`PrivateAccess`).

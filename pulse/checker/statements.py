@@ -26,7 +26,15 @@ class StatementsRules:
                 v.const = True
 
     def _let(self, s: A.Let) -> None:
-        t, taint = self.expr(s.expr)
+        hint = None
+        if s.type is not None and isinstance(s.expr, A.ListLit):
+            want = self.resolve(s.type)     # List<Protocol> = [objects of classes that follow it]
+            hint = want.elem if isinstance(want, ListT) else None
+        self.list_hint = hint
+        try:
+            t, taint = self.expr(s.expr)
+        finally:
+            self.list_hint = None
         if isinstance(t, NoneT):
             self.err(s.expr, "TypeError", "cannot bind a value of type None")
         if s.type is not None:

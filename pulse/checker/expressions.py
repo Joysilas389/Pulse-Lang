@@ -89,6 +89,7 @@ class ExpressionsRules:
     def e_ListLit(self, e: A.ListLit):
         if not e.items:
             return ListT(ANY), False
+        hint, self.list_hint = getattr(self, "list_hint", None), None    # only for this literal, not nested ones
         t0, taint = self.expr(e.items[0])
         rest = []
         for it in e.items[1:]:
@@ -96,6 +97,8 @@ class ExpressionsRules:
             taint = taint or tt
             rest.append((it, t))
         # mixed objects: use the nearest parent class or protocol they all share
+        if hint is not None and all(self.assignable(hint, t) for t in [t0] + [t for _, t in rest]):
+            return ListT(hint), taint                  # the declared element type, e.g. a protocol
         elem = next((c for c in self.common_types(t0) if all(self.assignable(c, t) for _, t in rest)), t0)
         for it, t in rest:
             if not self.assignable(elem, t):
