@@ -3,6 +3,17 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9w).
 
+## v2.25
+
+- **MedGemma behind `consult()`, with no GPU.** Set `PULSE_MODEL_PROVIDER=medgemma` and
+  `consult()` asks MedGemma 2 on the Hugging Face Space `pedrottic/medgemma-2` through its
+  Gradio HTTP API. Nothing to install, so it runs in Termux too. `HF_TOKEN` (optional) gives you
+  your own daily GPU time. Answers are pulled out of the reply as JSON, retried once if they
+  can't be read, then type-checked and caged exactly as Claude's are. A used-up quota, a sleeping
+  Space or an unreadable answer is a `ModelError` the program can catch. See
+  [Agents and AI](guide/15-agents-and-ai.md#using-medgemma-free-and-without-a-gpu) and
+  `examples/ai/medgemma/`.
+
 ## v2.24
 
 - **ePart uses more of Pulse's safety features.** The alert level and the liquor are enums

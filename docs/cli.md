@@ -47,6 +47,10 @@ Every command uses the same exit codes, so scripts and CI can rely on them:
 | `ANTHROPIC_API_KEY` | `consult()` | Your Anthropic API key. Set it in the terminal, never in code. |
 | `PULSE_MODEL` | `consult()` | The Claude model (default `claude-opus-5-5`) |
 | `PULSE_EFFORT` | `consult()` | `low`, `medium` (default) or `high` |
+| `PULSE_MODEL_PROVIDER` | `consult()` | `claude` (default) or `medgemma` (MedGemma on a Hugging Face Space: no GPU, no paid key) |
+| `HF_TOKEN` | `consult()` with `medgemma` | Your Hugging Face token (optional; gives you your own daily GPU time) |
+| `PULSE_HF_SPACE` | `consult()` with `medgemma` | The Space to call (default `pedrottic/medgemma-2`) |
+| `PULSE_MEDGEMMA_MODEL` | `consult()` with `medgemma` | `4b` (default) or `26b` |
 | `PULSE_DB_KEY` | `records(..., encrypted: true)` | The passphrase that encrypts saved records |
 | `PULSE_DB_PASSWORD` | `records("postgres://...")` | The PostgreSQL password |
 | `PULSE_DB_CA` | `records("postgres://...")` | A CA certificate file for the database's TLS |

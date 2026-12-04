@@ -1,0 +1,101 @@
+// Emergency triage advice from MedGemma, running on a free Hugging Face Space: no GPU needed.
+// MedGemma suggests; Pulse checks; a nurse or doctor decides.
+//
+// Offline (no internet, no account):
+//   pulse run --mock examples/ai/medgemma/answers_safe.json examples/ai/medgemma/medgemma_triage.pulse
+//   pulse run --mock examples/ai/medgemma/answers_unsafe.json examples/ai/medgemma/medgemma_triage.pulse
+//   pulse run --mock examples/ai/medgemma/answers_quota.json examples/ai/medgemma/medgemma_triage.pulse
+//
+// The real model (MedGemma 2 on huggingface.co/spaces/pedrottic/medgemma-2):
+//   export PULSE_MODEL_PROVIDER=medgemma
+//   export HF_TOKEN=hf_...          # optional: your own free daily GPU time (read token is enough)
+//   pulse run examples/ai/medgemma/medgemma_triage.pulse
+//
+// MedGemma on a Space can't call Pulse actions as tools, so the program works out the NEWS2
+// score itself and puts it in the prompt. Only de-identified numbers leave the device: a name
+// in the prompt is a PHILeak, found before the program runs.
+// Teaching example only: thresholds follow the NEWS2 score but are not validated for use.
+
+requirement R1 "Red-flag vital signs are never triaged below category 2" risk high source "NEWS2, Royal College of Physicians 2017";
+requirement R2 "A failed, slow or out-of-quota model hands the patient to a nurse" risk high;
+
+class Arrival {
+    confidential Text name = "";
+    confidential Text hospital_number = "";
+    int age limit 0 .. 120;
+    breaths/min resp_rate limit 0 breaths/min .. 80 breaths/min;
+    percent spo2 limit 50 percent .. 100 percent;
+    mmHg systolic limit 40 mmHg .. 300 mmHg;
+    bpm heart_rate limit 20 bpm .. 250 bpm;
+    degC temperature limit 30 degC .. 44 degC;
+}
+
+class TriageAdvice {
+    int category limit 1 .. 5;        // 1 immediate .. 5 non-urgent
+    Text reason;
+}
+
+function news2(a: Deidentified<Arrival>) -> Number {
+    let s = 0
+    if a.resp_rate <= 8 breaths/min or a.resp_rate >= 25 breaths/min { s = s + 3 } else if a.resp_rate >= 21 breaths/min { s = s + 2 } else if a.resp_rate <= 11 breaths/min { s = s + 1 }
+    if a.spo2 <= 91 percent { s = s + 3 } else if a.spo2 <= 93 percent { s = s + 2 } else if a.spo2 <= 95 percent { s = s + 1 }
+    if a.systolic <= 90 mmHg or a.systolic >= 220 mmHg { s = s + 3 } else if a.systolic <= 100 mmHg { s = s + 2 } else if a.systolic <= 110 mmHg { s = s + 1 }
+    if a.heart_rate <= 40 bpm or a.heart_rate >= 131 bpm { s = s + 3 } else if a.heart_rate >= 111 bpm { s = s + 2 } else if a.heart_rate <= 50 bpm or a.heart_rate >= 91 bpm { s = s + 1 }
+    if a.temperature <= 35 degC { s = s + 3 } else if a.temperature >= 39.1 degC { s = s + 2 } else if a.temperature <= 36 degC or a.temperature >= 38.1 degC { s = s + 1 }
+    return s
+}
+
+function red_flag(a: Deidentified<Arrival>) -> Bool satisfies R1 {
+    return news2(a) >= 7 or a.spo2 < 90 percent or a.systolic < 90 mmHg
+}
+
+agent MedGemmaTriage {
+    action suggest(a: Deidentified<Arrival>) -> Number {
+        let score = news2(a)
+        let advice = consult(
+            "Emergency department triage. Adult aged {a.age}. Respiratory rate {a.resp_rate}; SpO2 {a.spo2}; systolic blood pressure {a.systolic}; heart rate {a.heart_rate}; temperature {a.temperature}. NEWS2 score {score}. Give a triage category from 1 (immediate) to 5 (non-urgent).",
+            expect: TriageAdvice
+        )
+        return advice.value.category because advice.value.reason
+    }
+
+    // Deterministic rules MedGemma cannot talk its way past.
+    constraint never_under_triage(category: Number, a: Deidentified<Arrival>) {
+        require category >= 1 and category <= 5 else "the category must be 1 to 5"
+        require not red_flag(a) or category <= 2 else "red-flag vital signs need category 1 or 2"
+    }
+
+    signoff by "Nurse", "Doctor"
+}
+
+function triage(a: Deidentified<Arrival>) -> Text satisfies R1, R2 {
+    try {
+        let p = new MedGemmaTriage().suggest(a)
+        if p.status == "blocked" {
+            return "REFUSED, nurse to triage: " + p.violations.join("; ")
+        }
+        return "PROPOSED category {p.value} (awaiting nurse or doctor sign-off). MedGemma's reasoning: {p.trace}"
+    } catch (e) {
+        return escalate(e)          // timeout, quota used up, Space asleep, unreadable answer
+    }
+}
+
+function escalate(why: Text) -> Text satisfies R2 {
+    return "ESCALATED, nurse to triage now: " + why
+}
+
+let arrival = new Arrival(name: "Kofi Mensah", hospital_number: "KBTH-7781", age: 67, resp_rate: 26 breaths/min,
+                          spo2: 89 percent, systolic: 88 mmHg, heart_rate: 128 bpm, temperature: 38.9 degC)
+print("NEWS2: {news2(arrival.deidentify())}")
+print(triage(arrival.deidentify()))
+
+test "red flags are recognised" verifies R1 {
+    let sick = new Arrival(age: 67, resp_rate: 26 breaths/min, spo2: 89 percent, systolic: 88 mmHg, heart_rate: 128 bpm, temperature: 38.9 degC)
+    assert red_flag(sick.deidentify())
+    let well = new Arrival(age: 30, resp_rate: 16 breaths/min, spo2: 98 percent, systolic: 122 mmHg, heart_rate: 76 bpm, temperature: 36.8 degC)
+    assert not red_flag(well.deidentify())
+}
+
+test "a model that fails hands the patient to a nurse" verifies R2 {
+    assert escalate("the model did not answer").starts_with("ESCALATED")
+}

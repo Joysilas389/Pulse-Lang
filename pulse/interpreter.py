@@ -17,7 +17,7 @@ from . import ast as A
 from .checker import AgentInfo, Checker, ClassInfo, MethodInfo, Symbols
 from .errors import PulseError
 from .types import NumT, T
-from .model import AnthropicProvider, Expect, ModelError, ToolSpec, to_pulse_value
+from .model import default_provider, Expect, ModelError, ToolSpec, to_pulse_value
 from .types import BoolT, InstT, TextT
 from .units import Quantity, combine, dims_of, format_units, round_half_up
 from .codes import Code
@@ -2150,7 +2150,7 @@ class Interpreter:
         tools = [self.tool_spec(self.syms.functions[tn.name], e.line) for tn in e.tools]
         try:
             if self.model is None:
-                self.model = AnthropicProvider()
+                self.model = default_provider()
             raw = self.model.ask(prompt, expect, tools) if tools else self.model.ask(prompt, expect)
             value, reason = to_pulse_value(raw, expect)
         except ModelError as err:

@@ -284,6 +284,23 @@ class AnthropicProvider:
             raise ModelError("could not reach the Anthropic API. Check your internet connection")
 
 
+PROVIDER_NAMES = {"claude": "claude", "anthropic": "claude", "medgemma": "hf-space", "hf-space": "hf-space",
+                  "huggingface": "hf-space"}
+
+
+def default_provider():
+    """The model behind consult() when no --mock file is given: Claude unless PULSE_MODEL_PROVIDER
+    names another (medgemma / hf-space: a chat model on a Hugging Face Space, see hfspace.py)."""
+    choice = (os.environ.get("PULSE_MODEL_PROVIDER") or "claude").strip().lower()
+    kind = PROVIDER_NAMES.get(choice)
+    if kind is None:
+        raise ModelError(f"PULSE_MODEL_PROVIDER={choice!r} is not a model Pulse knows: use claude or medgemma")
+    if kind == "hf-space":
+        from .hfspace import HFSpaceProvider
+        return HFSpaceProvider()
+    return AnthropicProvider()
+
+
 class ScriptedProvider:
     """Offline provider: returns answers from a JSON file, in order.
 
