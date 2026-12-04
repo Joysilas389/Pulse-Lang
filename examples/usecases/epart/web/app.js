@@ -109,6 +109,9 @@
     $("#woman-detail").textContent = `${l.age} years, G${l.gravida}P${l.para}, ${v(l.gestation)} weeks; admitted ${clockAt(l, 0)}`
       + (rom ? `; membranes ruptured ${clockAt(l, v(rom.at))}` : "") + (l.risks.length ? `; risks: ${l.risks.join(", ")}` : "")
       + (l.state !== "in_labour" ? ` (${l.state})` : "");
+    // offer only the moves the Labour machine allows from her state
+    const inLabour = l.state === "in_labour";
+    document.querySelectorAll("[data-event]").forEach((b) => b.closest("li").classList.toggle("d-none", (b.dataset.event === "reopen") === inLabour));
     const badge = $("#phase-badge");
     badge.className = "badge rounded-pill bg-lv-" + r.level;
     badge.textContent = r.phase;
@@ -323,7 +326,11 @@
   });
 
   document.querySelectorAll("[data-event]").forEach((b) => b.addEventListener("click", async () => {
-    await api("change_state", { labour: S.current, event: b.dataset.event });
+    try {
+      await api("change_state", { labour: S.current, event: b.dataset.event });
+    } catch (err) {
+      window.alert("Pulse refused it: " + err.message);
+    }
     await refresh(false);
   }));
 
