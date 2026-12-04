@@ -3,6 +3,18 @@
 What changed in each version of Pulse, newest first. The detailed rules each version added are
 in the [language specification](SPEC.md) (sections 9a to 9w).
 
+## v2.24
+
+- **ePart uses more of Pulse's safety features.** The alert level and the liquor are enums
+  (`Level`, `Liquor`), so a typo such as `"dangr"` can't compile and every `match` on them must
+  handle every value. The hospital number is its own ID type (`HospitalNumber`). A woman in labour
+  is a state machine (in labour, then delivered or transferred, with `reopen` to put a mistake
+  right), traced by a new requirement, `LABOUR_STATE`, and its test. The web page sends
+  `change_state` events instead of free text. The records file is now `labour_ward.db`.
+- **JSON can't set a machine's state.** A request or `from_json` that sends a `state` or
+  `history` other than the starting one is refused with `DataError`: a machine's state changes
+  only through its events, so every move is checked and recorded.
+
 ## v2.23
 
 - **ePart is rewritten in object-oriented Pulse.** Each part of the partograph has its own
