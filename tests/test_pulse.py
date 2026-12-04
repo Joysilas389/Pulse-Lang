@@ -1981,5 +1981,22 @@ foreach (rs as $r) { echo r.read(); }
         bad = self.SRC.replace("List<Reader> rs = [new A(), new B()];", "List<Reader> rs = [new A(), new Base()];")
         self.assertIn("TypeError", [k for k, _ in errors(bad)])
 
+
+class MachineJson(unittest.TestCase):
+    """v2.24: JSON can't set a machine's state; it changes only through its events."""
+    M = "machine Stay { states admitted, discharged; final discharged; event discharge: admitted -> discharged; String bed; }\n"
+
+    def test_state_in_json_is_refused(self):
+        with self.assertRaises(PulseError) as cm:
+            run(self.M + """var s = from_json('{"bed": "B1", "state": "discharged"}', as: Stay);""")
+        self.assertEqual(cm.exception.diag.kind, "DataError")
+        self.assertIn("only through its events", cm.exception.diag.message)
+
+    def test_a_fresh_round_trip_is_accepted(self):
+        out = run(self.M + """var s = from_json('{"bed": "B1", "state": "admitted", "history": ["admitted"]}', as: Stay);
+s.discharge();
+echo s.state;""")
+        self.assertEqual(out, ["discharged"])
+
 if __name__ == "__main__":
     unittest.main()

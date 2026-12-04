@@ -77,7 +77,7 @@
   async function refreshBoard() {
     const rows = await api("board", { clock: clock() });
     const order = { danger: 0, alert: 1, watch: 2, normal: 3 };
-    rows.sort((a, b) => (a.state !== "in labour") - (b.state !== "in labour") || order[a.level] - order[b.level] || a.bed.localeCompare(b.bed));
+    rows.sort((a, b) => (a.state !== "in_labour") - (b.state !== "in_labour") || order[a.level] - order[b.level] || a.bed.localeCompare(b.bed));
     const board = $("#board");
     if (!rows.length) {
       board.innerHTML = '<div class="list-group-item text-body-secondary small py-4 text-center">No women in labour yet. Admit one, or replay a sample.</div>';
@@ -91,8 +91,8 @@
           ${r.open_calls ? `<span class="badge rounded-pill text-bg-danger ms-auto flex-shrink-0">${r.open_calls} call${r.open_calls > 1 ? "s" : ""}</span>` : ""}
         </div>
         <div class="text-truncate">${esc(r.name)}</div>
-        <div class="small text-body-secondary">G${r.gravida}P${r.para} &middot; ${r.state === "in labour" ? esc(r.phase) + (v(r.dilatation) ? " &middot; " + v(r.dilatation) + " cm" : "") : esc(r.state)}</div>
-        ${r.state === "in labour" && r.level !== "normal" ? `<div class="small mt-1 ep-clamp">${esc(r.summary)}</div>` : ""}
+        <div class="small text-body-secondary">G${r.gravida}P${r.para} &middot; ${r.state === "in_labour" ? esc(r.phase) + (v(r.dilatation) ? " &middot; " + v(r.dilatation) + " cm" : "") : esc(r.state)}</div>
+        ${r.state === "in_labour" && r.level !== "normal" ? `<div class="small mt-1 ep-clamp">${esc(r.summary)}</div>` : ""}
       </button>`).join("");
     board.querySelectorAll(".ep-bed").forEach((b) => b.addEventListener("click", () => select(b.dataset.id, "all")));
   }
@@ -105,10 +105,10 @@
     S.data = data;
     const l = data.labour, r = data.report;
     $("#woman-title").innerHTML = `${esc(l.bed)}: ${esc(l.name)} <span class="text-body-secondary fw-normal small">${esc(l.hospital_number)}</span>`;
-    const rom = data.obs.find((o) => o.liquor && o.liquor !== "I");
+    const rom = data.obs.find((o) => o.liquor !== "not_noted" && o.liquor !== "intact");
     $("#woman-detail").textContent = `${l.age} years, G${l.gravida}P${l.para}, ${v(l.gestation)} weeks; admitted ${clockAt(l, 0)}`
       + (rom ? `; membranes ruptured ${clockAt(l, v(rom.at))}` : "") + (l.risks.length ? `; risks: ${l.risks.join(", ")}` : "")
-      + (l.state !== "in labour" ? ` (${l.state})` : "");
+      + (l.state !== "in_labour" ? ` (${l.state})` : "");
     const badge = $("#phase-badge");
     badge.className = "badge rounded-pill bg-lv-" + r.level;
     badge.textContent = r.phase;
@@ -254,7 +254,7 @@
     const lb = last((o) => o.bp), lo = last((o) => v(o.oxytocin) > 0);
     $("#pt-oxy").checked = !!lo;
     $("#rc-fhr").value = lf ? v(lf.fhr) : 140;
-    $("#rc-liquor").value = (last((o) => o.liquor) || {}).liquor || "I";
+    $("#rc-liquor").value = (last((o) => o.liquor !== "not_noted") || {}).liquor || "intact";
     $("#rc-dil").value = le ? v(le.dilatation) : 4;
     $("#rc-descent").value = le ? le.descent : 5;
     $("#rc-moulding").value = le ? le.moulding : 0;
@@ -322,8 +322,8 @@
     }
   });
 
-  document.querySelectorAll("[data-state]").forEach((b) => b.addEventListener("click", async () => {
-    await api("set_state", { labour: S.current, state: b.dataset.state });
+  document.querySelectorAll("[data-event]").forEach((b) => b.addEventListener("click", async () => {
+    await api("change_state", { labour: S.current, event: b.dataset.event });
     await refresh(false);
   }));
 

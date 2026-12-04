@@ -105,9 +105,10 @@ const Partograph = (() => {
     });
     y = fTop + fH;
 
-    // liquor and moulding
+    // liquor and moulding: the chart shows the letters I, C, M, B, A
+    const LETTER = { intact: "I", clear: "C", meconium: "M", blood: "B", absent: "A" };
     const exams = obs.filter((o) => o.exam);
-    y = rowCells(g, y, cols, "Amniotic fluid", obs.filter((o) => o.liquor).map((o) => [colOf(o), o.liquor]), (t) => "MBA".includes(t));
+    y = rowCells(g, y, cols, "Amniotic fluid", obs.filter((o) => LETTER[o.liquor]).map((o) => [colOf(o), LETTER[o.liquor]]), (t) => "MBA".includes(t));
     y = rowCells(g, y, cols, "Moulding", exams.map((o) => [colOf(o), o.moulding ? o.moulding + "+" : "0"]), (t) => t === "3+");
     y += 8;
 

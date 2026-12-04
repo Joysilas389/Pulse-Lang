@@ -37,7 +37,7 @@ CASES = {
     },
     "epart": {
         "mock": None,
-        "tests": 10,
+        "tests": 11,
         "output": ["Labour 2 (G1P0, 41 weeks): sample 'prolonged', 25 assessments",
                    "  8 h: [danger] Action line reached: labour is 6 hours behind",
                    "  12 h: [danger] Possible obstructed labour",

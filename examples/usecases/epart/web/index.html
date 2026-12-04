@@ -67,9 +67,9 @@
             <div class="dropdown">
               <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" id="btn-more" disabled>More</button>
               <ul class="dropdown-menu dropdown-menu-end">
-                <li><button class="dropdown-item" type="button" data-state="delivered">Mark as delivered</button></li>
-                <li><button class="dropdown-item" type="button" data-state="transferred">Mark as transferred</button></li>
-                <li><button class="dropdown-item" type="button" data-state="in labour">Back in labour</button></li>
+                <li><button class="dropdown-item" type="button" data-event="deliver">Mark as delivered</button></li>
+                <li><button class="dropdown-item" type="button" data-event="transfer">Mark as transferred</button></li>
+                <li><button class="dropdown-item" type="button" data-event="reopen">Back in labour</button></li>
               </ul>
             </div>
             <button class="btn btn-sm btn-primary" type="button" id="btn-record" disabled>Record assessment</button>
@@ -174,7 +174,7 @@
           <div class="row g-2 ep-fields">
             <div class="col-6 col-md-4"><label class="form-label small" for="rc-fhr">Fetal heart (bpm)</label><input class="form-control" id="rc-fhr" type="number" min="50" max="240"></div>
             <div class="col-6 col-md-4"><label class="form-label small" for="rc-liquor">Membranes / liquor</label>
-              <select class="form-select" id="rc-liquor"><option value="">not noted</option><option value="I">I: intact</option><option value="C">C: clear</option><option value="M">M: meconium</option><option value="B">B: blood stained</option><option value="A">A: absent</option></select></div>
+              <select class="form-select" id="rc-liquor"><option value="not_noted">not noted</option><option value="intact">I: intact</option><option value="clear">C: clear</option><option value="meconium">M: meconium</option><option value="blood">B: blood stained</option><option value="absent">A: absent</option></select></div>
           </div>
         </div>
 
