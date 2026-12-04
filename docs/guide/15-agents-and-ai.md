@@ -211,6 +211,37 @@ pulse run fever.pulse
 
 Each real call costs a little API credit.
 
+### Using MedGemma, free and without a GPU
+
+[MedGemma](https://huggingface.co/spaces/pedrottic/medgemma-2) is Google's open medical model.
+A public Hugging Face Space runs it on Hugging Face's shared GPUs, so your phone or laptop only
+sends the question and reads the answer. It works the same way in Termux on Android:
+
+```sh
+export PULSE_MODEL_PROVIDER=medgemma
+export HF_TOKEN=hf_...               # optional: a free "read" token from huggingface.co/settings/tokens
+pulse run examples/ai/medgemma/medgemma_triage.pulse
+```
+
+| Variable | Meaning |
+| :--- | :--- |
+| `PULSE_MODEL_PROVIDER` | `medgemma` to use the Space, `claude` (the default) for Claude |
+| `HF_TOKEN` | Your Hugging Face token. Without it you share the anonymous quota (about 2 GPU minutes a day); with a free account you get about 5, with PRO about 40 |
+| `PULSE_HF_SPACE` | Another Space with the same `chat` endpoint (default `pedrottic/medgemma-2`) |
+| `PULSE_MEDGEMMA_MODEL` | `4b` (faster, the default) or `26b` (more accurate, uses more GPU time) |
+| `PULSE_MODEL_TIMEOUT` | Seconds to wait (default 240 for a Space: the first call may wait while the GPU starts) |
+
+Everything else stays the same. Only de-identified data reaches the prompt, the answer is
+checked against the `expect:` type, and then it goes through the agent's constraints and sign-off.
+Two things differ from Claude:
+
+- MedGemma can't call Pulse actions, so `consult(..., tools: [...])` fails with a `ModelError`.
+  Call the action yourself and put the result in the prompt, as the example does with NEWS2.
+- MedGemma doesn't always answer in clean JSON. Pulse looks for the JSON in the reply and asks
+  once more if it can't read it. If the second answer is also unreadable, or the free GPU time
+  is used up, or the Space is asleep, `consult` fails with a `ModelError`. Catch it and hand
+  the case to a person, as `triage` does in the example.
+
 ### Practising without AI: --mock
 
 For learning and for tests, give Pulse the answers in a JSON file instead. Nothing is

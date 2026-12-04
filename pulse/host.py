@@ -22,7 +22,7 @@ import sys
 
 from .errors import PulseError
 from .interpreter import Interpreter, field_specs
-from .model import AnthropicProvider, ModelError, ToolSpec, to_pulse_value
+from .model import default_provider, ModelError, ToolSpec, to_pulse_value
 
 REQ, LOG = "\x1e", "\x1d"
 
@@ -184,7 +184,7 @@ class Host:
         expect = it.expect_for(it.resolver.resolve(e.expect))
         tools = [self.tool(self.syms.functions[tn.name], msg["line"]) for tn in e.tools]
         if it.model is None:
-            it.model = AnthropicProvider()
+            it.model = default_provider()
         raw = it.model.ask(msg["prompt"], expect, tools) if tools else it.model.ask(msg["prompt"], expect)
         value, reason = to_pulse_value(raw, expect)
         out = {"reason": reason, "model": it.model.name()}

@@ -76,7 +76,7 @@ def cmd_app(path: str, mock: str | None, port: int, host: str, staff_file: str |
         return 1
     prog, syms, src, sources = compiled
     from .app import serve
-    from .model import AnthropicProvider, ModelError, ScriptedProvider
+    from .model import ModelError, ScriptedProvider, default_provider
     if mock:
         try:
             ScriptedProvider(mock)
@@ -85,7 +85,7 @@ def cmd_app(path: str, mock: str | None, port: int, host: str, staff_file: str |
             return 1
         make_model = lambda: ScriptedProvider(mock)   # noqa: E731  (fresh answers on "Start over")
     else:
-        make_model = AnthropicProvider
+        make_model = default_provider
     staff = None
     if staff_file:
         from .app import load_staff
