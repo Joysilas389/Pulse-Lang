@@ -127,6 +127,8 @@ class HFSpaceProvider:
             self.timeout = float(os.environ.get("PULSE_MODEL_TIMEOUT") or DEFAULT_SPACE_TIMEOUT)
         except ValueError:
             self.timeout = DEFAULT_SPACE_TIMEOUT
+        if self.timeout <= 0:               # as model_timeout(): a nonsense value means the default
+            self.timeout = DEFAULT_SPACE_TIMEOUT
 
     def name(self) -> str:
         return f"medgemma-{self.model}@{self.space}" if "medgemma" in self.space.lower() else f"{self.model}@{self.space}"
