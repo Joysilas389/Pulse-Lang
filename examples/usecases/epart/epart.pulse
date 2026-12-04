@@ -15,6 +15,13 @@
 // The live chart: cd examples/usecases/epart && pulse serve epart.pulse --staff staff.csv
 //                 then open http://127.0.0.1:8080 (the page is in web/, the chart is drawn in JavaScript)
 //
+// How it is built (object-oriented Pulse): each part of the partograph has a reader class
+// (ProgressReader, FetalReader, ContractionReader, MaternalReader, ScheduleReader). They all extend
+// Reader, which holds what they share, and all follow the ChartReader protocol, so Partograph runs
+// them one after another without knowing which is which. Labour.read() builds the Partograph for
+// one moment. The Ward class owns the saved records, the board and the doctor calls; Samples holds
+// the made-up labours. The api functions only hand each request to the Ward or the Samples.
+//
 // Teaching example only: thresholds follow the WHO partograph and common obstetric teaching,
 // but the program has not been validated for clinical use. Follow your own unit's protocol.
 
@@ -52,6 +59,19 @@ class Labour {
     min admitted_at;                       // clock time of admission, in minutes since 1970 (UTC)
     List<String> risks = [];               // e.g. "previous caesarean": these can rule out oxytocin
     String state = "in labour";            // or "delivered", "transferred"
+
+    function Bool in_labour() {
+        return this.state == "in labour";
+    }
+
+    function Bool first_baby() {
+        return this.para == 0;
+    }
+
+    // Her chart as it stood at `now` (minutes after admission), read the way a midwife reads it.
+    function Report read(String id, List<Obs> obs, min now) {
+        return new Partograph(labour: this, id: id, all: obs, now: now).analyse();
+    }
 }
 
 // One snapshot: what was assessed at one time. The Bool says whether that part was assessed.
@@ -82,6 +102,48 @@ class Obs {
     mL urine_volume limit 0 mL .. 3000 mL = 0 mL;
     String protein = "";                   // -, +, ++, +++
     String acetone = "";
+
+    function Bool fhr_abnormal() {
+        return this.fhr < FHR_LOW || this.fhr > FHR_HIGH;
+    }
+
+    function Bool weak() {
+        return this.per10 < 3 || this.duration < 40 s;
+    }
+
+    function Bool on_oxytocin() {
+        return this.oxytocin > 0 IU/L;
+    }
+
+    // Each `with_` method records one more part of the assessment and returns the same snapshot,
+    // so the parts chain: new Obs(at: 0 min).with_vitals(...).with_exam(...)
+    function Obs with_exam(cm dil, int descent, int moulding) {
+        this.exam = true;
+        this.dilatation = dil;
+        this.descent = descent;
+        this.moulding = moulding;
+        return this;
+    }
+
+    function Obs with_vitals(mmHg sys, mmHg dia, degC temp, String protein, String acetone, mL urine) {
+        this.bp = true;
+        this.systolic = sys;
+        this.diastolic = dia;
+        this.temp_taken = true;
+        this.temp = temp;
+        this.urine = true;
+        this.protein = protein;
+        this.acetone = acetone;
+        this.urine_volume = urine;
+        return this;
+    }
+
+    function Obs with_oxytocin(IU/L conc, gtt/min rate) {
+        this.oxytocin = conc;
+        this.drops = rate;
+        this.drugs = this.drugs == "" ? "oxytocin" : this.drugs;
+        return this;
+    }
 }
 
 // What Pulse found, in the words a midwife would use.
@@ -96,6 +158,20 @@ class Finding {
     String advice;
     String who;           // Midwife or Obstetrician
     min since;
+
+    function Number rank() {
+        return match this.level {
+            "danger" -> 3
+            "alert" -> 2
+            "watch" -> 1
+            else -> 0
+        };
+    }
+
+    // alert or danger: shown in the summary and on the ward board
+    function Bool serious() {
+        return this.rank() >= 2;
+    }
 }
 
 class Due {
@@ -118,6 +194,23 @@ class Report {
     cm expected_dilatation;
     List<Finding> findings;
     List<Due> due;
+
+    function Bool has(String key) {
+        return this.findings.any(f -> f.key == key);
+    }
+
+    function Bool behind() {
+        return this.lag_hours > 0.05;
+    }
+
+    // Worst first; the level is the worst finding's, and the summary names the serious ones.
+    function Report finish(int assessments) {
+        this.findings.sort_by(f -> 0 - f.rank());
+        this.level = this.findings.length > 0 ? this.findings.first().level : "normal";
+        var top = this.findings.filter(f -> f.serious()).map(f -> f.title);
+        this.summary = top.length > 0 ? top.join("; ") : (assessments == 0 ? "no assessments yet" : "no danger signs");
+        return this;
+    }
 }
 
 class DoctorCall {
@@ -130,558 +223,547 @@ class DoctorCall {
     Bool open = true;
     String note = "";
     String ref = "";       // its id, filled in when it is sent to the page
-}
 
-// ---- small helpers -------------------------------------------------------------------------
-function String hm(min m) {
-    var total = round(m / 1 min);
-    var sign = total < 0 ? "-" : "";
-    if (total < 0) {
-        total = 0 - total;
+    function DoctorCall acknowledge(String note) {
+        this.open = false;
+        this.note = note;
+        return this;
     }
-    var hh = floor(total / 60);
-    var mm = total - hh * 60;
-    if (hh == 0) {
-        return "{sign}{mm} min";
-    }
-    return mm == 0 ? "{sign}{hh} h" : "{sign}{hh} h {mm} min";
 }
 
-function Number rank(String level) {
-    return match level {
-        "danger" -> 3
-        "alert" -> 2
-        "watch" -> 1
-        else -> 0
-    };
+// ---- reading the chart ---------------------------------------------------------------------------
+// Each part of the partograph has its own reader. Every reader follows the same protocol, so the
+// partograph runs them all the same way, and a new reader needs no change anywhere else.
+interface ChartReader {
+    function List<Finding> read(Partograph p, Report r);
 }
 
-function Bool fhr_abnormal(bpm f) {
-    return f < FHR_LOW || f > FHR_HIGH;
-}
-
-function Number plus_count(String s) {
-    return s.length - s.replace_all("[+]", "").length;
-}
-
-function Finding finding(String key, String area, String level, String title, String seen, String expected,
-                         String deviation, String advice, String who, min since) {
-    return new Finding(key: key, area: area, level: level, title: title, seen: seen, expected: expected,
-                       deviation: deviation, advice: advice, who: who, since: since);
-}
-
-function List<Obs> in_order(List<Obs> all, min now) {
-    var out = all.filter(o -> o.at <= now);
-    out.sort_by(o -> o.at);
-    return out;
-}
-
-// ---- the fetal heart, the liquor and the moulding ----------------------------------------------
-function List<Finding> fetal_findings(List<Obs> obs, min now) satisfies FHR_ACTION, SERIES_NOT_SNAPSHOT {
-    List<Finding> out = [];
-    var f = obs.filter(o -> o.fetal);
-    if (f.length > 0) {
-        var last = f.last();
-        int run = 0;
-        for (int i = f.length - 1; i >= 0; i--) {
-            if (!fhr_abnormal(f[i].fhr)) {
-                break;
-            }
-            run++;
+// What every reader shares: clock times in words, counting pluses, and writing a finding.
+class Reader {
+    function String hm(min m) {
+        var total = round(m / 1 min);
+        var sign = total < 0 ? "-" : "";
+        if (total < 0) {
+            total = 0 - total;
         }
-        var off = last.fhr > FHR_HIGH ? "{last.fhr - FHR_HIGH} above 160 bpm" : "{FHR_LOW - last.fhr} below 110 bpm";
-        if (run >= 3) {
-            var series = f.slice(f.length - run, f.length).map(o -> "{round(o.fhr / 1 bpm)}").join(", ");
-            out.append(finding("fhr_distress", "Fetal", "danger", "Fetal distress: heart rate abnormal on {run} checks in a row",
-                "FHR {series} bpm since {hm(f[f.length - run].at)}", "110 to 160 bpm", off,
-                "Turn her onto her left side, stop any oxytocin, give IV fluids, and call the obstetrician now. If the heart rate does not recover, deliver quickly (assisted delivery or caesarean section).",
-                "Obstetrician", f[f.length - run].at));
-        } elseif (run >= 1) {
-            var before = f.length > run ? " (it was {f[f.length - run - 1].fhr} before)" : "";
-            var checks = run == 1 ? "1 abnormal check" : "{run} abnormal checks in a row";
-            out.append(finding("fhr_abnormal", "Fetal", "alert", "Fetal heart rate abnormal: {last.fhr}",
-                checks + before, "110 to 160 bpm", off,
-                "Listen again in 15 minutes, for a full minute just after a contraction, with her on her left side. Three abnormal checks in a row is fetal distress.",
-                "Midwife", f[f.length - run].at));
-        } else {
-            var count = f.length == 1 ? "1 check" : "{f.length} checks";
-            out.append(finding("fhr_normal", "Fetal", "normal", "Fetal heart rate normal: {last.fhr}",
-                count + ", the last at {hm(last.at)}", "110 to 160 bpm", "none", "Keep listening every 30 minutes.",
-                "Midwife", last.at));
+        var hh = floor(total / 60);
+        var mm = total - hh * 60;
+        if (hh == 0) {
+            return "{sign}{mm} min";
         }
-        if (run == 0 && f.length >= 6) {
-            var early = (f[f.length - 6].fhr + f[f.length - 5].fhr + f[f.length - 4].fhr) / 3;
-            var late = (f[f.length - 3].fhr + f[f.length - 2].fhr + f[f.length - 1].fhr) / 3;
-            if (late - early >= 20 bpm || early - late >= 20 bpm) {
-                var way = late > early ? "rising" : "falling";
-                out.append(finding("fhr_trend", "Fetal", "watch", "Fetal heart baseline {way}: {round(early)} to {round(late)}",
-                    "the average of the last three checks against the three before", "a steady baseline",
-                    "{round(abs(late - early))} change", "Look for a cause (fever, dehydration, infection, oxytocin) and listen more often.",
-                    "Midwife", f[f.length - 6].at));
-            }
-        }
+        return mm == 0 ? "{sign}{hh} h" : "{sign}{hh} h {mm} min";
     }
 
-    var seen_liquor = obs.filter(o -> o.liquor != "");
-    if (seen_liquor.length > 0) {
-        var lq = seen_liquor.last();
-        var recent_bad = f.length > 0 && f.slice(max(0, f.length - 3), f.length).any(o -> fhr_abnormal(o.fhr));
-        if (lq.liquor == "M") {
-            out.append(finding("meconium", "Fetal", recent_bad ? "danger" : "alert",
-                recent_bad ? "Meconium with an abnormal fetal heart" : "Meconium-stained liquor",
-                "liquor M at {hm(lq.at)}", "clear liquor (C)", "meconium",
-                recent_bad ? "The baby may be short of oxygen: call the obstetrician now, and prepare for a quick delivery and for resuscitation." : "Listen to the fetal heart every 15 minutes, and have neonatal resuscitation ready at delivery.",
-                recent_bad ? "Obstetrician" : "Midwife", lq.at));
-        } elseif (lq.liquor == "B") {
-            out.append(finding("blood_liquor", "Fetal", "alert", "Blood-stained liquor",
-                "liquor B at {hm(lq.at)}", "clear liquor (C)", "blood",
-                "Think of placental abruption or vasa praevia: watch the fetal heart closely, check her pulse and blood pressure, and inform the obstetrician.",
-                "Obstetrician", lq.at));
-        } elseif (lq.liquor == "A") {
-            out.append(finding("no_liquor", "Fetal", "watch", "Membranes ruptured with no liquor",
-                "liquor A at {hm(lq.at)}", "clear liquor (C)", "no liquor", "Little liquor leaves the cord less protected: listen to the fetal heart closely.",
-                "Midwife", lq.at));
-        }
-        var ruptured = obs.filter(o -> o.liquor != "" && o.liquor != "I");
-        if (ruptured.length > 0) {
-            var since = now - ruptured.first().at;
-            if (since >= 1080 min) {
-                out.append(finding("rom_long", "Fetal", "alert", "Membranes ruptured for {hm(since)}",
-                    "ruptured at {hm(ruptured.first().at)}", "delivery within 18 hours of rupture", "{hm(since - 1080 min)} over",
-                    "Risk of infection for mother and baby: check her temperature and pulse, and give antibiotics if your protocol says so.",
-                    "Obstetrician", ruptured.first().at));
-            }
-        }
+    function Number pluses(String s) {
+        return s.length - s.replace_all("[+]", "").length;
     }
 
-    var exams = obs.filter(o -> o.exam);
-    if (exams.length > 0) {
-        var e = exams.last();
-        var moulds = "moulding " + exams.map(o -> "{o.moulding}+").join(", ");
-        if (e.moulding == 3) {
-            out.append(finding("moulding_3", "Fetal", "danger", "Moulding 3+: the skull bones overlap and cannot be reduced",
-                moulds, "0 or 1+", "3+",
-                "Suspect cephalopelvic disproportion: do not start oxytocin, and call the obstetrician.",
-                "Obstetrician", e.at));
-        } elseif (e.moulding == 2) {
-            out.append(finding("moulding_2", "Fetal", "watch", "Moulding 2+",
-                moulds, "0 or 1+", "2+",
-                "Watch progress and descent closely; 2+ with slow progress may be disproportion.", "Midwife", e.at));
-        }
+    function Finding finding(String key, String area, String level, String title, String seen, String expected,
+                             String deviation, String advice, String who, min since) {
+        return new Finding(key: key, area: area, level: level, title: title, seen: seen, expected: expected,
+                           deviation: deviation, advice: advice, who: who, since: since);
     }
-    return out;
 }
 
 // ---- progress of labour: the cervicogram -----------------------------------------------------
-function Report progress(Labour l, String id, List<Obs> obs, min now) satisfies ALERT_LINE, OBSTRUCTION {
-    var r = new Report(labour: id, phase: "not started", level: "normal", summary: "", active: false, chart_zero: 0 min,
-                       dilatation: 0 cm, lag_hours: 0, rate: 0 cm/h, next_exam: 0 min, expected_dilatation: 0 cm,
-                       findings: [], due: []);
-    var exams = obs.filter(o -> o.exam);
-    if (exams.length == 0) {
-        return r;
-    }
-    var active = exams.filter(o -> o.dilatation >= 4 cm);
-    var e = exams.last();
-    r.dilatation = e.dilatation;
-    r.next_exam = e.at + 240 min;
-    if (active.length == 0) {
-        r.phase = "latent";
-        var latent = now - exams.first().at;
-        r.expected_dilatation = 4 cm;
-        if (latent >= 480 min) {
-            r.findings.append(finding("latent_long", "Progress", "alert", "Latent phase longer than 8 hours",
-                "{e.dilatation} after {hm(latent)}", "4 cm within 8 hours", "{hm(latent - 480 min)} over",
-                "Is she in labour? If not, transfer her to the antenatal ward. If labour is continuing, consider rupturing the membranes and oxytocin; caesarean section for fetal distress or another indication.",
-                "Obstetrician", exams.first().at));
-        } else {
-            r.findings.append(finding("latent", "Progress", "normal", "Latent phase: {e.dilatation}",
-                "{hm(latent)} since the first examination", "4 cm within 8 hours; the partograph starts at 4 cm", "none",
-                "Examine again in 4 hours, sooner if contractions become strong.", "Midwife", exams.first().at));
+class ProgressReader extends Reader follows ChartReader {
+    function List<Finding> read(Partograph p, Report r) satisfies ALERT_LINE, OBSTRUCTION {
+        List<Finding> out = [];
+        var exams = p.exams();
+        if (exams.length == 0) {
+            return out;
         }
-        return r;
-    }
-    r.active = true;
-    var first = active.first();
-    // the first examination at 4 cm or more goes on the alert line
-    r.chart_zero = first.at - (first.dilatation - 4 cm) / ALERT_RATE;
-    var x = e.at - r.chart_zero;
-    r.lag_hours = round(x / 60 min - (e.dilatation - 4 cm) / 1 cm, 2);
-    r.phase = e.dilatation >= 10 cm ? "second stage" : "active";
-    if (active.length >= 2) {
-        var prev = active[active.length - 2];
-        if (e.at > prev.at) {
-            r.rate = round(((e.dilatation - prev.dilatation) / (e.at - prev.at)).to(cm/h), 2);
-        }
-    }
-    var x_next = r.next_exam - r.chart_zero;
-    r.expected_dilatation = min(10 cm, 4 cm + ALERT_RATE * x_next);
-
-    var behind = r.lag_hours;
-    var trail = active.map(o -> "{round(o.dilatation / 1 cm, 1)} cm at {hm(o.at)}").join(", ");
-    if (e.dilatation >= 10 cm) {
-        var full = active.filter(o -> o.dilatation >= 10 cm).first();
-        var allowed = l.para == 0 ? 120 min : 60 min;
-        var second = now - full.at;
-        if (e.descent >= 3) {
-            r.findings.append(finding("full_high_head", "Progress", "danger", "Fully dilated but the head is still {e.descent}/5 above the brim",
-                "full dilatation at {hm(full.at)}, descent {e.descent}/5", "the head 2/5 or lower at full dilatation", "{e.descent - 2}/5 too high",
-                "Possible obstructed labour: do not let her push for long, do not give oxytocin, and call the obstetrician for assessment and delivery.",
-                "Obstetrician", full.at));
-        } elseif (second > allowed) {
-            r.findings.append(finding("second_long", "Progress", "alert", "Second stage longer than {hm(allowed)}",
-                "fully dilated for {hm(second)}", l.para == 0 ? "delivery within 2 hours for a first baby" : "delivery within 1 hour", "{hm(second - allowed)} over",
-                "Assess for assisted vaginal delivery, and call the obstetrician.", "Obstetrician", full.at));
-        } else {
-            r.findings.append(finding("second", "Progress", "normal", "Second stage: fully dilated",
-                "full dilatation at {hm(full.at)}, descent {e.descent}/5", "delivery within {hm(allowed)}", "none",
-                "Support her pushing, and listen to the fetal heart after every contraction.", "Midwife", full.at));
-        }
-    } elseif (behind >= 4) {
-        r.findings.append(finding("action_line", "Progress", "danger", "Action line reached: labour is {round(behind, 1)} hours behind",
-            trail, "at least {round(min(10 cm, 4 cm + ALERT_RATE * x) / 1 cm, 1)} cm by now (1 cm per hour)", "{round(behind, 1)} hours right of the alert line",
-            "Senior assessment now: find the cause of slow progress. Consider IV fluids, a bladder catheter and pain relief. Oxytocin only if contractions are weak and there is no disproportion or other contraindication; caesarean section for fetal distress or obstruction.",
-            "Obstetrician", e.at));
-    } elseif (behind > 0.05) {
-        r.findings.append(finding("alert_line", "Progress", "alert", "Right of the alert line: progress slower than 1 cm per hour",
-            trail, "at least {round(min(10 cm, 4 cm + ALERT_RATE * x) / 1 cm, 1)} cm by now", "{round(behind, 1)} hours behind the alert line",
-            "In a health centre, transfer her to a hospital that can do a caesarean section. In hospital, rupture the membranes if they are intact, and observe more often.",
-            "Midwife", e.at));
-    } else {
-        r.findings.append(finding("on_track", "Progress", "normal", "Progress on or left of the alert line",
-            trail, "1 cm per hour or faster", "none", "Examine again in 4 hours.", "Midwife", e.at));
-    }
-
-    // arrest: no change between two examinations at least 4 hours apart
-    if (active.length >= 2 && e.dilatation < 10 cm) {
-        var prev = active[active.length - 2];
-        var gap = e.at - prev.at;
-        if (gap >= 225 min && e.dilatation <= prev.dilatation) {
-            var stuck_head = e.descent >= prev.descent;
-            if (e.moulding == 3 || stuck_head) {
-                r.findings.append(finding("obstructed", "Progress", "danger", "Possible obstructed labour",
-                    "no change in the cervix for {hm(gap)} ({prev.dilatation} to {e.dilatation}), moulding {e.moulding}+, head {prev.descent}/5 to {e.descent}/5",
-                    "the cervix opening and the head coming down", "{hm(gap)} with no progress",
-                    "Do not give oxytocin. Call the obstetrician now: delivery by caesarean section is likely. Start IV fluids, empty the bladder, and give antibiotics if your protocol says so.",
-                    "Obstetrician", prev.at));
+        var active = exams.filter(o -> o.dilatation >= 4 cm);
+        var e = exams.last();
+        r.dilatation = e.dilatation;
+        r.next_exam = e.at + 240 min;
+        if (active.length == 0) {
+            r.phase = "latent";
+            var latent = p.now - exams.first().at;
+            r.expected_dilatation = 4 cm;
+            if (latent >= 480 min) {
+                out.append(this.finding("latent_long", "Progress", "alert", "Latent phase longer than 8 hours",
+                    "{e.dilatation} after {this.hm(latent)}", "4 cm within 8 hours", "{this.hm(latent - 480 min)} over",
+                    "Is she in labour? If not, transfer her to the antenatal ward. If labour is continuing, consider rupturing the membranes and oxytocin; caesarean section for fetal distress or another indication.",
+                    "Obstetrician", exams.first().at));
             } else {
-                r.findings.append(finding("arrest", "Progress", "alert", "No change in the cervix for {hm(gap)}",
-                    "{prev.dilatation} at {hm(prev.at)} and {e.dilatation} at {hm(e.at)}", "1 cm per hour", "{hm(gap)} with no change",
-                    "Senior assessment: check the contractions, the position and the bladder.", "Obstetrician", prev.at));
+                out.append(this.finding("latent", "Progress", "normal", "Latent phase: {e.dilatation}",
+                    "{this.hm(latent)} since the first examination", "4 cm within 8 hours; the partograph starts at 4 cm", "none",
+                    "Examine again in 4 hours, sooner if contractions become strong.", "Midwife", exams.first().at));
+            }
+            return out;
+        }
+        r.active = true;
+        var first = active.first();
+        // the first examination at 4 cm or more goes on the alert line
+        r.chart_zero = first.at - (first.dilatation - 4 cm) / ALERT_RATE;
+        var x = e.at - r.chart_zero;
+        r.lag_hours = round(x / 60 min - (e.dilatation - 4 cm) / 1 cm, 2);
+        r.phase = e.dilatation >= 10 cm ? "second stage" : "active";
+        if (active.length >= 2) {
+            var prev = active[active.length - 2];
+            if (e.at > prev.at) {
+                r.rate = round(((e.dilatation - prev.dilatation) / (e.at - prev.at)).to(cm/h), 2);
             }
         }
-        // the head not coming down while the cervix opens
-        if (first.descent == e.descent && e.descent >= 3 && e.dilatation - first.dilatation >= 3 cm) {
-            r.findings.append(finding("descent_slow", "Progress", "watch", "The head has not come down: still {e.descent}/5",
-                "descent " + active.map(o -> "{o.descent}/5").join(", "), "the head coming down as the cervix opens", "no descent since {hm(first.at)}",
-                "Check the position and for disproportion at the next examination.", "Midwife", first.at));
+        var x_next = r.next_exam - r.chart_zero;
+        r.expected_dilatation = min(10 cm, 4 cm + ALERT_RATE * x_next);
+
+        var behind = r.lag_hours;
+        var trail = active.map(o -> "{round(o.dilatation / 1 cm, 1)} cm at {this.hm(o.at)}").join(", ");
+        if (e.dilatation >= 10 cm) {
+            var full = active.filter(o -> o.dilatation >= 10 cm).first();
+            var allowed = p.labour.first_baby() ? 120 min : 60 min;
+            var second = p.now - full.at;
+            if (e.descent >= 3) {
+                out.append(this.finding("full_high_head", "Progress", "danger", "Fully dilated but the head is still {e.descent}/5 above the brim",
+                    "full dilatation at {this.hm(full.at)}, descent {e.descent}/5", "the head 2/5 or lower at full dilatation", "{e.descent - 2}/5 too high",
+                    "Possible obstructed labour: do not let her push for long, do not give oxytocin, and call the obstetrician for assessment and delivery.",
+                    "Obstetrician", full.at));
+            } elseif (second > allowed) {
+                out.append(this.finding("second_long", "Progress", "alert", "Second stage longer than {this.hm(allowed)}",
+                    "fully dilated for {this.hm(second)}", p.labour.first_baby() ? "delivery within 2 hours for a first baby" : "delivery within 1 hour", "{this.hm(second - allowed)} over",
+                    "Assess for assisted vaginal delivery, and call the obstetrician.", "Obstetrician", full.at));
+            } else {
+                out.append(this.finding("second", "Progress", "normal", "Second stage: fully dilated",
+                    "full dilatation at {this.hm(full.at)}, descent {e.descent}/5", "delivery within {this.hm(allowed)}", "none",
+                    "Support her pushing, and listen to the fetal heart after every contraction.", "Midwife", full.at));
+            }
+        } elseif (behind >= 4) {
+            out.append(this.finding("action_line", "Progress", "danger", "Action line reached: labour is {round(behind, 1)} hours behind",
+                trail, "at least {round(min(10 cm, 4 cm + ALERT_RATE * x) / 1 cm, 1)} cm by now (1 cm per hour)", "{round(behind, 1)} hours right of the alert line",
+                "Senior assessment now: find the cause of slow progress. Consider IV fluids, a bladder catheter and pain relief. Oxytocin only if contractions are weak and there is no disproportion or other contraindication; caesarean section for fetal distress or obstruction.",
+                "Obstetrician", e.at));
+        } elseif (behind > 0.05) {
+            out.append(this.finding("alert_line", "Progress", "alert", "Right of the alert line: progress slower than 1 cm per hour",
+                trail, "at least {round(min(10 cm, 4 cm + ALERT_RATE * x) / 1 cm, 1)} cm by now", "{round(behind, 1)} hours behind the alert line",
+                "In a health centre, transfer her to a hospital that can do a caesarean section. In hospital, rupture the membranes if they are intact, and observe more often.",
+                "Midwife", e.at));
+        } else {
+            out.append(this.finding("on_track", "Progress", "normal", "Progress on or left of the alert line",
+                trail, "1 cm per hour or faster", "none", "Examine again in 4 hours.", "Midwife", e.at));
         }
+
+        // arrest: no change between two examinations at least 4 hours apart
+        if (active.length >= 2 && e.dilatation < 10 cm) {
+            var prev = active[active.length - 2];
+            var gap = e.at - prev.at;
+            if (gap >= 225 min && e.dilatation <= prev.dilatation) {
+                var stuck_head = e.descent >= prev.descent;
+                if (e.moulding == 3 || stuck_head) {
+                    out.append(this.finding("obstructed", "Progress", "danger", "Possible obstructed labour",
+                        "no change in the cervix for {this.hm(gap)} ({prev.dilatation} to {e.dilatation}), moulding {e.moulding}+, head {prev.descent}/5 to {e.descent}/5",
+                        "the cervix opening and the head coming down", "{this.hm(gap)} with no progress",
+                        "Do not give oxytocin. Call the obstetrician now: delivery by caesarean section is likely. Start IV fluids, empty the bladder, and give antibiotics if your protocol says so.",
+                        "Obstetrician", prev.at));
+                } else {
+                    out.append(this.finding("arrest", "Progress", "alert", "No change in the cervix for {this.hm(gap)}",
+                        "{prev.dilatation} at {this.hm(prev.at)} and {e.dilatation} at {this.hm(e.at)}", "1 cm per hour", "{this.hm(gap)} with no change",
+                        "Senior assessment: check the contractions, the position and the bladder.", "Obstetrician", prev.at));
+                }
+            }
+            // the head not coming down while the cervix opens
+            if (first.descent == e.descent && e.descent >= 3 && e.dilatation - first.dilatation >= 3 cm) {
+                out.append(this.finding("descent_slow", "Progress", "watch", "The head has not come down: still {e.descent}/5",
+                    "descent " + active.map(o -> "{o.descent}/5").join(", "), "the head coming down as the cervix opens", "no descent since {this.hm(first.at)}",
+                    "Check the position and for disproportion at the next examination.", "Midwife", first.at));
+            }
+        }
+        return out;
     }
-    return r;
+}
+
+// ---- the fetal heart, the liquor and the moulding ----------------------------------------------
+class FetalReader extends Reader follows ChartReader {
+    function List<Finding> read(Partograph p, Report r) satisfies FHR_ACTION, SERIES_NOT_SNAPSHOT {
+        List<Finding> out = [];
+        var f = p.hearts();
+        if (f.length > 0) {
+            var last = f.last();
+            int run = 0;
+            for (int i = f.length - 1; i >= 0; i--) {
+                if (!f[i].fhr_abnormal()) {
+                    break;
+                }
+                run++;
+            }
+            var off = last.fhr > FHR_HIGH ? "{last.fhr - FHR_HIGH} above 160 bpm" : "{FHR_LOW - last.fhr} below 110 bpm";
+            if (run >= 3) {
+                var series = f.slice(f.length - run, f.length).map(o -> "{round(o.fhr / 1 bpm)}").join(", ");
+                out.append(this.finding("fhr_distress", "Fetal", "danger", "Fetal distress: heart rate abnormal on {run} checks in a row",
+                    "FHR {series} bpm since {this.hm(f[f.length - run].at)}", "110 to 160 bpm", off,
+                    "Turn her onto her left side, stop any oxytocin, give IV fluids, and call the obstetrician now. If the heart rate does not recover, deliver quickly (assisted delivery or caesarean section).",
+                    "Obstetrician", f[f.length - run].at));
+            } elseif (run >= 1) {
+                var before = f.length > run ? " (it was {f[f.length - run - 1].fhr} before)" : "";
+                var checks = run == 1 ? "1 abnormal check" : "{run} abnormal checks in a row";
+                out.append(this.finding("fhr_abnormal", "Fetal", "alert", "Fetal heart rate abnormal: {last.fhr}",
+                    checks + before, "110 to 160 bpm", off,
+                    "Listen again in 15 minutes, for a full minute just after a contraction, with her on her left side. Three abnormal checks in a row is fetal distress.",
+                    "Midwife", f[f.length - run].at));
+            } else {
+                var count = f.length == 1 ? "1 check" : "{f.length} checks";
+                out.append(this.finding("fhr_normal", "Fetal", "normal", "Fetal heart rate normal: {last.fhr}",
+                    count + ", the last at {this.hm(last.at)}", "110 to 160 bpm", "none", "Keep listening every 30 minutes.",
+                    "Midwife", last.at));
+            }
+            if (run == 0 && f.length >= 6) {
+                var early = (f[f.length - 6].fhr + f[f.length - 5].fhr + f[f.length - 4].fhr) / 3;
+                var late = (f[f.length - 3].fhr + f[f.length - 2].fhr + f[f.length - 1].fhr) / 3;
+                if (late - early >= 20 bpm || early - late >= 20 bpm) {
+                    var way = late > early ? "rising" : "falling";
+                    out.append(this.finding("fhr_trend", "Fetal", "watch", "Fetal heart baseline {way}: {round(early)} to {round(late)}",
+                        "the average of the last three checks against the three before", "a steady baseline",
+                        "{round(abs(late - early))} change", "Look for a cause (fever, dehydration, infection, oxytocin) and listen more often.",
+                        "Midwife", f[f.length - 6].at));
+                }
+            }
+        }
+
+        var seen_liquor = p.obs.filter(o -> o.liquor != "");
+        if (seen_liquor.length > 0) {
+            var lq = seen_liquor.last();
+            var recent_bad = f.length > 0 && f.slice(max(0, f.length - 3), f.length).any(o -> o.fhr_abnormal());
+            if (lq.liquor == "M") {
+                out.append(this.finding("meconium", "Fetal", recent_bad ? "danger" : "alert",
+                    recent_bad ? "Meconium with an abnormal fetal heart" : "Meconium-stained liquor",
+                    "liquor M at {this.hm(lq.at)}", "clear liquor (C)", "meconium",
+                    recent_bad ? "The baby may be short of oxygen: call the obstetrician now, and prepare for a quick delivery and for resuscitation." : "Listen to the fetal heart every 15 minutes, and have neonatal resuscitation ready at delivery.",
+                    recent_bad ? "Obstetrician" : "Midwife", lq.at));
+            } elseif (lq.liquor == "B") {
+                out.append(this.finding("blood_liquor", "Fetal", "alert", "Blood-stained liquor",
+                    "liquor B at {this.hm(lq.at)}", "clear liquor (C)", "blood",
+                    "Think of placental abruption or vasa praevia: watch the fetal heart closely, check her pulse and blood pressure, and inform the obstetrician.",
+                    "Obstetrician", lq.at));
+            } elseif (lq.liquor == "A") {
+                out.append(this.finding("no_liquor", "Fetal", "watch", "Membranes ruptured with no liquor",
+                    "liquor A at {this.hm(lq.at)}", "clear liquor (C)", "no liquor", "Little liquor leaves the cord less protected: listen to the fetal heart closely.",
+                    "Midwife", lq.at));
+            }
+            var ruptured = p.obs.filter(o -> o.liquor != "" && o.liquor != "I");
+            if (ruptured.length > 0) {
+                var since = p.now - ruptured.first().at;
+                if (since >= 1080 min) {
+                    out.append(this.finding("rom_long", "Fetal", "alert", "Membranes ruptured for {this.hm(since)}",
+                        "ruptured at {this.hm(ruptured.first().at)}", "delivery within 18 hours of rupture", "{this.hm(since - 1080 min)} over",
+                        "Risk of infection for mother and baby: check her temperature and pulse, and give antibiotics if your protocol says so.",
+                        "Obstetrician", ruptured.first().at));
+                }
+            }
+        }
+
+        var exams = p.exams();
+        if (exams.length > 0) {
+            var e = exams.last();
+            var moulds = "moulding " + exams.map(o -> "{o.moulding}+").join(", ");
+            if (e.moulding == 3) {
+                out.append(this.finding("moulding_3", "Fetal", "danger", "Moulding 3+: the skull bones overlap and cannot be reduced",
+                    moulds, "0 or 1+", "3+",
+                    "Suspect cephalopelvic disproportion: do not start oxytocin, and call the obstetrician.",
+                    "Obstetrician", e.at));
+            } elseif (e.moulding == 2) {
+                out.append(this.finding("moulding_2", "Fetal", "watch", "Moulding 2+",
+                    moulds, "0 or 1+", "2+",
+                    "Watch progress and descent closely; 2+ with slow progress may be disproportion.", "Midwife", e.at));
+            }
+        }
+        return out;
+    }
 }
 
 // ---- contractions ------------------------------------------------------------------------------
-function Bool is_weak(Obs o) {
-    return o.per10 < 3 || o.duration < 40 s;
-}
-
-function List<Finding> contraction_findings(Labour l, List<Obs> obs, Report r) satisfies OXYTOCIN_SAFETY {
-    List<Finding> out = [];
-    var c = obs.filter(o -> o.contractions);
-    if (c.length == 0) {
+class ContractionReader extends Reader follows ChartReader {
+    function List<Finding> read(Partograph p, Report r) satisfies OXYTOCIN_SAFETY {
+        List<Finding> out = [];
+        var c = p.obs.filter(o -> o.contractions);
+        if (c.length == 0) {
+            return out;
+        }
+        var last = c.last();
+        var on_oxytocin = p.obs.last().on_oxytocin();
+        var risks = p.labour.risks;
+        var pattern = c.slice(max(0, c.length - 3), c.length).map(o -> "{o.per10} in 10 min, {o.duration}").join("; ");
+        if (last.per10 > 5) {
+            if (on_oxytocin) {
+                out.append(this.finding("hyperstimulation", "Contractions", "danger", "Too many contractions on oxytocin: {last.per10} in 10 minutes",
+                    pattern, "3 to 5 in 10 minutes", "{last.per10 - 5} too many",
+                    "Stop the oxytocin now, turn her onto her left side, and listen to the fetal heart. Call the obstetrician if the heart rate is abnormal.",
+                    "Obstetrician", last.at));
+            } else {
+                out.append(this.finding("tachysystole", "Contractions", "alert", "Contractions too frequent: {last.per10} in 10 minutes",
+                    pattern, "3 to 5 in 10 minutes", "{last.per10 - 5} too many",
+                    "Check for obstructed labour and for placental abruption (pain between contractions, bleeding), and watch the fetal heart.",
+                    "Midwife", last.at));
+            }
+        } elseif (last.weak() && (c.length < 2 || c[c.length - 2].weak())) {
+            if (r.behind() && r.phase == "active") {
+                var stop = r.has("obstructed") || p.obs.any(o -> o.exam && o.moulding == 3);
+                var advice = "";
+                if (stop) {
+                    advice = "Do not give oxytocin: there are signs of disproportion. Call the obstetrician.";
+                } elseif (risks.length > 0) {
+                    advice = "Oxytocin may be contraindicated (" + risks.join(", ") + "): ask the obstetrician before augmenting.";
+                } elseif (on_oxytocin) {
+                    advice = "Increase the oxytocin by your protocol's steps until there are 3 to 4 contractions in 10 minutes lasting over 40 seconds.";
+                } else {
+                    advice = "Rupture the membranes if they are intact. Consider oxytocin augmentation if there is no contraindication (grand multiparity, malpresentation, disproportion, two or more previous caesareans, placenta praevia).";
+                }
+                out.append(this.finding("weak_slow", "Contractions", "alert", "Weak contractions with slow progress",
+                    pattern, "3 to 4 in 10 minutes, each over 40 seconds", "{last.per10} in 10 minutes, {last.duration}", advice,
+                    stop || risks.length > 0 ? "Obstetrician" : "Midwife", last.at));
+            } else {
+                out.append(this.finding("weak", "Contractions", "watch", "Contractions weak: {last.per10} in 10 minutes, {last.duration}",
+                    pattern, "3 to 4 in 10 minutes, each over 40 seconds", "{max(0, 3 - last.per10)} fewer, or too short",
+                    "Keep watching: weak contractions matter when progress slows.", "Midwife", last.at));
+            }
+        } else {
+            out.append(this.finding("contractions_ok", "Contractions", "normal", "Contractions adequate: {last.per10} in 10 minutes, {last.duration}",
+                pattern, "3 to 5 in 10 minutes, each 40 to 60 seconds", "none", "Keep recording every 30 minutes.", "Midwife", last.at));
+        }
         return out;
     }
-    var last = c.last();
-    var on_oxytocin = obs.last().oxytocin > 0 IU/L;
-    var pattern = c.slice(max(0, c.length - 3), c.length).map(o -> "{o.per10} in 10 min, {o.duration}").join("; ");
-    if (last.per10 > 5) {
-        if (on_oxytocin) {
-            out.append(finding("hyperstimulation", "Contractions", "danger", "Too many contractions on oxytocin: {last.per10} in 10 minutes",
-                pattern, "3 to 5 in 10 minutes", "{last.per10 - 5} too many",
-                "Stop the oxytocin now, turn her onto her left side, and listen to the fetal heart. Call the obstetrician if the heart rate is abnormal.",
-                "Obstetrician", last.at));
-        } else {
-            out.append(finding("tachysystole", "Contractions", "alert", "Contractions too frequent: {last.per10} in 10 minutes",
-                pattern, "3 to 5 in 10 minutes", "{last.per10 - 5} too many",
-                "Check for obstructed labour and for placental abruption (pain between contractions, bleeding), and watch the fetal heart.",
-                "Midwife", last.at));
-        }
-    } elseif (is_weak(last) && (c.length < 2 || is_weak(c[c.length - 2]))) {
-        if (r.lag_hours > 0.05 && r.phase == "active") {
-            var stop = r.findings.any(f -> f.key == "obstructed") || obs.any(o -> o.exam && o.moulding == 3);
-            var advice = "";
-            if (stop) {
-                advice = "Do not give oxytocin: there are signs of disproportion. Call the obstetrician.";
-            } elseif (l.risks.length > 0) {
-                advice = "Oxytocin may be contraindicated (" + l.risks.join(", ") + "): ask the obstetrician before augmenting.";
-            } elseif (on_oxytocin) {
-                advice = "Increase the oxytocin by your protocol's steps until there are 3 to 4 contractions in 10 minutes lasting over 40 seconds.";
-            } else {
-                advice = "Rupture the membranes if they are intact. Consider oxytocin augmentation if there is no contraindication (grand multiparity, malpresentation, disproportion, two or more previous caesareans, placenta praevia).";
-            }
-            out.append(finding("weak_slow", "Contractions", "alert", "Weak contractions with slow progress",
-                pattern, "3 to 4 in 10 minutes, each over 40 seconds", "{last.per10} in 10 minutes, {last.duration}", advice,
-                stop || l.risks.length > 0 ? "Obstetrician" : "Midwife", last.at));
-        } else {
-            out.append(finding("weak", "Contractions", "watch", "Contractions weak: {last.per10} in 10 minutes, {last.duration}",
-                pattern, "3 to 4 in 10 minutes, each over 40 seconds", "{max(0, 3 - last.per10)} fewer, or too short",
-                "Keep watching: weak contractions matter when progress slows.", "Midwife", last.at));
-        }
-    } else {
-        out.append(finding("contractions_ok", "Contractions", "normal", "Contractions adequate: {last.per10} in 10 minutes, {last.duration}",
-            pattern, "3 to 5 in 10 minutes, each 40 to 60 seconds", "none", "Keep recording every 30 minutes.", "Midwife", last.at));
-    }
-    return out;
 }
 
 // ---- the mother -------------------------------------------------------------------------------
-function List<Finding> maternal_findings(List<Obs> obs, Report r) satisfies MATERNAL_DANGER {
-    List<Finding> out = [];
-    var p = obs.filter(o -> o.pulse_taken);
-    var b = obs.filter(o -> o.bp);
-    var t = obs.filter(o -> o.temp_taken);
-    var u = obs.filter(o -> o.urine);
-    var f = obs.filter(o -> o.fetal);
-    var protein = u.length > 0 ? plus_count(u.last().protein) : 0;
-    var fast_pulse = p.length > 0 && p.last().pulse > 100 bpm;
-    var fast_fhr = f.length > 0 && f.last().fhr > FHR_HIGH;
-    var temps = "temperature " + t.map(o -> "{o.temp}").join(", ");
-    var pulses = "pulse " + p.slice(max(0, p.length - 4), p.length).map(o -> "{round(o.pulse / 1 bpm)}").join(", ");
-    var acetones = "acetone " + u.map(o -> o.acetone == "" ? "-" : o.acetone).join(", ");
+class MaternalReader extends Reader follows ChartReader {
+    function List<Finding> read(Partograph p, Report r) satisfies MATERNAL_DANGER {
+        List<Finding> out = [];
+        var pu = p.obs.filter(o -> o.pulse_taken);
+        var b = p.obs.filter(o -> o.bp);
+        var t = p.obs.filter(o -> o.temp_taken);
+        var u = p.obs.filter(o -> o.urine);
+        var f = p.hearts();
+        var protein = u.length > 0 ? this.pluses(u.last().protein) : 0;
+        var fast_pulse = pu.length > 0 && pu.last().pulse > 100 bpm;
+        var fast_fhr = f.length > 0 && f.last().fhr > FHR_HIGH;
+        var temps = "temperature " + t.map(o -> "{o.temp}").join(", ");
+        var pulses = "pulse " + pu.slice(max(0, pu.length - 4), pu.length).map(o -> "{round(o.pulse / 1 bpm)}").join(", ");
+        var acetones = "acetone " + u.map(o -> o.acetone == "" ? "-" : o.acetone).join(", ");
 
-    if (b.length > 0) {
-        var bp = b.last();
-        var reading = "{round(bp.systolic / 1 mmHg)}/{round(bp.diastolic / 1 mmHg)} mmHg";
-        var history = b.map(o -> "{round(o.systolic / 1 mmHg)}/{round(o.diastolic / 1 mmHg)}").join(", ");
-        if (bp.systolic < 90 mmHg) {
-            out.append(finding("shock", "Maternal", "danger", "Low blood pressure: {reading}", history, "systolic 90 mmHg or more",
-                "{90 mmHg - bp.systolic} below", "Look for bleeding (abruption, rupture). Lie her flat on her left side, two large IV lines, fluids, and call the obstetrician now.",
-                "Obstetrician", bp.at));
-        } elseif (bp.systolic >= 160 mmHg || bp.diastolic >= 110 mmHg) {
-            out.append(finding("severe_hypertension", "Maternal", "danger", "Severe hypertension: {reading}", history, "below 140/90 mmHg",
-                "{max(0 mmHg, bp.systolic - 140 mmHg)} systolic, {max(0 mmHg, bp.diastolic - 90 mmHg)} diastolic over",
-                "Give an antihypertensive and magnesium sulfate by your protocol, ask about headache and vision, check the reflexes, and call the obstetrician now.",
-                "Obstetrician", bp.at));
-        } elseif ((bp.systolic >= 140 mmHg || bp.diastolic >= 90 mmHg) && protein >= 2) {
-            out.append(finding("pre_eclampsia", "Maternal", "danger", "Pre-eclampsia: {reading} with protein {u.last().protein}", history,
-                "below 140/90 mmHg and no protein", "hypertension with proteinuria",
-                "Call the obstetrician: magnesium sulfate by protocol, blood pressure every 15 minutes, watch for headache, vision changes and fits.",
-                "Obstetrician", bp.at));
-        } elseif (bp.systolic >= 140 mmHg || bp.diastolic >= 90 mmHg) {
-            out.append(finding("hypertension", "Maternal", "alert", "High blood pressure: {reading}", history, "below 140/90 mmHg",
-                "{max(0 mmHg, bp.systolic - 140 mmHg)} systolic, {max(0 mmHg, bp.diastolic - 90 mmHg)} diastolic over",
-                "Repeat in 15 minutes, test the urine for protein, and inform the obstetrician.", "Midwife", bp.at));
+        if (b.length > 0) {
+            var bp = b.last();
+            var reading = "{round(bp.systolic / 1 mmHg)}/{round(bp.diastolic / 1 mmHg)} mmHg";
+            var history = b.map(o -> "{round(o.systolic / 1 mmHg)}/{round(o.diastolic / 1 mmHg)}").join(", ");
+            if (bp.systolic < 90 mmHg) {
+                out.append(this.finding("shock", "Maternal", "danger", "Low blood pressure: {reading}", history, "systolic 90 mmHg or more",
+                    "{90 mmHg - bp.systolic} below", "Look for bleeding (abruption, rupture). Lie her flat on her left side, two large IV lines, fluids, and call the obstetrician now.",
+                    "Obstetrician", bp.at));
+            } elseif (bp.systolic >= 160 mmHg || bp.diastolic >= 110 mmHg) {
+                out.append(this.finding("severe_hypertension", "Maternal", "danger", "Severe hypertension: {reading}", history, "below 140/90 mmHg",
+                    "{max(0 mmHg, bp.systolic - 140 mmHg)} systolic, {max(0 mmHg, bp.diastolic - 90 mmHg)} diastolic over",
+                    "Give an antihypertensive and magnesium sulfate by your protocol, ask about headache and vision, check the reflexes, and call the obstetrician now.",
+                    "Obstetrician", bp.at));
+            } elseif ((bp.systolic >= 140 mmHg || bp.diastolic >= 90 mmHg) && protein >= 2) {
+                out.append(this.finding("pre_eclampsia", "Maternal", "danger", "Pre-eclampsia: {reading} with protein {u.last().protein}", history,
+                    "below 140/90 mmHg and no protein", "hypertension with proteinuria",
+                    "Call the obstetrician: magnesium sulfate by protocol, blood pressure every 15 minutes, watch for headache, vision changes and fits.",
+                    "Obstetrician", bp.at));
+            } elseif (bp.systolic >= 140 mmHg || bp.diastolic >= 90 mmHg) {
+                out.append(this.finding("hypertension", "Maternal", "alert", "High blood pressure: {reading}", history, "below 140/90 mmHg",
+                    "{max(0 mmHg, bp.systolic - 140 mmHg)} systolic, {max(0 mmHg, bp.diastolic - 90 mmHg)} diastolic over",
+                    "Repeat in 15 minutes, test the urine for protein, and inform the obstetrician.", "Midwife", bp.at));
+            }
         }
+        if (t.length > 0) {
+            var temp = t.last();
+            if (temp.temp >= 38 degC && (fast_fhr || fast_pulse)) {
+                out.append(this.finding("chorioamnionitis", "Maternal", "danger", "Signs of infection in labour: {temp.temp} with a fast heart rate",
+                    temps + "; " + (fast_fhr ? "fetal heart {f.last().fhr}" : "pulse {pu.last().pulse}"),
+                    "below 37.5 degC", "{temp.temp - 37.5 degC} over",
+                    "Suspected chorioamnionitis: antibiotics by your protocol, paracetamol, IV fluids, and call the obstetrician to plan delivery.",
+                    "Obstetrician", temp.at));
+            } elseif (temp.temp >= 38 degC) {
+                out.append(this.finding("fever", "Maternal", "alert", "Fever: {temp.temp}", temps,
+                    "below 37.5 degC", "{temp.temp - 37.5 degC} over", "Look for the cause, give paracetamol and fluids, check the pulse and the fetal heart every 15 minutes, and inform the obstetrician.",
+                    "Midwife", temp.at));
+            } elseif (temp.temp >= 37.5 degC) {
+                out.append(this.finding("warm", "Maternal", "watch", "Temperature raised: {temp.temp}", temps,
+                    "below 37.5 degC", "{temp.temp - 37.5 degC} over", "Check again in an hour, and encourage fluids.", "Midwife", temp.at));
+            }
+        }
+        if (pu.length > 0) {
+            var pl = pu.last();
+            if (pl.pulse > 120 bpm) {
+                out.append(this.finding("pulse_120", "Maternal", "danger", "Maternal pulse very fast: {pl.pulse}", pulses,
+                    "60 to 100 bpm", "{pl.pulse - 100 bpm} over", "Look for bleeding, infection, dehydration or pain. Check the blood pressure now and call the obstetrician.",
+                    "Obstetrician", pl.at));
+            } elseif (pl.pulse > 100 bpm) {
+                out.append(this.finding("tachycardia", "Maternal", "alert", "Maternal pulse fast: {pl.pulse}", pulses,
+                    "60 to 100 bpm", "{pl.pulse - 100 bpm} over", "Check for fever, dehydration, bleeding and pain; give fluids, and recheck in 15 minutes.",
+                    "Midwife", pl.at));
+            } elseif (pu.length >= 3 && pl.pulse - pu[pu.length - 3].pulse >= 15 bpm) {
+                out.append(this.finding("pulse_rising", "Maternal", "watch", "Maternal pulse rising: {pu[pu.length - 3].pulse} to {pl.pulse}",
+                    "the last three readings", "a steady pulse", "{pl.pulse - pu[pu.length - 3].pulse} faster", "Watch for fever, dehydration and bleeding.",
+                    "Midwife", pu[pu.length - 3].at));
+            }
+        }
+        if (u.length > 0) {
+            var ul = u.last();
+            var ketones = this.pluses(ul.acetone);
+            if (ketones >= 1) {
+                var tired = fast_pulse && r.behind();
+                out.append(this.finding(tired ? "exhaustion" : "ketones", "Maternal", tired || ketones >= 2 ? "alert" : "watch",
+                    tired ? "Signs of maternal exhaustion: ketones, a fast pulse and slow progress" : "Ketones in the urine: {ul.acetone}",
+                    acetones, "no ketones", "acetone {ul.acetone}",
+                    "She is running out of energy: encourage drinking and eating, or give IV dextrose-saline by your protocol." + (tired ? " Inform the obstetrician." : ""),
+                    tired ? "Obstetrician" : "Midwife", ul.at));
+            }
+            if (protein >= 2 && b.length > 0 && b.last().systolic < 140 mmHg && b.last().diastolic < 90 mmHg) {
+                out.append(this.finding("protein", "Maternal", "watch", "Protein in the urine: {ul.protein}", "protein {ul.protein} at {this.hm(ul.at)}",
+                    "no protein", "protein {ul.protein}", "Check the blood pressure more often.", "Midwife", ul.at));
+            }
+        }
+        return out;
     }
-    if (t.length > 0) {
-        var temp = t.last();
-        if (temp.temp >= 38 degC && (fast_fhr || fast_pulse)) {
-            out.append(finding("chorioamnionitis", "Maternal", "danger", "Signs of infection in labour: {temp.temp} with a fast heart rate",
-                temps + "; " + (fast_fhr ? "fetal heart {f.last().fhr}" : "pulse {p.last().pulse}"),
-                "below 37.5 degC", "{temp.temp - 37.5 degC} over",
-                "Suspected chorioamnionitis: antibiotics by your protocol, paracetamol, IV fluids, and call the obstetrician to plan delivery.",
-                "Obstetrician", temp.at));
-        } elseif (temp.temp >= 38 degC) {
-            out.append(finding("fever", "Maternal", "alert", "Fever: {temp.temp}", temps,
-                "below 37.5 degC", "{temp.temp - 37.5 degC} over", "Look for the cause, give paracetamol and fluids, check the pulse and the fetal heart every 15 minutes, and inform the obstetrician.",
-                "Midwife", temp.at));
-        } elseif (temp.temp >= 37.5 degC) {
-            out.append(finding("warm", "Maternal", "watch", "Temperature raised: {temp.temp}", temps,
-                "below 37.5 degC", "{temp.temp - 37.5 degC} over", "Check again in an hour, and encourage fluids.", "Midwife", temp.at));
-        }
-    }
-    if (p.length > 0) {
-        var pl = p.last();
-        if (pl.pulse > 120 bpm) {
-            out.append(finding("pulse_120", "Maternal", "danger", "Maternal pulse very fast: {pl.pulse}", pulses,
-                "60 to 100 bpm", "{pl.pulse - 100 bpm} over", "Look for bleeding, infection, dehydration or pain. Check the blood pressure now and call the obstetrician.",
-                "Obstetrician", pl.at));
-        } elseif (pl.pulse > 100 bpm) {
-            out.append(finding("tachycardia", "Maternal", "alert", "Maternal pulse fast: {pl.pulse}", pulses,
-                "60 to 100 bpm", "{pl.pulse - 100 bpm} over", "Check for fever, dehydration, bleeding and pain; give fluids, and recheck in 15 minutes.",
-                "Midwife", pl.at));
-        } elseif (p.length >= 3 && pl.pulse - p[p.length - 3].pulse >= 15 bpm) {
-            out.append(finding("pulse_rising", "Maternal", "watch", "Maternal pulse rising: {p[p.length - 3].pulse} to {pl.pulse}",
-                "the last three readings", "a steady pulse", "{pl.pulse - p[p.length - 3].pulse} faster", "Watch for fever, dehydration and bleeding.",
-                "Midwife", p[p.length - 3].at));
-        }
-    }
-    if (u.length > 0) {
-        var ul = u.last();
-        var ketones = plus_count(ul.acetone);
-        if (ketones >= 1) {
-            var tired = fast_pulse && r.lag_hours > 0.05;
-            out.append(finding(tired ? "exhaustion" : "ketones", "Maternal", tired || ketones >= 2 ? "alert" : "watch",
-                tired ? "Signs of maternal exhaustion: ketones, a fast pulse and slow progress" : "Ketones in the urine: {ul.acetone}",
-                acetones, "no ketones", "acetone {ul.acetone}",
-                "She is running out of energy: encourage drinking and eating, or give IV dextrose-saline by your protocol." + (tired ? " Inform the obstetrician." : ""),
-                tired ? "Obstetrician" : "Midwife", ul.at));
-        }
-        if (protein >= 2 && b.length > 0 && b.last().systolic < 140 mmHg && b.last().diastolic < 90 mmHg) {
-            out.append(finding("protein", "Maternal", "watch", "Protein in the urine: {ul.protein}", "protein {ul.protein} at {hm(ul.at)}",
-                "no protein", "protein {ul.protein}", "Check the blood pressure more often.", "Midwife", ul.at));
-        }
-    }
-    return out;
 }
 
 // ---- what is due, and what is late -------------------------------------------------------------
-function List<Due> due_list(List<Obs> obs, min now) satisfies OVERDUE {
-    List<Due> out = [];
-    if (obs.length == 0) {
+class ScheduleReader extends Reader follows ChartReader {
+    function List<Finding> read(Partograph p, Report r) satisfies OVERDUE {
+        List<Finding> out = [];
+        r.due = this.due_list(p);
+        foreach (r.due as $d) {
+            if (d.overdue && p.labour.in_labour() && (d.what == "fetal heart" || d.what == "vaginal examination")) {
+                out.append(this.finding("late_" + d.what.replace_all(" ", "_"), "Observations", "watch",
+                    "The {d.what} is overdue by {this.hm(p.now - d.at)}", "due at {this.hm(d.at)}",
+                    d.what == "fetal heart" ? "every 30 minutes (every 15 when abnormal)" : "every 4 hours", "{this.hm(p.now - d.at)} late",
+                    "Do it now and record it.", "Midwife", d.at));
+            }
+        }
         return out;
     }
-    var start = obs.first().at;
-    var f = obs.filter(o -> o.fetal);
-    var fhr_every = f.length > 0 && fhr_abnormal(f.last().fhr) ? 15 min : 30 min;
-    out.append(next_due("fetal heart", f, fhr_every, start, now));
-    out.append(next_due("contractions", obs.filter(o -> o.contractions), 30 min, start, now));
-    out.append(next_due("maternal pulse", obs.filter(o -> o.pulse_taken), 30 min, start, now));
-    out.append(next_due("vaginal examination", obs.filter(o -> o.exam), 240 min, start, now));
-    out.append(next_due("blood pressure", obs.filter(o -> o.bp), 240 min, start, now));
-    out.append(next_due("temperature", obs.filter(o -> o.temp_taken), 240 min, start, now));
-    return out;
-}
 
-function Due next_due(String what, List<Obs> done, min every, min start, min now) {
-    var at = done.length > 0 ? done.last().at + every : start;
-    return new Due(what: what, at: at, overdue: now > at + 5 min);
+    private function List<Due> due_list(Partograph p) {
+        List<Due> out = [];
+        if (p.obs.length == 0) {
+            return out;
+        }
+        var start = p.obs.first().at;
+        var f = p.hearts();
+        var fhr_every = f.length > 0 && f.last().fhr_abnormal() ? 15 min : 30 min;
+        out.append(this.next_due("fetal heart", f, fhr_every, start, p.now));
+        out.append(this.next_due("contractions", p.obs.filter(o -> o.contractions), 30 min, start, p.now));
+        out.append(this.next_due("maternal pulse", p.obs.filter(o -> o.pulse_taken), 30 min, start, p.now));
+        out.append(this.next_due("vaginal examination", p.exams(), 240 min, start, p.now));
+        out.append(this.next_due("blood pressure", p.obs.filter(o -> o.bp), 240 min, start, p.now));
+        out.append(this.next_due("temperature", p.obs.filter(o -> o.temp_taken), 240 min, start, p.now));
+        return out;
+    }
+
+    private function Due next_due(String what, List<Obs> done, min every, min start, min now) {
+        var at = done.length > 0 ? done.last().at + every : start;
+        return new Due(what: what, at: at, overdue: now > at + 5 min);
+    }
 }
 
 // ---- the whole chart -------------------------------------------------------------------------
-function Report analyse(Labour l, String id, List<Obs> all, min now) satisfies SERIES_NOT_SNAPSHOT {
-    var obs = in_order(all, now);
-    var r = progress(l, id, obs, now);
-    foreach (fetal_findings(obs, now) as $f) {
-        r.findings.append(f);
-    }
-    foreach (contraction_findings(l, obs, r) as $f) {
-        r.findings.append(f);
-    }
-    foreach (maternal_findings(obs, r) as $f) {
-        r.findings.append(f);
-    }
-    r.due = due_list(obs, now);
-    foreach (r.due as $d) {
-        if (d.overdue && l.state == "in labour" && (d.what == "fetal heart" || d.what == "vaginal examination")) {
-            r.findings.append(finding("late_" + d.what.replace_all(" ", "_"), "Observations", "watch",
-                "The {d.what} is overdue by {hm(now - d.at)}", "due at {hm(d.at)}",
-                d.what == "fetal heart" ? "every 30 minutes (every 15 when abnormal)" : "every 4 hours", "{hm(now - d.at)} late",
-                "Do it now and record it.", "Midwife", d.at));
-        }
-    }
-    r.findings.sort_by(f -> 0 - rank(f.level));
-    var worst = r.findings.length > 0 ? r.findings.first().level : "normal";
-    r.level = worst;
-    var top = r.findings.filter(f -> rank(f.level) >= 2).map(f -> f.title);
-    r.summary = top.length > 0 ? top.join("; ") : (obs.length == 0 ? "no assessments yet" : "no danger signs");
-    return r;
-}
+// One woman's partograph at one moment. It holds the series, not one snapshot, and asks each
+// reader in turn: progress first, because the others look at how far behind labour is.
+class Partograph {
+    Labour labour;
+    String id;
+    List<Obs> all;           // every assessment saved for her
+    min now;                 // minutes after admission
+    List<Obs> obs = [];      // the assessments up to now, oldest first (filled in by analyse)
 
-// Which danger signs need a new call: the danger findings not already called and still open.
-function List<Finding> new_calls(Report r, List<String> open_keys) satisfies DOCTOR_CALL {
-    return r.findings.filter(f -> f.level == "danger" && !open_keys.contains(f.key));
+    function List<Obs> exams() {
+        return this.obs.filter(o -> o.exam);
+    }
+
+    function List<Obs> hearts() {
+        return this.obs.filter(o -> o.fetal);
+    }
+
+    function Report analyse() satisfies SERIES_NOT_SNAPSHOT {
+        var upto = this.all.filter(o -> o.at <= this.now);
+        upto.sort_by(o -> o.at);
+        this.obs = upto;
+        var r = new Report(labour: this.id, phase: "not started", level: "normal", summary: "", active: false, chart_zero: 0 min,
+                           dilatation: 0 cm, lag_hours: 0, rate: 0 cm/h, next_exam: 0 min, expected_dilatation: 0 cm,
+                           findings: [], due: []);
+        List<ChartReader> readers = [new ProgressReader(), new FetalReader(), new ContractionReader(),
+                                     new MaternalReader(), new ScheduleReader()];
+        foreach (readers as $reader) {
+            foreach (reader.read(this, r) as $f) {
+                r.findings.append(f);
+            }
+        }
+        return r.finish(this.obs.length);
+    }
 }
 
 // ---- sample labours (made-up women, for the demo and the tests) --------------------------------
-// One routine snapshot every 30 minutes: fetal heart, liquor, contractions, maternal pulse.
-function List<Obs> routine(List<Number> fhr, List<Number> per10, List<Number> secs, List<Number> mpulse,
-                           int rupture_at, String liquor) {
-    List<Obs> out = [];
-    for (int i = 0; i < fhr.length; i++) {
-        var lq = i < rupture_at ? "I" : liquor;
-        out.append(new Obs(at: i * 30 min, fetal: true, fhr: fhr[i] * 1 bpm, liquor: lq, contractions: true,
-                           per10: per10[i], duration: secs[i] * 1 s, pulse_taken: true, pulse: mpulse[i] * 1 bpm));
+class Samples {
+    List<String> names = ["normal", "prolonged", "distress", "maternal"];
+
+    function Labour woman(String name) {
+        return match name {
+            "normal" -> new Labour(name: "Abena Mensah", hospital_number: "KATH-24-0193", bed: "Labour 1", age: 26, gravida: 2, para: 1,
+                                   gestation: 39 weeks, admitted_at: 0 min, risks: [])
+            "prolonged" -> new Labour(name: "Akosua Owusu", hospital_number: "KATH-24-0207", bed: "Labour 2", age: 19, gravida: 1, para: 0,
+                                      gestation: 41 weeks, admitted_at: 0 min, risks: [])
+            "distress" -> new Labour(name: "Efua Asante", hospital_number: "KATH-24-0211", bed: "Labour 3", age: 31, gravida: 3, para: 2,
+                                     gestation: 40 weeks, admitted_at: 0 min, risks: [])
+            else -> new Labour(name: "Yaa Boateng", hospital_number: "KATH-24-0215", bed: "Labour 4", age: 35, gravida: 4, para: 3,
+                               gestation: 38 weeks, admitted_at: 0 min, risks: ["previous caesarean"])
+        };
     }
-    return out;
-}
 
-function Obs exam(Obs o, cm dil, int descent, int moulding) {
-    o.exam = true;
-    o.dilatation = dil;
-    o.descent = descent;
-    o.moulding = moulding;
-    return o;
-}
-
-function Obs vitals(Obs o, mmHg sys, mmHg dia, degC temp, String protein, String acetone, mL urine) {
-    o.bp = true;
-    o.systolic = sys;
-    o.diastolic = dia;
-    o.temp_taken = true;
-    o.temp = temp;
-    o.urine = true;
-    o.protein = protein;
-    o.acetone = acetone;
-    o.urine_volume = urine;
-    return o;
-}
-
-function Obs oxytocin(Obs o, IU/L conc, gtt/min rate) {
-    o.oxytocin = conc;
-    o.drops = rate;
-    o.drugs = o.drugs == "" ? "oxytocin" : o.drugs;
-    return o;
-}
-
-function Labour sample_woman(String name) {
-    var risks = name == "prolonged" ? ["first baby"] : [];
-    return match name {
-        "normal" -> new Labour(name: "Abena Mensah", hospital_number: "KATH-24-0193", bed: "Labour 1", age: 26, gravida: 2, para: 1,
-                               gestation: 39 weeks, admitted_at: 0 min, risks: [])
-        "prolonged" -> new Labour(name: "Akosua Owusu", hospital_number: "KATH-24-0207", bed: "Labour 2", age: 19, gravida: 1, para: 0,
-                                  gestation: 41 weeks, admitted_at: 0 min, risks: [])
-        "distress" -> new Labour(name: "Efua Asante", hospital_number: "KATH-24-0211", bed: "Labour 3", age: 31, gravida: 3, para: 2,
-                                 gestation: 40 weeks, admitted_at: 0 min, risks: [])
-        else -> new Labour(name: "Yaa Boateng", hospital_number: "KATH-24-0215", bed: "Labour 4", age: 35, gravida: 4, para: 3,
-                           gestation: 38 weeks, admitted_at: 0 min, risks: ["previous caesarean"])
-    };
-}
-
-function List<Obs> sample_obs(String name) {
-    if (name == "normal") {
-        var s = routine([136, 140, 138, 142, 139, 144, 141, 138, 143, 140, 146, 142, 138],
-                        [3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5], [40, 40, 45, 45, 45, 50, 50, 50, 50, 50, 55, 55, 55],
-                        [82, 84, 84, 86, 85, 88, 86, 87, 88, 90, 90, 92, 90], 4, "C");
-        exam(vitals(s[0], 118 mmHg, 76 mmHg, 36.8 degC, "-", "-", 200 mL), 4 cm, 4, 0);
-        exam(vitals(s[8], 122 mmHg, 78 mmHg, 37.0 degC, "-", "-", 150 mL), 8 cm, 2, 0);
-        exam(s[12], 10 cm, 1, 1);
-        return s;
-    }
-    if (name == "prolonged") {
-        var s = routine([138, 140, 136, 140, 142, 138, 140, 144, 142, 146, 144, 148, 146, 150, 148, 152, 150, 154, 152, 156, 154, 158, 156, 158, 160],
-                        [2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4],
-                        [25, 25, 30, 30, 30, 30, 30, 30, 30, 40, 40, 40, 40, 45, 45, 45, 45, 45, 45, 50, 50, 50, 50, 50, 50],
-                        [84, 86, 86, 88, 88, 90, 90, 92, 92, 94, 94, 96, 96, 98, 98, 100, 100, 102, 102, 104, 104, 106, 106, 108, 110], 8, "C");
-        exam(vitals(s[0], 116 mmHg, 74 mmHg, 36.9 degC, "-", "-", 250 mL), 4 cm, 4, 0);
-        exam(vitals(s[8], 120 mmHg, 76 mmHg, 37.1 degC, "-", "+", 120 mL), 5 cm, 4, 1);
-        for (int i = 9; i < 25; i++) {
-            oxytocin(s[i], 10 IU/L, (10 + min(i - 9, 6) * 5) * 1 gtt/min);
+    function List<Obs> assessments(String name) {
+        if (name == "normal") {
+            var s = this.routine([136, 140, 138, 142, 139, 144, 141, 138, 143, 140, 146, 142, 138],
+                                 [3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5], [40, 40, 45, 45, 45, 50, 50, 50, 50, 50, 55, 55, 55],
+                                 [82, 84, 84, 86, 85, 88, 86, 87, 88, 90, 90, 92, 90], 4, "C");
+            s[0].with_vitals(118 mmHg, 76 mmHg, 36.8 degC, "-", "-", 200 mL).with_exam(4 cm, 4, 0);
+            s[8].with_vitals(122 mmHg, 78 mmHg, 37.0 degC, "-", "-", 150 mL).with_exam(8 cm, 2, 0);
+            s[12].with_exam(10 cm, 1, 1);
+            return s;
         }
-        exam(vitals(s[16], 124 mmHg, 80 mmHg, 37.4 degC, "-", "++", 80 mL), 6 cm, 3, 2);
-        exam(vitals(s[24], 126 mmHg, 82 mmHg, 37.6 degC, "-", "++", 60 mL), 6 cm, 3, 3);
+        if (name == "prolonged") {
+            var s = this.routine([138, 140, 136, 140, 142, 138, 140, 144, 142, 146, 144, 148, 146, 150, 148, 152, 150, 154, 152, 156, 154, 158, 156, 158, 160],
+                                 [2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4],
+                                 [25, 25, 30, 30, 30, 30, 30, 30, 30, 40, 40, 40, 40, 45, 45, 45, 45, 45, 45, 50, 50, 50, 50, 50, 50],
+                                 [84, 86, 86, 88, 88, 90, 90, 92, 92, 94, 94, 96, 96, 98, 98, 100, 100, 102, 102, 104, 104, 106, 106, 108, 110], 8, "C");
+            s[0].with_vitals(116 mmHg, 74 mmHg, 36.9 degC, "-", "-", 250 mL).with_exam(4 cm, 4, 0);
+            s[8].with_vitals(120 mmHg, 76 mmHg, 37.1 degC, "-", "+", 120 mL).with_exam(5 cm, 4, 1);
+            for (int i = 9; i < 25; i++) {
+                s[i].with_oxytocin(10 IU/L, (10 + min(i - 9, 6) * 5) * 1 gtt/min);
+            }
+            s[16].with_vitals(124 mmHg, 80 mmHg, 37.4 degC, "-", "++", 80 mL).with_exam(6 cm, 3, 2);
+            s[24].with_vitals(126 mmHg, 82 mmHg, 37.6 degC, "-", "++", 60 mL).with_exam(6 cm, 3, 3);
+            return s;
+        }
+        if (name == "distress") {
+            var s = this.routine([140, 142, 144, 146, 150, 152, 156, 158, 164, 168, 172, 174],
+                                 [3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5], [40, 45, 45, 45, 50, 50, 50, 50, 55, 55, 55, 55],
+                                 [86, 88, 88, 90, 90, 92, 92, 94, 96, 96, 98, 98], 5, "M");
+            s[0].with_vitals(120 mmHg, 78 mmHg, 37.0 degC, "-", "-", 180 mL).with_exam(5 cm, 4, 0);
+            s[8].with_vitals(122 mmHg, 80 mmHg, 37.2 degC, "-", "-", 120 mL).with_exam(9 cm, 2, 1);
+            return s;
+        }
+        var s = this.routine([142, 144, 146, 148, 150, 154, 158, 162, 166, 168],
+                             [3, 3, 4, 4, 4, 4, 4, 4, 4, 4], [40, 40, 45, 45, 45, 50, 50, 50, 50, 50],
+                             [88, 90, 92, 94, 98, 102, 106, 110, 112, 116], 2, "C");
+        s[0].with_vitals(142 mmHg, 92 mmHg, 37.2 degC, "+", "-", 150 mL).with_exam(4 cm, 4, 0);
+        s[4].with_vitals(152 mmHg, 98 mmHg, 37.8 degC, "++", "-", 100 mL);
+        s[8].with_vitals(164 mmHg, 112 mmHg, 38.4 degC, "++", "+", 60 mL).with_exam(8 cm, 2, 1);
         return s;
     }
-    if (name == "distress") {
-        var s = routine([140, 142, 144, 146, 150, 152, 156, 158, 164, 168, 172, 174],
-                        [3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5], [40, 45, 45, 45, 50, 50, 50, 50, 55, 55, 55, 55],
-                        [86, 88, 88, 90, 90, 92, 92, 94, 96, 96, 98, 98], 5, "M");
-        exam(vitals(s[0], 120 mmHg, 78 mmHg, 37.0 degC, "-", "-", 180 mL), 5 cm, 4, 0);
-        exam(vitals(s[8], 122 mmHg, 80 mmHg, 37.2 degC, "-", "-", 120 mL), 9 cm, 2, 1);
-        return s;
+
+    // One routine snapshot every 30 minutes: fetal heart, liquor, contractions, maternal pulse.
+    private function List<Obs> routine(List<Number> fhr, List<Number> per10, List<Number> secs, List<Number> mpulse,
+                                       int rupture_at, String liquor) {
+        List<Obs> out = [];
+        for (int i = 0; i < fhr.length; i++) {
+            var lq = i < rupture_at ? "I" : liquor;
+            out.append(new Obs(at: i * 30 min, fetal: true, fhr: fhr[i] * 1 bpm, liquor: lq, contractions: true,
+                               per10: per10[i], duration: secs[i] * 1 s, pulse_taken: true, pulse: mpulse[i] * 1 bpm));
+        }
+        return out;
     }
-    var s = routine([142, 144, 146, 148, 150, 154, 158, 162, 166, 168],
-                    [3, 3, 4, 4, 4, 4, 4, 4, 4, 4], [40, 40, 45, 45, 45, 50, 50, 50, 50, 50],
-                    [88, 90, 92, 94, 98, 102, 106, 110, 112, 116], 2, "C");
-    exam(vitals(s[0], 142 mmHg, 92 mmHg, 37.2 degC, "+", "-", 150 mL), 4 cm, 4, 0);
-    vitals(s[4], 152 mmHg, 98 mmHg, 37.8 degC, "++", "-", 100 mL);
-    exam(vitals(s[8], 164 mmHg, 112 mmHg, 38.4 degC, "++", "+", 60 mL), 8 cm, 2, 1);
-    return s;
 }
 
-const List<String> SAMPLES = ["normal", "prolonged", "distress", "maternal"];
-
-// ---- the web service (pulse serve): the partograph page in web/ calls these -------------------
+// ---- the labour ward: saved records, the board and the doctor calls ----------------------------
 records("epart.db");
 
 class BoardRow {
@@ -708,196 +790,236 @@ class Chart {
     List<DoctorCall> calls;
 }
 
-function List<Obs> obs_of(String id) {
-    var mine = find(Obs).filter(o -> o.labour == id);
-    mine.sort_by(o -> o.at);
-    return mine;
-}
-
-function List<DoctorCall> open_calls(String id) {
-    return find(DoctorCall).filter(c -> c.labour == id && c.open);
-}
-
-function List<DoctorCall> with_refs(List<DoctorCall> calls) {
-    foreach (calls as $c) {
-        c.ref = id_of(c);
+class Ward {
+    function String admit(Labour labour) {
+        save(labour);
+        return id_of(labour);
     }
-    return calls;
+
+    function List<BoardRow> board(min clock) {
+        List<BoardRow> rows = [];
+        foreach (find(Labour) as $l) {
+            var id = id_of(l);
+            var r = l.read(id, this.obs_of(id), clock - l.admitted_at);
+            rows.append(new BoardRow(id: id, name: l.name, bed: l.bed, gravida: l.gravida, para: l.para, admitted_at: l.admitted_at,
+                                     state: l.state, phase: r.phase, level: l.in_labour() ? r.level : "normal",
+                                     summary: r.summary, dilatation: r.dilatation, open_calls: this.open_calls(id).length));
+        }
+        return rows;
+    }
+
+    function Chart chart(String labour, min clock) {
+        Labour l = find_by_id(Labour, labour);
+        var obs = this.obs_of(labour);
+        var who = obs.map(o -> versions_of(o).first());
+        return new Chart(id: labour, labour: l, obs: obs, recorded_by: who, report: l.read(labour, obs, clock - l.admitted_at),
+                         calls: this.with_refs(find(DoctorCall).filter(c -> c.labour == labour)));
+    }
+
+    // Save one assessment, read the whole chart again, and call the obstetrician for each new danger sign.
+    function Report record(String labour, Obs snapshot, min clock) {
+        Labour l = find_by_id(Labour, labour);
+        var now = clock - l.admitted_at;
+        require snapshot.at <= now + 10 min else "an assessment cannot be in the future";
+        snapshot.labour = labour;
+        save(snapshot);
+        var r = l.read(labour, this.obs_of(labour), max(now, snapshot.at));
+        var open_keys = this.open_calls(labour).map(c -> c.key);
+        foreach (this.new_calls(r, open_keys) as $f) {
+            save(new DoctorCall(labour: labour, bed: l.bed, key: f.key, title: f.title, advice: f.advice, raised_at: clock));
+            alert("{l.bed}: {f.title}", level: "critical", key: "{labour}:{f.key}");
+        }
+        return r;
+    }
+
+    // Which danger signs need a new call: the danger findings not already called and still open.
+    function List<Finding> new_calls(Report r, List<String> open_keys) satisfies DOCTOR_CALL {
+        return r.findings.filter(f -> f.level == "danger" && !open_keys.contains(f.key));
+    }
+
+    function List<DoctorCall> calls() {
+        var open = find(DoctorCall).filter(c -> c.open);
+        open.sort_by(c -> 0 - c.raised_at / 1 min);
+        return this.with_refs(open);
+    }
+
+    function DoctorCall acknowledge(String call, String note) {
+        DoctorCall c = find_by_id(DoctorCall, call);
+        c.acknowledge(note);
+        save(c);
+        clear_alert("{c.labour}:{c.key}");
+        c.ref = call;
+        return c;
+    }
+
+    function String set_state(String labour, String state) {
+        require state == "in labour" || state == "delivered" || state == "transferred" else "state is in labour, delivered or transferred";
+        Labour l = find_by_id(Labour, labour);
+        l.state = state;
+        save(l);
+        return state;
+    }
+
+    private function List<Obs> obs_of(String id) {
+        var mine = find(Obs).filter(o -> o.labour == id);
+        mine.sort_by(o -> o.at);
+        return mine;
+    }
+
+    private function List<DoctorCall> open_calls(String id) {
+        return find(DoctorCall).filter(c -> c.labour == id && c.open);
+    }
+
+    private function List<DoctorCall> with_refs(List<DoctorCall> calls) {
+        foreach (calls as $c) {
+            c.ref = id_of(c);
+        }
+        return calls;
+    }
 }
 
+// ---- the web service (pulse serve): the partograph page in web/ calls these -------------------
+// Each api function only hands the request to the ward or the samples.
 api function admit(Labour labour): String for "Midwife", "Obstetrician" {
-    save(labour);
-    return id_of(labour);
+    return new Ward().admit(labour);
 }
 
 api function board(min clock): List<BoardRow> for "Midwife", "Obstetrician" {
-    List<BoardRow> rows = [];
-    foreach (find(Labour) as $l) {
-        var id = id_of(l);
-        var r = analyse(l, id, obs_of(id), clock - l.admitted_at);
-        rows.append(new BoardRow(id: id, name: l.name, bed: l.bed, gravida: l.gravida, para: l.para, admitted_at: l.admitted_at,
-                                 state: l.state, phase: r.phase, level: l.state == "in labour" ? r.level : "normal",
-                                 summary: r.summary, dilatation: r.dilatation, open_calls: open_calls(id).length));
-    }
-    return rows;
+    return new Ward().board(clock);
 }
 
 api function chart(String labour, min clock): Chart for "Midwife", "Obstetrician" {
-    Labour l = find_by_id(Labour, labour);
-    var obs = obs_of(labour);
-    var who = obs.map(o -> versions_of(o).first());
-    return new Chart(id: labour, labour: l, obs: obs, recorded_by: who, report: analyse(l, labour, obs, clock - l.admitted_at),
-                     calls: with_refs(find(DoctorCall).filter(c -> c.labour == labour)));
+    return new Ward().chart(labour, clock);
 }
 
 api function record(String labour, Obs snapshot, min clock): Report for "Midwife", "Obstetrician" {
-    Labour l = find_by_id(Labour, labour);
-    var now = clock - l.admitted_at;
-    require snapshot.at <= now + 10 min else "an assessment cannot be in the future";
-    snapshot.labour = labour;
-    save(snapshot);
-    var r = analyse(l, labour, obs_of(labour), max(now, snapshot.at));
-    var open_keys = open_calls(labour).map(c -> c.key);
-    foreach (new_calls(r, open_keys) as $f) {
-        save(new DoctorCall(labour: labour, bed: l.bed, key: f.key, title: f.title, advice: f.advice, raised_at: clock));
-        alert("{l.bed}: {f.title}", level: "critical", key: "{labour}:{f.key}");
-    }
-    return r;
+    return new Ward().record(labour, snapshot, clock);
 }
 
 api function calls(min clock): List<DoctorCall> for "Midwife", "Obstetrician" {
-    var open = find(DoctorCall).filter(c -> c.open);
-    open.sort_by(c -> 0 - c.raised_at / 1 min);
-    return with_refs(open);
+    return new Ward().calls();
 }
 
 api function acknowledge(String call, String note): DoctorCall for "Obstetrician" {
-    DoctorCall c = find_by_id(DoctorCall, call);
-    c.open = false;
-    c.note = note;
-    save(c);
-    clear_alert("{c.labour}:{c.key}");
-    c.ref = call;
-    return c;
+    return new Ward().acknowledge(call, note);
 }
 
 api function set_state(String labour, String state): String for "Midwife", "Obstetrician" {
-    require state == "in labour" || state == "delivered" || state == "transferred" else "state is in labour, delivered or transferred";
-    Labour l = find_by_id(Labour, labour);
-    l.state = state;
-    save(l);
-    return state;
+    return new Ward().set_state(labour, state);
 }
 
 api function sample_list(): List<String> {
-    return SAMPLES;
+    return new Samples().names;
 }
 
 api function sample_labour(String name): Labour for "Midwife", "Obstetrician" {
-    return sample_woman(name);
+    return new Samples().woman(name);
 }
 
 api function sample_assessments(String name): List<Obs> {
-    return sample_obs(name);
+    return new Samples().assessments(name);
 }
 
 // ---- the demo: read each sample labour the way the chart is read, snapshot by snapshot ----------
-foreach (SAMPLES as $name) {
-    var l = sample_woman(name);
-    var obs = sample_obs(name);
+var samples = new Samples();
+var clock = new Reader();
+foreach (samples.names as $name) {
+    var l = samples.woman(name);
+    var obs = samples.assessments(name);
     echo "{l.bed} (G{l.gravida}P{l.para}, {l.gestation}): sample '{name}', {obs.length} assessments";
     List<String> said = [];
     foreach (obs as $o) {
-        var r = analyse(l, "demo", obs, o.at);
-        foreach (r.findings.filter(f -> rank(f.level) >= 2) as $f) {
+        var r = l.read("demo", obs, o.at);
+        foreach (r.findings.filter(f -> f.serious()) as $f) {
             if (!said.contains(f.key)) {
                 said.append(f.key);
-                echo "  {hm(o.at)}: [{f.level}] {f.title}";
+                echo "  {clock.hm(o.at)}: [{f.level}] {f.title}";
             }
         }
     }
-    var final = analyse(l, "demo", obs, obs.last().at);
+    var final = l.read("demo", obs, obs.last().at);
     echo "  now: {final.phase}, {final.dilatation}, {round(final.lag_hours, 1)} h from the alert line; {final.level}";
 }
 
 // ---- tests -------------------------------------------------------------------------------------
-function Labour woman() {
-    return sample_woman("normal");
-}
-
-function Obs heart(min at, bpm f) {
-    return new Obs(at: at, fetal: true, fhr: f);
-}
-
 test "one abnormal heart rate asks for a recheck in 15 minutes; three in a row is fetal distress" verifies FHR_ACTION, OVERDUE {
-    var one = analyse(woman(), "t", [heart(0 min, 140 bpm), heart(30 min, 170 bpm)], 30 min);
+    var her = new Samples().woman("normal");
+    var one = her.read("t", [new Obs(at: 0 min, fetal: true, fhr: 140 bpm), new Obs(at: 30 min, fetal: true, fhr: 170 bpm)], 30 min);
     assert one.findings.first().key == "fhr_abnormal";
     assert one.due.first().at == 45 min;
-    var three = analyse(woman(), "t", [heart(0 min, 140 bpm), heart(30 min, 170 bpm), heart(45 min, 172 bpm), heart(60 min, 175 bpm)], 60 min);
+    var three = her.read("t", [new Obs(at: 0 min, fetal: true, fhr: 140 bpm), new Obs(at: 30 min, fetal: true, fhr: 170 bpm),
+                               new Obs(at: 45 min, fetal: true, fhr: 172 bpm), new Obs(at: 60 min, fetal: true, fhr: 175 bpm)], 60 min);
     assert three.findings.first().key == "fhr_distress";
     assert three.findings.first().level == "danger";
     assert three.findings.first().since == 30 min;
 }
 
 test "a late fetal heart check shows as overdue" verifies OVERDUE {
-    var r = analyse(woman(), "t", [heart(0 min, 140 bpm)], 50 min);
-    assert r.findings.any(f -> f.key == "late_fetal_heart");
+    var r = new Samples().woman("normal").read("t", [new Obs(at: 0 min, fetal: true, fhr: 140 bpm)], 50 min);
+    assert r.has("late_fetal_heart");
     assert r.due.first().overdue;
 }
 
 test "the first examination at 4 cm or more sits on the alert line, and the lines are 4 hours apart" verifies ALERT_LINE {
-    var start = exam(new Obs(at: 60 min), 6 cm, 4, 0);
-    var r = analyse(woman(), "t", [start], 60 min);
+    var her = new Samples().woman("normal");
+    var start = new Obs(at: 60 min).with_exam(6 cm, 4, 0);
+    var r = her.read("t", [start], 60 min);
     assert r.chart_zero == -60 min;
     assert r.lag_hours == 0;
-    var slow = analyse(woman(), "t", [start, exam(new Obs(at: 300 min), 7 cm, 3, 0)], 300 min);
+    var slow = her.read("t", [start, new Obs(at: 300 min).with_exam(7 cm, 3, 0)], 300 min);
     assert slow.lag_hours == 3;
-    assert slow.findings.any(f -> f.key == "alert_line");
-    var very = analyse(woman(), "t", [start, exam(new Obs(at: 300 min), 7 cm, 3, 0), exam(new Obs(at: 540 min), 8 cm, 3, 0)], 540 min);
+    assert slow.has("alert_line");
+    var very = her.read("t", [start, new Obs(at: 300 min).with_exam(7 cm, 3, 0), new Obs(at: 540 min).with_exam(8 cm, 3, 0)], 540 min);
     assert very.lag_hours == 6;
     assert very.findings.first().key == "action_line";
 }
 
 test "no change for 4 hours with moulding 3+ is possible obstructed labour, and oxytocin is not suggested" verifies OBSTRUCTION, OXYTOCIN_SAFETY {
-    var obs = sample_obs("prolonged");
-    var r = analyse(sample_woman("prolonged"), "t", obs, obs.last().at);
-    assert r.findings.any(f -> f.key == "obstructed");
-    assert r.findings.any(f -> f.key == "moulding_3");
+    var samples = new Samples();
+    var obs = samples.assessments("prolonged");
+    var r = samples.woman("prolonged").read("t", obs, obs.last().at);
+    assert r.has("obstructed");
+    assert r.has("moulding_3");
     assert !r.findings.any(f -> f.advice.contains("Consider oxytocin augmentation"));
 }
 
 test "weak contractions with slow progress suggest oxytocin only without a contraindication" verifies OXYTOCIN_SAFETY {
-    List<Obs> obs = [exam(new Obs(at: 0 min, contractions: true, per10: 2, duration: 25 s), 4 cm, 4, 0),
-                     exam(new Obs(at: 240 min, contractions: true, per10: 2, duration: 30 s), 5 cm, 4, 0)];
-    var fine = analyse(woman(), "t", obs, 240 min).findings.filter(f -> f.key == "weak_slow").first();
+    var samples = new Samples();
+    List<Obs> obs = [new Obs(at: 0 min, contractions: true, per10: 2, duration: 25 s).with_exam(4 cm, 4, 0),
+                     new Obs(at: 240 min, contractions: true, per10: 2, duration: 30 s).with_exam(5 cm, 4, 0)];
+    var fine = samples.woman("normal").read("t", obs, 240 min).findings.filter(f -> f.key == "weak_slow").first();
     assert fine.advice.contains("Consider oxytocin augmentation");
-    var scarred = analyse(sample_woman("maternal"), "t", obs, 240 min).findings.filter(f -> f.key == "weak_slow").first();
+    var scarred = samples.woman("maternal").read("t", obs, 240 min).findings.filter(f -> f.key == "weak_slow").first();
     assert scarred.advice.contains("may be contraindicated (previous caesarean)");
     assert scarred.who == "Obstetrician";
 }
 
 test "more than 5 contractions in 10 minutes on oxytocin says stop it" verifies OXYTOCIN_SAFETY {
-    var o = oxytocin(new Obs(at: 0 min, contractions: true, per10: 6, duration: 50 s), 10 IU/L, 20 gtt/min);
-    var r = analyse(woman(), "t", [o], 0 min);
+    var o = new Obs(at: 0 min, contractions: true, per10: 6, duration: 50 s).with_oxytocin(10 IU/L, 20 gtt/min);
+    var r = new Samples().woman("normal").read("t", [o], 0 min);
     assert r.findings.first().key == "hyperstimulation";
     assert r.findings.first().advice.contains("Stop the oxytocin");
 }
 
 test "severe hypertension, pre-eclampsia, shock and infection are danger signs" verifies MATERNAL_DANGER {
-    var obs = sample_obs("maternal");
-    var r = analyse(sample_woman("maternal"), "t", obs, obs.last().at);
+    var samples = new Samples();
+    var obs = samples.assessments("maternal");
+    var r = samples.woman("maternal").read("t", obs, obs.last().at);
     assert r.findings.any(f -> f.key == "severe_hypertension" && f.level == "danger");
     assert r.findings.any(f -> f.key == "chorioamnionitis" && f.level == "danger");
-    var pe = vitals(new Obs(at: 0 min), 146 mmHg, 94 mmHg, 37 degC, "++", "-", 100 mL);
-    assert analyse(woman(), "t", [pe], 0 min).findings.first().key == "pre_eclampsia";
-    var low = vitals(new Obs(at: 0 min), 82 mmHg, 50 mmHg, 37 degC, "-", "-", 100 mL);
-    assert analyse(woman(), "t", [low], 0 min).findings.first().key == "shock";
+    var her = samples.woman("normal");
+    var pe = new Obs(at: 0 min).with_vitals(146 mmHg, 94 mmHg, 37 degC, "++", "-", 100 mL);
+    assert her.read("t", [pe], 0 min).findings.first().key == "pre_eclampsia";
+    var low = new Obs(at: 0 min).with_vitals(82 mmHg, 50 mmHg, 37 degC, "-", "-", 100 mL);
+    assert her.read("t", [low], 0 min).findings.first().key == "shock";
 }
 
 test "decisions read the series: the same heart rate is normal or distress depending on the readings before" verifies SERIES_NOT_SNAPSHOT {
-    var alone = analyse(woman(), "t", [heart(0 min, 165 bpm)], 0 min);
+    var her = new Samples().woman("normal");
+    var alone = her.read("t", [new Obs(at: 0 min, fetal: true, fhr: 165 bpm)], 0 min);
     assert alone.findings.first().level == "alert";
-    var series = analyse(woman(), "t", [heart(0 min, 163 bpm), heart(15 min, 166 bpm), heart(30 min, 165 bpm)], 30 min);
+    var series = her.read("t", [new Obs(at: 0 min, fetal: true, fhr: 163 bpm), new Obs(at: 15 min, fetal: true, fhr: 166 bpm),
+                                new Obs(at: 30 min, fetal: true, fhr: 165 bpm)], 30 min);
     assert series.findings.first().level == "danger";
     var f = series.findings.first();
     assert f.seen.contains("163, 166, 165");
@@ -906,17 +1028,20 @@ test "decisions read the series: the same heart rate is normal or distress depen
 }
 
 test "a normal labour raises no danger sign and ends in the second stage" verifies ALERT_LINE {
-    var obs = sample_obs("normal");
-    var r = analyse(woman(), "t", obs, obs.last().at);
+    var samples = new Samples();
+    var obs = samples.assessments("normal");
+    var r = samples.woman("normal").read("t", obs, obs.last().at);
     assert r.phase == "second stage";
-    assert !r.findings.any(f -> rank(f.level) >= 2);
+    assert !r.findings.any(f -> f.serious());
 }
 
 test "each danger sign is called once, and not again while its call is open" verifies DOCTOR_CALL {
-    var obs = sample_obs("distress");
-    var r = analyse(sample_woman("distress"), "t", obs, obs.last().at);
-    var first = new_calls(r, []);
+    var samples = new Samples();
+    var obs = samples.assessments("distress");
+    var r = samples.woman("distress").read("t", obs, obs.last().at);
+    var ward = new Ward();
+    var first = ward.new_calls(r, []);
     assert first.any(f -> f.key == "fhr_distress");
-    var again = new_calls(r, first.map(f -> f.key));
+    var again = ward.new_calls(r, first.map(f -> f.key));
     assert again.length == 0;
 }

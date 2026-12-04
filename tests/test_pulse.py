@@ -1961,5 +1961,25 @@ class Syntax(unittest.TestCase):
         self.assertEqual(errors("let x: furlong = 3\n")[0][0], "NameError")
 
 
+
+class ProtocolLists(unittest.TestCase):
+    """v2.23: a list literal declared as List<Protocol> takes the protocol as its element type,
+    even when its classes share a parent class that does not follow the protocol."""
+    SRC = """
+interface Reader { function Text read(); }
+class Base { function Text tag() { return "b"; } }
+class A extends Base follows Reader { function Text read() { return "a"; } }
+class B extends Base follows Reader { function Text read() { return "b"; } }
+List<Reader> rs = [new A(), new B()];
+foreach (rs as $r) { echo r.read(); }
+"""
+
+    def test_list_of_protocol(self):
+        self.assertEqual(run(self.SRC), ["a", "b"])
+
+    def test_a_class_that_does_not_follow_is_still_refused(self):
+        bad = self.SRC.replace("List<Reader> rs = [new A(), new B()];", "List<Reader> rs = [new A(), new Base()];")
+        self.assertIn("TypeError", [k for k, _ in errors(bad)])
+
 if __name__ == "__main__":
     unittest.main()
